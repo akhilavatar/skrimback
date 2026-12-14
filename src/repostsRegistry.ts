@@ -75,18 +75,22 @@ function rateLimited(res: Response, action: "create" | "list" | "delete"): void 
  * resolveContentAuthor rather than shared — same "no shared coupling
  * beyond what's needed" posture those files' own doc comments establish.
  */
-async function resolveContentAuthor(contentType: ReshareContentType, contentId: string): Promise<string | null> {
+async function resolveContentAuthor(contentType: ReshareContentType, contentId: string, viewerUserId: string): Promise<string | null> {
+  // Fix round 1 (PUL-B19): look the item up AS the reposter, so content
+  // they can't see (blocked either way, private and not followed,
+  // scheduled, a Spark not shared with them) is "not found" and can't be
+  // reposted, and its author is never notified by someone they blocked.
   switch (contentType) {
     case "pulse_post": {
-      const result = await getPulsePost(contentId, null);
+      const result = await getPulsePost(contentId, viewerUserId);
       return result.outcome === "found" ? result.post.authorUserId : null;
     }
     case "spark": {
-      const result = await getSpark(contentId, null);
+      const result = await getSpark(contentId, viewerUserId);
       return result.outcome === "found" ? result.spark.authorUserId : null;
     }
     case "vibe": {
-      const result = await getVibe(contentId, null);
+      const result = await getVibe(contentId, viewerUserId);
       return result.outcome === "found" ? result.vibe.authorUserId : null;
     }
   }
@@ -109,7 +113,7 @@ repostsRouter.post("/reposts", requireJwtAuth, (req: Request, res: Response, nex
       return;
     }
 
-    const originalAuthorUserId = await resolveContentAuthor(originalContentType, originalContentId);
+    const originalAuthorUserId = await resolveContentAuthor(originalContentType, originalContentId, reposterUserId);
     if (originalAuthorUserId === null) {
       repostsRequestsTotal.inc({ action: "create", outcome: "not_found" });
       res.status(404).json({ success: false, error: "Content not found." });

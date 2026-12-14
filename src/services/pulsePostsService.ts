@@ -34,7 +34,7 @@ import {
   type ReactionType,
 } from "./reactionsService.js";
 import { getCommentCount, getCommentCountsBatch } from "./commentsService.js";
-import { resolveContentAuthorFilter } from "./privacyService.js";
+import { resolveContentAuthorFilter, appendViewerCanSeeAuthorCondition, canViewerSeeAuthorContent } from "./privacyService.js";
 import { filterOutHiddenWordItems } from "./keywordFilterService.js";
 import { deleteS3ObjectForMediaUrl } from "./s3Client.js";
 import { MOODS } from "../moods.js";
@@ -426,6 +426,10 @@ export async function listPulsePosts(
   params.push(callerUserId);
   const callerParam = `$${params.length}`;
   conditions.push(VISIBLE_TO(callerParam));
+  // Fix round 1 (SET-B08, PUL-B18): For You, Trending and hashtag pages now
+  // hide private accounts the caller doesn't follow (and blocks), not only
+  // the author-filtered Following/profile queries.
+  conditions.push(appendViewerCanSeeAuthorCondition(params, callerUserId));
   if (options.hashtag) {
     // Hashtag page: whole-tag, case-insensitive. Never matches a sealed
     // Time Capsule (that would leak what's inside).
@@ -559,6 +563,12 @@ export async function getPulsePost(id: string, callerUserId: string | null): Pro
   if (!row) return { outcome: "not_found" };
   // A scheduled post doesn't exist yet for anyone but its author.
   if (callerUserId !== null && callerUserId !== row.author_user_id && new Date(row.created_at).getTime() > Date.now()) {
+    return { outcome: "not_found" };
+  }
+  // Fix round 1 (PUL-B17): a post from someone who blocked you (or whom
+  // you blocked), or from a private account you don't follow, doesn't
+  // exist for you either — same rule as the feeds.
+  if (callerUserId !== null && callerUserId !== row.author_user_id && !(await canViewerSeeAuthorContent(callerUserId, row.author_user_id))) {
     return { outcome: "not_found" };
   }
 

@@ -35,7 +35,7 @@ import {
   type ReactionType,
 } from "./reactionsService.js";
 import { getCommentCount, getCommentCountsBatch } from "./commentsService.js";
-import { resolveContentAuthorFilter, areBlockedEitherDirection } from "./privacyService.js";
+import { resolveContentAuthorFilter, areBlockedEitherDirection, appendViewerCanSeeAuthorCondition } from "./privacyService.js";
 import { filterOutHiddenWordItems } from "./keywordFilterService.js";
 import { deleteS3ObjectForMediaUrl } from "./s3Client.js";
 import type { ReshareContentType } from "../types/repost.types.js";
@@ -138,7 +138,7 @@ function mapRow(
 // author, via the existing `follows` table), OR (`'close_friends'` AND
 // the viewer is on the author's `close_friends` list).
 // -----------------------------------------------------------------------------
-function appendVisibilityCondition(params: unknown[], viewerUserId: string): string {
+export function appendVisibilityCondition(params: unknown[], viewerUserId: string): string {
   params.push(viewerUserId);
   const idx = params.length;
   return `(
@@ -322,6 +322,9 @@ export async function listSparks(
     conditions.push(`mood = $${params.length}`);
   }
   conditions.push(appendVisibilityCondition(params, callerUserId));
+  // Fix round 1 (SET-B08): the unfiltered Spark circle row now hides
+  // private accounts the caller doesn't follow, like the other feeds.
+  conditions.push(appendViewerCanSeeAuthorCondition(params, callerUserId));
 
   const result = await pool.query<SparkDbRow>(`SELECT * FROM sparks WHERE ${conditions.join(" AND ")} ORDER BY created_at DESC LIMIT $1 OFFSET $2`, params);
   const ids = result.rows.map((row) => row.id);
@@ -381,6 +384,9 @@ export async function getSpark(id: string, callerUserId: string | null): Promise
   let query = `SELECT * FROM sparks WHERE id = $1 AND ${NOT_EXPIRED_OR_HIGHLIGHTED_CONDITION}`;
   if (callerUserId !== null) {
     query += ` AND ${appendVisibilityCondition(params, callerUserId)}`;
+    // Fix round 1 (SPK-B22): opening a Spark by id/link now respects
+    // blocks (either direction) and private accounts, like the list.
+    query += ` AND ${appendViewerCanSeeAuthorCondition(params, callerUserId)}`;
   }
   const result = await pool.query<SparkDbRow>(query, params);
   const row = result.rows[0];

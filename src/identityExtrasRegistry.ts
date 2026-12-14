@@ -27,7 +27,7 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { pool } from "./db/pool.js";
-import { areBlockedEitherDirection } from "./services/privacyService.js";
+import { areBlockedEitherDirection, isPrivateAndLockedForViewer } from "./services/privacyService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-identity-extras-read");
 const writeLimiter = new TokenBucketRateLimiter("http-identity-extras-write");
@@ -132,6 +132,12 @@ identityExtrasRouter.get("/users/:userId/portfolio", requireJwtAuth, route("read
   const target = req.params.userId === "me" ? me : String(req.params.userId);
   if (!USER_ID_RE.test(target)) return void notFound(res);
   if (target !== me && (await areBlockedEitherDirection(me, target))) return void notFound(res);
+  // Fix round 1 (IDN-B41): a private account's portfolio is only for its
+  // approved followers, like its posts.
+  if (target !== me && (await isPrivateAndLockedForViewer(target, me))) {
+    res.status(200).json({ success: true, entries: [], isPrivateAndLocked: true });
+    return;
+  }
   const r = await pool.query(`SELECT * FROM portfolio_entries WHERE user_id = $1 ORDER BY position ASC, created_at ASC`, [target]);
   res.status(200).json({ success: true, entries: r.rows.map(mapEntry) });
 }));

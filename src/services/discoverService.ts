@@ -31,6 +31,8 @@
 import { pool } from "../db/pool.js";
 import type { UserProfile, ProfileLink } from "./userProfileService.js";
 import type { ReshareContentType } from "../types/repost.types.js";
+import { appendViewerCanSeeAuthorCondition } from "./privacyService.js";
+import { appendVisibilityCondition as appendSparkAudienceCondition } from "./sparksService.js";
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
@@ -73,6 +75,22 @@ interface UserDbRow {
   status_message?: string | null;
 }
 
+/**
+ * Fix round 1 (IDN-B42): search and suggestions used to hand out a private
+ * account's bio, location, links and cover to anyone. A private account
+ * now shows only its name, username and photo to people it hasn't
+ * approved, which matches what its profile screen shows them.
+ */
+function mapProfileRowForViewer(row: UserDbRow & { viewer_follows?: boolean }, viewerUserId: string): UserProfile {
+  const profile = mapProfileRow(row);
+  if (!profile.isPrivate || row.user_id === viewerUserId || row.viewer_follows) return profile;
+  return { ...profile, bio: null, location: null, links: [], coverUrl: null, statusMessage: null };
+}
+
+/** Hides anyone the viewer blocked or who blocked the viewer. `$1` is the viewer. */
+const NOT_BLOCKED_WITH_VIEWER = `NOT EXISTS (SELECT 1 FROM blocked_users b
+  WHERE (b.blocker_id = $1 AND b.blocked_id = u.user_id) OR (b.blocker_id = u.user_id AND b.blocked_id = $1))`;
+
 function mapProfileRow(row: UserDbRow): UserProfile {
   return {
     userId: row.user_id,
@@ -100,19 +118,23 @@ function mapProfileRow(row: UserDbRow): UserProfile {
  * scan has no relevance score to rank by) — see this module's own doc
  * comment for why that's an acceptable scope for this pass.
  */
-export async function searchUsers(query: string, options: { limit?: number; offset?: number } = {}): Promise<UserProfile[]> {
+export async function searchUsers(viewerUserId: string, query: string, options: { limit?: number; offset?: number } = {}): Promise<UserProfile[]> {
   const { limit, offset } = clampPagination(options);
   const pattern = `%${escapeLikePattern(query)}%`;
 
-  const result = await pool.query<UserDbRow>(
-    `SELECT user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private
-     FROM users
-     WHERE username ILIKE $1 OR display_name ILIKE $1
-     ORDER BY username ASC NULLS LAST, display_name ASC NULLS LAST
-     LIMIT $2 OFFSET $3`,
-    [pattern, limit, offset],
+  // Fix round 1 (IDN-B42): blocked people never show up, and private
+  // accounts show only their public basics (see mapProfileRowForViewer).
+  const result = await pool.query<UserDbRow & { viewer_follows: boolean }>(
+    `SELECT u.user_id, u.display_name, u.username, u.bio, u.avatar_url, u.cover_url, u.location, u.links, u.created_at, u.updated_at, u.is_private,
+            EXISTS (SELECT 1 FROM follows vf WHERE vf.follower_id = $1 AND vf.followee_id = u.user_id) AS viewer_follows
+     FROM users u
+     WHERE (u.username ILIKE $2 OR u.display_name ILIKE $2)
+       AND ${NOT_BLOCKED_WITH_VIEWER}
+     ORDER BY u.username ASC NULLS LAST, u.display_name ASC NULLS LAST
+     LIMIT $3 OFFSET $4`,
+    [viewerUserId, pattern, limit, offset],
   );
-  return result.rows.map(mapProfileRow);
+  return result.rows.map((row) => mapProfileRowForViewer(row, viewerUserId));
 }
 
 // -----------------------------------------------------------------------------
@@ -150,26 +172,39 @@ interface ContentSearchDbRow {
  * already applies — an expired Spark shouldn't be discoverable via search
  * either.
  */
-export async function searchContent(query: string, options: { limit?: number; offset?: number } = {}): Promise<DiscoverContentResult[]> {
+export async function searchContent(viewerUserId: string, query: string, options: { limit?: number; offset?: number } = {}): Promise<DiscoverContentResult[]> {
   const { limit, offset } = clampPagination(options);
   const fetchCount = Math.min(limit + offset, MAX_LIMIT);
   const pattern = `%${escapeLikePattern(query)}%`;
+
+  // Fix round 1 (DIS-B03): search only returns what the viewer could open
+  // anyway: nothing from blocked people, nothing from private accounts the
+  // viewer doesn't follow, and Sparks only for their chosen audience.
+  const postParams: unknown[] = [pattern, fetchCount];
+  const postWhere = appendViewerCanSeeAuthorCondition(postParams, viewerUserId);
+  const sparkParams: unknown[] = [pattern, fetchCount];
+  const sparkWhere = `${appendViewerCanSeeAuthorCondition(sparkParams, viewerUserId)} AND ${appendSparkAudienceCondition(sparkParams, viewerUserId)}`;
+  const vibeParams: unknown[] = [pattern, fetchCount];
+  const vibeWhere = appendViewerCanSeeAuthorCondition(vibeParams, viewerUserId);
 
   const [postsResult, sparksResult, vibesResult] = await Promise.all([
     pool.query<ContentSearchDbRow>(
       // Never search scheduled (not live yet) or sealed Time Capsule posts.
       `SELECT id, author_user_id, caption AS text, created_at FROM pulse_posts
         WHERE caption ILIKE $1 AND created_at <= now() AND (unlock_at IS NULL OR unlock_at <= now())
+          AND ${postWhere}
         ORDER BY created_at DESC LIMIT $2`,
-      [pattern, fetchCount],
+      postParams,
     ),
     pool.query<ContentSearchDbRow>(
-      `SELECT id, author_user_id, text_content AS text, created_at FROM sparks WHERE text_content ILIKE $1 AND expires_at > now() ORDER BY created_at DESC LIMIT $2`,
-      [pattern, fetchCount],
+      `SELECT id, author_user_id, text_content AS text, created_at FROM sparks
+        WHERE text_content ILIKE $1 AND expires_at > now() AND ${sparkWhere}
+        ORDER BY created_at DESC LIMIT $2`,
+      sparkParams,
     ),
     pool.query<ContentSearchDbRow>(
-      `SELECT id, author_user_id, caption AS text, created_at FROM vibes WHERE caption ILIKE $1 ORDER BY created_at DESC LIMIT $2`,
-      [pattern, fetchCount],
+      `SELECT id, author_user_id, caption AS text, created_at FROM vibes WHERE caption ILIKE $1 AND ${vibeWhere} ORDER BY created_at DESC LIMIT $2`,
+      vibeParams,
     ),
   ]);
 
@@ -216,10 +251,11 @@ export async function getSuggestedCreators(callerUserId: string, options: { limi
      LEFT JOIN follows f2 ON f2.followee_id = u.user_id
      WHERE u.user_id <> $1
        AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followee_id = u.user_id)
+       AND ${NOT_BLOCKED_WITH_VIEWER}
      GROUP BY u.user_id
      ORDER BY follower_count DESC, u.created_at DESC
      LIMIT $2`,
     [callerUserId, limit],
   );
-  return result.rows.map((row) => ({ ...mapProfileRow(row), followerCount: Number(row.follower_count) }));
+  return result.rows.map((row) => ({ ...mapProfileRowForViewer(row, callerUserId), followerCount: Number(row.follower_count) }));
 }
