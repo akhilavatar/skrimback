@@ -164,7 +164,7 @@ gamesRouter.get("/games/:gameType/leaderboard", requireJwtAuth, (req: Request, r
       return;
     }
 
-    const leaderboard = await getLeaderboard(gameType, queryParsed.data);
+    const leaderboard = await getLeaderboard(gameType, queryParsed.data, userId);
 
     gamesRequestsTotal.inc({ action: "leaderboard", outcome: "success" });
     res.status(200).json({ success: true, leaderboard });

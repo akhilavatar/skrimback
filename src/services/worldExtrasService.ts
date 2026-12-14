@@ -7,7 +7,7 @@
 // -----------------------------------------------------------------------------
 import { pool } from "../db/pool.js";
 import { createNotification } from "./notificationsService.js";
-import { getWorld, getMember, WORLD_SUBSCRIPTION_PURCHASE_TYPE, type WorldRole, type WorldRow } from "./worldsService.js";
+import { getWorld, getMember, WORLD_SUBSCRIPTION_PURCHASE_TYPE, type WorldRole, type WorldRow, type WorldOwnerPublic } from "./worldsService.js";
 
 const MANAGER_ROLES: readonly WorldRole[] = ["owner", "admin"];
 const MODERATOR_ROLES: readonly WorldRole[] = ["owner", "admin", "moderator"];
@@ -36,7 +36,9 @@ export interface WorldSummary {
   adminRules: string[];
   members: number;
   joined: boolean;
-  ownerUserId: string;
+  /** Whether the caller is the World's original creator. The owner's account id is never sent. */
+  isOwner: boolean;
+  owner: WorldOwnerPublic;
   createdAt: string;
   myRole: WorldRole | null;
   pending: boolean;
@@ -51,11 +53,16 @@ export interface WorldSummary {
 export async function getWorldSummary(worldId: string, userId: string): Promise<WorldSummary | undefined> {
   const world = await getWorld(worldId);
   if (!world) return undefined;
-  const [count, member, pending] = await Promise.all([
+  const [count, member, pending, owner] = await Promise.all([
     pool.query<{ c: string }>(`SELECT COUNT(*) AS c FROM world_members WHERE world_id = $1`, [worldId]),
     getMember(worldId, userId),
     pool.query(`SELECT 1 FROM world_join_requests WHERE world_id = $1 AND requester_user_id = $2 AND status = 'pending'`, [worldId, userId]),
+    pool.query<{ username: string | null; display_name: string | null; avatar_url: string | null }>(
+      `SELECT username, display_name, avatar_url FROM users WHERE user_id = $1`,
+      [world.ownerUserId],
+    ),
   ]);
+  const ownerRow = owner.rows[0];
   const canSeeInside = !!member || !world.isPrivate;
   return {
     id: world.worldId,
@@ -73,7 +80,8 @@ export async function getWorldSummary(worldId: string, userId: string): Promise<
     adminRules: member && MANAGER_ROLES.includes(member.role) ? world.adminRules : [],
     members: Number(count.rows[0]!.c),
     joined: !!member,
-    ownerUserId: world.ownerUserId,
+    isOwner: world.ownerUserId === userId,
+    owner: { username: ownerRow?.username ?? null, displayName: ownerRow?.display_name ?? null, avatar: ownerRow?.avatar_url ?? null },
     createdAt: world.createdAt,
     myRole: member?.role ?? null,
     pending: (pending.rowCount ?? 0) > 0,
@@ -82,8 +90,15 @@ export async function getWorldSummary(worldId: string, userId: string): Promise<
 
 // ---- Members -----------------------------------------------------------------
 
+/**
+ * One row of a World's member list. `userId` is only sent to the World's
+ * owners and admins, who need it to change roles; everyone else gets the
+ * public profile fields and `isMe` (the list used to hand every member's
+ * account id to any member).
+ */
 export interface WorldMemberItem {
-  userId: string;
+  userId?: string;
+  isMe: boolean;
   role: WorldRole;
   joinedAt: string;
   username: string | null;
@@ -94,7 +109,9 @@ export interface WorldMemberItem {
 export async function listWorldMembers(worldId: string, userId: string): Promise<{ outcome: "listed"; members: WorldMemberItem[] } | Err> {
   const world = await getWorld(worldId);
   if (!world) return { outcome: "not_found" };
-  if (!(await getMember(worldId, userId))) return { outcome: "forbidden" };
+  const me = await getMember(worldId, userId);
+  if (!me) return { outcome: "forbidden" };
+  const canManage = MANAGER_ROLES.includes(me.role);
   const result = await pool.query<{ user_id: string; role: WorldRole; joined_at: string; username: string | null; display_name: string | null; avatar_url: string | null }>(
     `SELECT wm.user_id, wm.role, wm.joined_at, u.username, u.display_name, u.avatar_url
      FROM world_members wm LEFT JOIN users u ON u.user_id = wm.user_id
@@ -105,7 +122,15 @@ export async function listWorldMembers(worldId: string, userId: string): Promise
   );
   return {
     outcome: "listed",
-    members: result.rows.map((r) => ({ userId: r.user_id, role: r.role, joinedAt: r.joined_at, username: r.username, displayName: r.display_name, avatar: r.avatar_url })),
+    members: result.rows.map((r) => ({
+      ...(canManage ? { userId: r.user_id } : {}),
+      isMe: r.user_id === userId,
+      role: r.role,
+      joinedAt: r.joined_at,
+      username: r.username,
+      displayName: r.display_name,
+      avatar: r.avatar_url,
+    })),
   };
 }
 
@@ -137,32 +162,56 @@ async function memberAndPost(worldId: string, postId: string, userId: string): P
   return { outcome: "ok", world, role: member.role, postAuthor: post.author_user_id };
 }
 
+/** A comment with its author's public profile. The author's account id is never sent; `isMine` marks the caller's own. */
 export interface WorldCommentItem {
   id: string;
   postId: string;
-  authorUserId: string;
+  isMine: boolean;
+  author: WorldOwnerPublic;
   text: string;
   createdAt: string;
 }
 
-function mapComment(r: { id: string; post_id: string; author_user_id: string; text: string; created_at: string }): WorldCommentItem {
-  return { id: r.id, postId: r.post_id, authorUserId: r.author_user_id, text: r.text, createdAt: r.created_at };
+interface CommentDbRow {
+  id: string;
+  post_id: string;
+  author_user_id: string;
+  text: string;
+  created_at: string;
+  username: string | null;
+  display_name: string | null;
+  avatar_url: string | null;
 }
+
+function mapComment(r: CommentDbRow, viewerUserId: string): WorldCommentItem {
+  return {
+    id: r.id,
+    postId: r.post_id,
+    isMine: r.author_user_id === viewerUserId,
+    author: { username: r.username, displayName: r.display_name, avatar: r.avatar_url },
+    text: r.text,
+    createdAt: r.created_at,
+  };
+}
+
+const COMMENT_SELECT = `SELECT c.id, c.post_id, c.author_user_id, c.text, c.created_at, u.username, u.display_name, u.avatar_url
+  FROM world_post_comments c LEFT JOIN users u ON u.user_id = c.author_user_id`;
 
 export async function listComments(worldId: string, postId: string, userId: string): Promise<{ outcome: "listed"; comments: WorldCommentItem[] } | Exclude<PostCheck, { outcome: "ok" }>> {
   const check = await memberAndPost(worldId, postId, userId);
   if (check.outcome !== "ok") return check;
-  const r = await pool.query(`SELECT * FROM world_post_comments WHERE post_id = $1 ORDER BY created_at ASC LIMIT 500`, [postId]);
-  return { outcome: "listed", comments: r.rows.map(mapComment) };
+  const r = await pool.query<CommentDbRow>(`${COMMENT_SELECT} WHERE c.post_id = $1 ORDER BY c.created_at ASC LIMIT 500`, [postId]);
+  return { outcome: "listed", comments: r.rows.map((row) => mapComment(row, userId)) };
 }
 
 export async function addComment(worldId: string, postId: string, userId: string, text: string): Promise<{ outcome: "created"; comment: WorldCommentItem } | Exclude<PostCheck, { outcome: "ok" }>> {
   const check = await memberAndPost(worldId, postId, userId);
   if (check.outcome !== "ok") return check;
-  const r = await pool.query(
-    `INSERT INTO world_post_comments (world_id, post_id, author_user_id, text) VALUES ($1, $2, $3, $4) RETURNING *`,
+  const inserted = await pool.query<{ id: string }>(
+    `INSERT INTO world_post_comments (world_id, post_id, author_user_id, text) VALUES ($1, $2, $3, $4) RETURNING id`,
     [worldId, postId, userId, text],
   );
+  const r = await pool.query<CommentDbRow>(`${COMMENT_SELECT} WHERE c.id = $1`, [inserted.rows[0]!.id]);
   const muted = await pool.query(
     `SELECT 1 FROM world_notification_settings WHERE world_id = $1 AND user_id = $2
        AND (settings->>'enabled' = 'false' OR settings->>'comments' = 'false')`,
@@ -176,7 +225,7 @@ export async function addComment(worldId: string, postId: string, userId: string
     contentId: postId,
     metadata: { worldId, worldName: check.world.name, postId },
   }).catch(() => undefined);
-  return { outcome: "created", comment: mapComment(r.rows[0]) };
+  return { outcome: "created", comment: mapComment(r.rows[0]!, userId) };
 }
 
 export async function deleteComment(worldId: string, postId: string, commentId: string, userId: string): Promise<{ outcome: "deleted" } | Exclude<PostCheck, { outcome: "ok" }> | { outcome: "comment_not_found" }> {

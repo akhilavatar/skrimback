@@ -47,7 +47,7 @@ describe("Part 54 — round 2 blocks, streams and Worlds", () => {
     await pool.query("DELETE FROM call_invites WHERE inviter_id LIKE 'part54-%'");
     await pool.query("DELETE FROM room_members WHERE user_id LIKE 'part54-%'");
     await pool.query("DELETE FROM rooms WHERE created_by LIKE 'part54-%'");
-    await pool.query("DELETE FROM worlds WHERE world_id LIKE 'p54-%'");
+    await pool.query("DELETE FROM worlds WHERE owner_user_id LIKE 'part54-%'");
     await pool.query("DELETE FROM notifications WHERE recipient_user_id LIKE 'part54-%'");
     await pool.query("UPDATE users SET date_of_birth = NULL WHERE user_id LIKE 'part54-%'").catch(() => {});
   });
@@ -143,8 +143,9 @@ describe("Part 54 — round 2 blocks, streams and Worlds", () => {
 
   it("scheduled World posts stay hidden from members until they go live, then notify (WLD-B02)", async () => {
     const [owner, mod, member] = [u("wowner"), u("wmod"), u("wmember")];
-    const worldId = `p54-sched-${stamp}`;
-    expect((await http("POST", "/worlds", owner, { worldId, name: "Fifty Four" })).status).toBe(201);
+    const made0 = await http("POST", "/worlds", owner, { name: "Fifty Four" });
+    expect(made0.status).toBe(201);
+    const worldId = made0.j.world.worldId;
     for (const m of [mod, member]) expect((await http("POST", "/skrimchat-world-members/join", m, { worldId })).status).toBeLessThan(300);
     expect((await http("POST", `/skrimchat-world-members/${worldId}/role`, owner, { userId: mod, role: "moderator" })).status).toBe(200);
 
@@ -174,8 +175,9 @@ describe("Part 54 — round 2 blocks, streams and Worlds", () => {
 
   it("a World admin can't demote the Owner or another admin; the Owner can (WLD-B24)", async () => {
     const [owner, admin, admin2] = [u("rowner"), u("radmin"), u("radmin2")];
-    const worldId = `p54-roles-${stamp}`;
-    expect((await http("POST", "/worlds", owner, { worldId, name: "Roles Fifty Four" })).status).toBe(201);
+    const made0 = await http("POST", "/worlds", owner, { name: "Roles Fifty Four" });
+    expect(made0.status).toBe(201);
+    const worldId = made0.j.world.worldId;
     for (const m of [admin, admin2]) {
       await http("POST", "/skrimchat-world-members/join", m, { worldId });
       expect((await http("POST", `/skrimchat-world-members/${worldId}/role`, owner, { userId: m, role: "admin" })).status).toBe(200);

@@ -224,35 +224,51 @@ describe("Part 3 — broadcast excludeUserId correctness", () => {
     });
   });
 
-  describe("guest-request-received excludes the requester (matches \"user-joined\"'s pattern)", () => {
-    it("the requester does NOT receive its own \"guest-request-received\"; host/other members DO", async () => {
+  // Fix round 3 (JRN-B49): guest requests reach the hosts only (not other
+  // viewers), and approve/reject name a requestId, not an account id.
+  let guestRequestId = "";
+  describe("guest-request-received goes to the host only", () => {
+    it("the host receives it; the requester and other viewers do NOT", async () => {
       const beforeA = memberA.received.length;
+      const beforeB = memberB.received.length;
       memberA.send({ type: "guest-request" });
-      await memberB.waitFor((m: any) => m.type === "guest-request-received" && m.requesterId === memberAUserId);
+      const msg = await host.waitFor((m: any) => m.type === "guest-request-received");
+      expect(JSON.stringify(msg)).not.toContain(memberAUserId);
+      guestRequestId = msg.requestId;
       const requesterSawOwn = memberA.received.slice(beforeA).some((m: any) => m.type === "guest-request-received");
       expect(requesterSawOwn).toBe(false);
+      const otherViewerSawIt = await receivedWithinWindow(memberB, (m: any) => m.type === "guest-request-received" && memberB.received.indexOf(m) >= beforeB);
+      expect(otherViewerSawIt).toBe(false);
     });
   });
 
   describe("guest-approved / guest-rejected", () => {
-    it("guest-approved: acting host DOES receive it back (broadcastToRoom, no exclude)", async () => {
-      host.send({ type: "guest-approve", targetId: memberAUserId });
-      await memberB.waitFor((m: any) => m.type === "guest-approved");
+    it("guest-approved: the acting host and the guest receive it; other viewers do NOT", async () => {
+      const beforeB = memberB.received.length;
+      host.send({ type: "guest-approve", requestId: guestRequestId });
+      const guestCopy = await memberA.waitFor((m: any) => m.type === "guest-approved");
+      expect(guestCopy.isMe).toBe(true);
       const hostOwnCopy = await host.waitFor((m: any) => m.type === "guest-approved");
-      expect(hostOwnCopy.type).toBe("guest-approved");
+      expect(hostOwnCopy.requestId).toBe(guestRequestId);
+      const otherViewerSawIt = await receivedWithinWindow(memberB, (m: any) => m.type === "guest-approved" && memberB.received.indexOf(m) >= beforeB);
+      expect(otherViewerSawIt).toBe(false);
     });
 
-    it("guest-rejected: TARGETED relay only — only the target receives it, not the acting host, not other members", async () => {
-      const beforeHost = host.received.length;
+    it("guest-rejected: the requester and the hosts receive it; other viewers do NOT; a used requestId is refused", async () => {
       const beforeB = memberB.received.length;
-      host.send({ type: "guest-reject", targetId: memberAUserId });
+      const beforeHost = host.received.length;
+      memberA.send({ type: "guest-request" });
+      const req = await host.waitFor((m: any) => m.type === "guest-request-received" && host.received.indexOf(m) >= beforeHost);
+      host.send({ type: "guest-reject", requestId: req.requestId });
       const msg = await memberA.waitFor((m: any) => m.type === "guest-rejected");
-      expect(msg.targetId).toBe(memberAUserId);
-
-      const hostSawIt = await receivedWithinWindow(host, (m: any) => m.type === "guest-rejected" && host.received.indexOf(m) >= beforeHost);
-      expect(hostSawIt).toBe(false);
+      expect(msg).toMatchObject({ requestId: req.requestId, isMe: true });
+      await host.waitFor((m: any) => m.type === "guest-rejected" && m.requestId === req.requestId);
       const memberBSawIt = await receivedWithinWindow(memberB, (m: any) => m.type === "guest-rejected" && memberB.received.indexOf(m) >= beforeB);
       expect(memberBSawIt).toBe(false);
+
+      host.send({ type: "guest-reject", requestId: req.requestId });
+      const err = await host.waitFor((m: any) => m.type === "error" && m.code === "NOT_FOUND");
+      expect(err.code).toBe("NOT_FOUND");
     });
   });
 
@@ -337,7 +353,10 @@ describe("Part 3 — broadcast excludeUserId correctness", () => {
 
   describe("live-viewer-count-update includes everyone (informational, not actor-tied, no exclude concept applies)", () => {
     it("every room member (including whoever triggered a role change) receives the viewer-count update", async () => {
-      host.send({ type: "guest-approve", targetId: memberBUserId }); // promotes memberB to "streamer", triggers broadcastViewerCount
+      const beforeHost = host.received.length;
+      memberB.send({ type: "guest-request" });
+      const req = await host.waitFor((m: any) => m.type === "guest-request-received" && host.received.indexOf(m) >= beforeHost, 3000);
+      host.send({ type: "guest-approve", requestId: req.requestId }); // promotes memberB to "streamer", triggers broadcastViewerCount
       // Each client's delivery is a separate socket — await both
       // explicitly rather than racing a buffer-slice check.
       const hostCopy = await host.waitFor((m: any) => m.type === "live-viewer-count-update", 3000);

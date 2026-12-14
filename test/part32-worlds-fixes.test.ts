@@ -14,8 +14,8 @@ describe("Part 32 — Worlds fixes", () => {
   let server: TestServerHandle;
   const stamp = Date.now().toString(36);
   const [owner, member, outsider] = ["owner", "member", "outsider"].map((n) => `part32-${n}-${stamp}`);
-  const openId = `p32-open-${stamp}`;
-  const privId = `p32-priv-${stamp}`;
+  let openId = "";
+  let privId = "";
   const http = async (method: string, path: string, u: string, body?: unknown) => {
     const r = await fetch(`${server.baseUrl}${path}`, { method, headers: { Authorization: `Bearer ${signAccessToken({ subject: u })}`, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
     return { status: r.status, j: (await r.json().catch(() => ({}))) as any };
@@ -26,8 +26,12 @@ describe("Part 32 — Worlds fixes", () => {
   beforeAll(async () => {
     server = await getTestServer();
     installRazorpayMock();
-    expect((await http("POST", "/worlds", owner, { worldId: openId, name: "Open Thirty Two", memberRules: ["Be kind"] })).status).toBe(201);
-    expect((await http("POST", "/worlds", owner, { worldId: privId, name: "Secret Thirty Two", isPrivate: true, memberRules: ["Hidden rule"] })).status).toBe(201);
+    const open = await http("POST", "/worlds", owner, { name: "Open Thirty Two", memberRules: ["Be kind"] });
+    expect(open.status).toBe(201);
+    openId = open.j.world.worldId;
+    const priv = await http("POST", "/worlds", owner, { name: "Secret Thirty Two", isPrivate: true, memberRules: ["Hidden rule"] });
+    expect(priv.status).toBe(201);
+    privId = priv.j.world.worldId;
     expect((await http("POST", "/skrimchat-world-members/join", member, { worldId: openId })).status).toBeLessThan(300);
     const p = await http("POST", `/worlds/${openId}/posts`, member, { type: "text", text: "Hello world" });
     expect(p.status).toBe(201);
@@ -58,8 +62,13 @@ describe("Part 32 — Worlds fixes", () => {
   });
 
   it("members (only) can see the real members list, owner first", async () => {
+    // Fix round 3 (WLD-B31): a plain member sees no account ids, only who is "me".
     const r = await http("GET", `/worlds/${openId}/members`, member);
-    expect(r.j.members.map((m: any) => [m.userId, m.role])).toEqual([[owner, "owner"], [member, "member"]]);
+    expect(r.j.members.map((m: any) => [m.role, m.isMe])).toEqual([["owner", false], ["member", true]]);
+    expect(JSON.stringify(r.j.members)).not.toContain(owner);
+    // The owner still gets ids, to change roles.
+    const asOwner = await http("GET", `/worlds/${openId}/members`, owner);
+    expect(asOwner.j.members.map((m: any) => [m.userId, m.role])).toEqual([[owner, "owner"], [member, "member"]]);
     expect((await http("GET", `/worlds/${openId}/members`, outsider)).status).toBe(403);
   });
 

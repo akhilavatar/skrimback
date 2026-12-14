@@ -9,7 +9,8 @@ import { pool } from "../src/db/pool.js";
 describe("Part 23 — creator stats & earnings", () => {
   let server: TestServerHandle;
   const stamp = Date.now().toString(36);
-  const creator = `part23-c-${stamp}`, fan = `part23-f-${stamp}`, worldId = `p23-${stamp}`;
+  const creator = `part23-c-${stamp}`, fan = `part23-f-${stamp}`, stampWorld = `p23-${stamp}`;
+  let worldId = "";
   beforeAll(async () => { server = await getTestServer(); });
   afterAll(async () => {
     await pool.query("DELETE FROM coin_transactions WHERE user_id LIKE 'part23-%'");
@@ -39,7 +40,7 @@ describe("Part 23 — creator stats & earnings", () => {
   });
 
   it("earnings show real paid-World income; other sources are honestly 0", async () => {
-    await send("POST", "/worlds", creator, { worldId, name: "Creator World", isPaid: true, pricePaise: 4900 });
+    worldId = (await (await send("POST", "/worlds", creator, { name: `Creator World ${stampWorld}`, isPaid: true, pricePaise: 4900 })).json()).world.worldId;
     await pool.query(`INSERT INTO coin_balances (user_id, balance, total_earned, total_spent) VALUES ($1, 10000000, 10000000, 0) ON CONFLICT (user_id) DO UPDATE SET balance = 10000000`, [fan]);
     expect((await send("POST", `/worlds/${worldId}/pay-with-coins`, fan)).status).toBe(200);
     const e = await (await send("GET", "/creator/earnings/monthly", creator)).json();

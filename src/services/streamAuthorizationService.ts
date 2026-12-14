@@ -60,3 +60,18 @@ export async function canManageStreamChat(roomId: string, userId: string): Promi
 export async function canManageStreamHosts(roomId: string, userId: string): Promise<boolean> {
   return isPrimaryHost(roomId, userId);
 }
+
+/**
+ * Everyone who may answer a live guest request in this room: accepted
+ * stream hosts/co-hosts plus room_members hosts/moderators (the same two
+ * groups canManageStreamChat accepts). Guest requests go only to them.
+ */
+export async function listStreamManagerIds(roomId: string): Promise<string[]> {
+  const result = await pool.query<{ user_id: string }>(
+    `SELECT user_id FROM stream_hosts WHERE room_id = $1 AND accepted_at IS NOT NULL
+     UNION
+     SELECT user_id FROM room_members WHERE room_id = $1 AND role IN ('host', 'moderator')`,
+    [roomId],
+  );
+  return result.rows.map((r) => r.user_id);
+}

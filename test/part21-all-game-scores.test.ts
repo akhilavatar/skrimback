@@ -39,9 +39,14 @@ describe("Part 21 — every solo game has real scores", () => {
     await play(a, "kancha", 120);
     await play(b, "kancha", 950);
     const board = (await (await send("GET", "/games/kancha/leaderboard", a)).json()).leaderboard;
-    const mine = board.filter((x: any) => x.userId === a || x.userId === b);
+    // Fix round 3 (GAM-B07): rows carry isMe and public profile fields, never account ids.
+    const mine = board.filter((x: any) => x.isMe || x.displayName === "Kancha Queen");
     expect(mine.map((x: any) => x.score)).toEqual([950, 120]);
     expect(mine[0].displayName).toBe("Kancha Queen");
+    expect(mine[0].username).toBe(`p21b${stamp}`);
+    expect(mine[1].isMe).toBe(true);
+    expect(JSON.stringify(board)).not.toContain(a);
+    expect(JSON.stringify(board)).not.toContain(b);
 
     expect((await play(a, "lagori", SCORE_SANITY_CEILING.lagori + 1)).status).toBe(400);
     const s = await (await send("POST", "/games/ludo/start", a, {})).json();

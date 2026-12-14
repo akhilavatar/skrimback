@@ -26,19 +26,22 @@ describe("Part 12 — Notifications backend", () => {
 
   afterAll(async () => {
     await pool.query("DELETE FROM notifications WHERE recipient_user_id LIKE 'part12-%' OR actor_user_id LIKE 'part12-%'");
-    await pool.query("DELETE FROM worlds WHERE world_id LIKE '%part12%'");
+    await pool.query("DELETE FROM worlds WHERE owner_user_id LIKE 'part12-%'");
   });
 
   function authHeaders(userId: string): Record<string, string> {
     return { Authorization: `Bearer ${signAccessToken({ subject: userId })}` };
   }
 
-  async function createWorldAs(userId: string, worldId: string, isPrivate: boolean): Promise<Response> {
-    return fetch(`${server.baseUrl}/worlds`, {
+  // The server makes the World's id (fix round 3); the test reads it back.
+  async function createWorldAs(userId: string, name: string, isPrivate: boolean): Promise<{ status: number; worldId: string }> {
+    const res = await fetch(`${server.baseUrl}/worlds`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders(userId) },
-      body: JSON.stringify({ worldId, name: worldId, isPrivate }),
+      body: JSON.stringify({ name, isPrivate }),
     });
+    const body = await res.json().catch(() => ({}));
+    return { status: res.status, worldId: body?.world?.worldId ?? "" };
   }
 
   async function requestJoinAs(userId: string, worldId: string): Promise<Response> {
@@ -98,10 +101,9 @@ describe("Part 12 — Notifications backend", () => {
   it("a real world-join-approval creates a notification the recipient can list", async () => {
     const owner = freshUserId("part12-owner");
     const requester = freshUserId("part12-requester");
-    const worldId = `part12-world-${owner}`;
-
-    const createRes = await createWorldAs(owner, worldId, true);
+    const createRes = await createWorldAs(owner, `part12-world-${owner}`, true);
     expect(createRes.status).toBe(201);
+    const worldId = createRes.worldId;
 
     const requestRes = await requestJoinAs(requester, worldId);
     expect(requestRes.status).toBe(202);
