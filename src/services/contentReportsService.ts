@@ -19,14 +19,18 @@
 import { pool } from "../db/pool.js";
 import type { ReactionContentType } from "../types/reaction.types.js";
 
+export type ReportContentType = ReactionContentType | "user" | "chat_message";
+
 export type ContentReportReason = "spam" | "harassment" | "inappropriate" | "other";
 export type ContentReportStatus = "pending" | "reviewed" | "actioned" | "dismissed";
 
 export interface ContentReportView {
   id: string;
   reporterUserId: string;
-  contentType: ReactionContentType;
+  contentType: ReportContentType;
   contentId: string;
+  reportedUserId: string | null;
+  conversationId: string | null;
   reason: ContentReportReason;
   details: string | null;
   status: ContentReportStatus;
@@ -36,8 +40,10 @@ export interface ContentReportView {
 interface ContentReportDbRow {
   id: string;
   reporter_user_id: string;
-  content_type: ReactionContentType;
+  content_type: ReportContentType;
   content_id: string;
+  reported_user_id: string | null;
+  conversation_id: string | null;
   reason: ContentReportReason;
   details: string | null;
   status: ContentReportStatus;
@@ -50,6 +56,8 @@ function mapRow(row: ContentReportDbRow): ContentReportView {
     reporterUserId: row.reporter_user_id,
     contentType: row.content_type,
     contentId: row.content_id,
+    reportedUserId: row.reported_user_id ?? null,
+    conversationId: row.conversation_id ?? null,
     reason: row.reason,
     details: row.details,
     status: row.status,
@@ -68,16 +76,51 @@ function mapRow(row: ContentReportDbRow): ContentReportView {
  */
 export async function createContentReport(
   reporterUserId: string,
-  contentType: ReactionContentType,
+  contentType: ReportContentType,
   contentId: string,
   reason: ContentReportReason,
   details: string | undefined,
+  extra: { reportedUserId?: string; conversationId?: string } = {},
 ): Promise<ContentReportView> {
   const result = await pool.query<ContentReportDbRow>(
-    `INSERT INTO content_reports (reporter_user_id, content_type, content_id, reason, details)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO content_reports (reporter_user_id, content_type, content_id, reason, details, reported_user_id, conversation_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
      RETURNING *`,
-    [reporterUserId, contentType, contentId, reason, details ?? null],
+    [reporterUserId, contentType, contentId, reason, details ?? null, extra.reportedUserId ?? null, extra.conversationId ?? null],
   );
   return mapRow(result.rows[0]);
+}
+
+export class ReportTargetNotFoundError extends Error {
+  constructor() {
+    super("Not found");
+  }
+}
+export class CannotReportSelfError extends Error {
+  constructor() {
+    super("You can't report yourself.");
+  }
+}
+
+/**
+ * IDN-B11 / CON-B18: checks a person or message report before it's saved.
+ * A person must exist and not be the reporter. For a message, when a chat
+ * is named, both people must be in it (404 otherwise, so chat ids can't be
+ * probed). A 1:1 message with no chat named is a report about its sender.
+ */
+export async function checkPersonOrMessageReport(
+  reporterUserId: string,
+  reportedUserId: string,
+  conversationId: string | undefined,
+): Promise<void> {
+  if (reportedUserId === reporterUserId) throw new CannotReportSelfError();
+  const user = await pool.query(`SELECT 1 FROM users WHERE user_id = $1`, [reportedUserId]);
+  if (!user.rowCount) throw new ReportTargetNotFoundError();
+  if (conversationId) {
+    const r = await pool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM conversation_members WHERE conversation_id = $1 AND user_id = ANY($2)`,
+      [conversationId, [reporterUserId, reportedUserId]],
+    );
+    if (Number(r.rows[0]?.n ?? 0) < 2) throw new ReportTargetNotFoundError();
+  }
 }
