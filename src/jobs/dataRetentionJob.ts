@@ -20,7 +20,8 @@
 // Per-category deletion is a single atomic `DELETE ... WHERE id IN
 // (SELECT ...)` per category — never a read-then-delete-per-row loop — a
 // LEFT JOIN against data_retention_settings resolves each row's real
-// owner-configured window, defaulting to DEFAULT_RETENTION_DAYS (365) via
+// owner-configured window. Fix round 1 (SET-B19): a category the owner never
+// set, or set to keep forever (0), is never swept. It used to default to 365 via
 // COALESCE when no explicit row exists, matching
 // dataRetentionSettingsService.ts's own default. `make_interval(days =>
 // ...)` (not string concatenation) computes the cutoff — day-granularity
@@ -55,7 +56,7 @@
 import { pool } from "../db/pool.js";
 import { logInfo, logError, logAudit } from "../logger.js";
 import { config } from "../config.js";
-import { DEFAULT_RETENTION_DAYS, type DataRetentionContentType } from "../services/dataRetentionSettingsService.js";
+import { KEEP_FOREVER, type DataRetentionContentType } from "../services/dataRetentionSettingsService.js";
 import { dataRetentionDeletedTotal } from "../metrics/definitions.js";
 import { deleteS3ObjectForMediaUrl } from "../services/s3Client.js";
 
@@ -107,8 +108,9 @@ async function sweepPulsePosts(): Promise<CategorySweepResult> {
     `WITH targets AS (
        SELECT p.id
        FROM pulse_posts p
-       LEFT JOIN data_retention_settings r ON r.user_id = p.author_user_id AND r.content_type = 'pulse_posts'
-       WHERE p.created_at < now() - make_interval(days => COALESCE(r.retention_days, ${DEFAULT_RETENTION_DAYS}))
+       JOIN data_retention_settings r ON r.user_id = p.author_user_id AND r.content_type = 'pulse_posts'
+       WHERE p.created_at < now() - make_interval(days => r.retention_days)
+         AND r.retention_days > ${KEEP_FOREVER}
      )
      DELETE FROM pulse_posts WHERE id IN (SELECT id FROM targets) RETURNING id, media_url`,
   );
@@ -129,8 +131,9 @@ async function sweepVibePosts(): Promise<CategorySweepResult> {
     `WITH targets AS (
        SELECT v.id
        FROM vibes v
-       LEFT JOIN data_retention_settings r ON r.user_id = v.author_user_id AND r.content_type = 'vibe_posts'
-       WHERE v.created_at < now() - make_interval(days => COALESCE(r.retention_days, ${DEFAULT_RETENTION_DAYS}))
+       JOIN data_retention_settings r ON r.user_id = v.author_user_id AND r.content_type = 'vibe_posts'
+       WHERE v.created_at < now() - make_interval(days => r.retention_days)
+         AND r.retention_days > ${KEEP_FOREVER}
      )
      DELETE FROM vibes WHERE id IN (SELECT id FROM targets) RETURNING id, video_url, thumbnail_url, image_url`,
   );
@@ -148,8 +151,9 @@ async function sweepSavedItems(): Promise<CategorySweepResult> {
     `WITH targets AS (
        SELECT s.id
        FROM saved_items s
-       LEFT JOIN data_retention_settings r ON r.user_id = s.user_id AND r.content_type = 'saved_items'
-       WHERE s.created_at < now() - make_interval(days => COALESCE(r.retention_days, ${DEFAULT_RETENTION_DAYS}))
+       JOIN data_retention_settings r ON r.user_id = s.user_id AND r.content_type = 'saved_items'
+       WHERE s.created_at < now() - make_interval(days => r.retention_days)
+         AND r.retention_days > ${KEEP_FOREVER}
      )
      DELETE FROM saved_items WHERE id IN (SELECT id FROM targets) RETURNING id`,
     "saved_items",
@@ -162,8 +166,9 @@ async function sweepReshares(): Promise<CategorySweepResult> {
     `WITH targets AS (
        SELECT rp.id
        FROM reposts rp
-       LEFT JOIN data_retention_settings r ON r.user_id = rp.reposter_user_id AND r.content_type = 'reshares'
-       WHERE rp.created_at < now() - make_interval(days => COALESCE(r.retention_days, ${DEFAULT_RETENTION_DAYS}))
+       JOIN data_retention_settings r ON r.user_id = rp.reposter_user_id AND r.content_type = 'reshares'
+       WHERE rp.created_at < now() - make_interval(days => r.retention_days)
+         AND r.retention_days > ${KEEP_FOREVER}
      )
      DELETE FROM reposts WHERE id IN (SELECT id FROM targets) RETURNING id`,
     "reshares",
@@ -189,8 +194,9 @@ async function sweepGameCoins(): Promise<CategorySweepResult> {
     `WITH targets AS (
        SELECT ct.id
        FROM coin_transactions ct
-       LEFT JOIN data_retention_settings r ON r.user_id = ct.user_id AND r.content_type = 'game_coins'
-       WHERE ct.created_at < now() - make_interval(days => COALESCE(r.retention_days, ${DEFAULT_RETENTION_DAYS}))
+       JOIN data_retention_settings r ON r.user_id = ct.user_id AND r.content_type = 'game_coins'
+       WHERE ct.created_at < now() - make_interval(days => r.retention_days)
+         AND r.retention_days > ${KEEP_FOREVER}
      )
      DELETE FROM coin_transactions WHERE id IN (SELECT id FROM targets) RETURNING id`,
     "game_coins",

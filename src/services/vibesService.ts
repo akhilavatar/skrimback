@@ -38,7 +38,7 @@ import {
   type ReactionType,
 } from "./reactionsService.js";
 import { getCommentCount, getCommentCountsBatch } from "./commentsService.js";
-import { resolveContentAuthorFilter } from "./privacyService.js";
+import { resolveContentAuthorFilter, appendViewerCanSeeAuthorCondition } from "./privacyService.js";
 import { filterOutHiddenWordItems } from "./keywordFilterService.js";
 import { deleteS3ObjectForMediaUrl } from "./s3Client.js";
 import type { ReshareContentType } from "../types/repost.types.js";
@@ -268,8 +268,10 @@ export async function listVibes(
   const authorIds = options.authorIds && options.authorIds.length > 0 ? options.authorIds : null;
   const filter = await resolveContentAuthorFilter(authorIds, callerUserId);
 
-  const conditions: string[] = [];
   const params: unknown[] = [limit, offset];
+  // Fix round 1 (VIB-B10): For You / Fresh / Trending / Orbit lists now
+  // hide private accounts the caller doesn't follow, and blocks.
+  const conditions: string[] = [appendViewerCanSeeAuthorCondition(params, callerUserId)];
   if (filter.includeAuthorIds) {
     params.push(filter.includeAuthorIds);
     conditions.push(`author_user_id = ANY($${params.length})`);
@@ -337,7 +339,12 @@ export type GetVibeOutcome = { outcome: "found"; vibe: VibeView } | { outcome: "
  * case.
  */
 export async function getVibe(id: string, callerUserId: string | null): Promise<GetVibeOutcome> {
-  const result = await pool.query<VibeDbRow>(`SELECT * FROM vibes WHERE id = $1`, [id]);
+  // Fix round 1 (VIB-B10): a shared Vibe link now respects blocks (either
+  // direction) and private accounts, like the feeds. A null caller is an
+  // internal author lookup and keeps the old behaviour.
+  const params: unknown[] = [id];
+  const visible = callerUserId !== null ? ` AND ${appendViewerCanSeeAuthorCondition(params, callerUserId)}` : "";
+  const result = await pool.query<VibeDbRow>(`SELECT * FROM vibes WHERE id = $1${visible}`, params);
   const row = result.rows[0];
   if (!row) return { outcome: "not_found" };
 

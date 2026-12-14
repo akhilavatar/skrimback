@@ -62,8 +62,8 @@ discoverRouter.get("/discover/search", requireJwtAuth, (req: Request, res: Respo
     }
 
     const [users, posts] = await Promise.all([
-      searchUsers(q, { limit, offset }),
-      searchContent(q, { limit, offset }),
+      searchUsers(callerUserId, q, { limit, offset }),
+      searchContent(callerUserId, q, { limit, offset }),
     ]);
 
     discoverRequestsTotal.inc({ action: "search", outcome: "success" });

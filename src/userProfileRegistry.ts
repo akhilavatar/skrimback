@@ -112,7 +112,7 @@ import {
 } from "./services/userProfileService.js";
 import { createNotification } from "./services/notificationsService.js";
 import { recordProfileView } from "./services/userStatsService.js";
-import { areBlockedEitherDirection } from "./services/privacyService.js";
+import { areBlockedEitherDirection, isPrivateAndLockedForViewer } from "./services/privacyService.js";
 import { getCognitoVerificationStatus } from "./services/cognitoAdminService.js";
 import { updateOrbitVerifiedFlag } from "./services/orbitService.js";
 import { listConversationPartnerUserIds } from "./services/conversationsService.js";
@@ -387,6 +387,22 @@ userProfileRouter.get(
         return;
       }
 
+      // Fix round 1 (IDN-B40): people who blocked you (or whom you
+      // blocked) can't read your lists at all, and a private account's
+      // lists are only for its approved followers.
+      if (userId !== callerUserId) {
+        if (await areBlockedEitherDirection(callerUserId, userId)) {
+          followsRequestsTotal.inc({ action: "followers_list", outcome: "not_found" });
+          res.status(404).json({ success: false, error: "User not found." });
+          return;
+        }
+        if (await isPrivateAndLockedForViewer(userId, callerUserId)) {
+          followsRequestsTotal.inc({ action: "followers_list", outcome: "success" });
+          res.status(200).json({ success: true, followers: [], isPrivateAndLocked: true });
+          return;
+        }
+      }
+
       const followers = await listFollowers(userId, queryParsed.data);
       followsRequestsTotal.inc({ action: "followers_list", outcome: "success" });
       res.status(200).json({ success: true, followers });
@@ -417,6 +433,22 @@ userProfileRouter.get(
         logWarn("Following list rate limited", { userId, callerUserId });
         followsRateLimited(res, "following_list");
         return;
+      }
+
+      // Fix round 1 (IDN-B40): people who blocked you (or whom you
+      // blocked) can't read your lists at all, and a private account's
+      // lists are only for its approved followers.
+      if (userId !== callerUserId) {
+        if (await areBlockedEitherDirection(callerUserId, userId)) {
+          followsRequestsTotal.inc({ action: "following_list", outcome: "not_found" });
+          res.status(404).json({ success: false, error: "User not found." });
+          return;
+        }
+        if (await isPrivateAndLockedForViewer(userId, callerUserId)) {
+          followsRequestsTotal.inc({ action: "following_list", outcome: "success" });
+          res.status(200).json({ success: true, following: [], isPrivateAndLocked: true });
+          return;
+        }
       }
 
       const following = await listFollowing(userId, queryParsed.data);

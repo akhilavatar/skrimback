@@ -374,3 +374,58 @@ export async function resolveContentAuthorFilter(requestedAuthorIds: string[] | 
   const includeAuthorIds = requestedAuthorIds.filter((id) => !blockedSet.has(id) && !privateLockedIds.has(id));
   return { includeAuthorIds, excludeAuthorIds: [] };
 }
+
+// -----------------------------------------------------------------------------
+// Shared "can this viewer see this author's content?" check (fix round 1:
+// SET-B08, PUL-B17/18/19, SPK-B22, VIB-B10, IDN-B40/41/42, DIS-B03). ONE
+// rule, used by every list and single-item read of Pulse posts, Sparks and
+// Vibes, so the content types and the feed/link/repost paths can't drift
+// apart again:
+//
+//   the viewer IS the author
+//   OR ( no block between them in either direction
+//        AND the author is not a private account the viewer doesn't follow )
+//
+// Before this fix the general feeds (For You, Trending, hashtag pages)
+// skipped the private-account half, and the by-id routes (GET /posts/:id,
+// /sparks/:id, /vibes/:id) skipped both halves.
+// -----------------------------------------------------------------------------
+
+/**
+ * Appends `viewerUserId` to `params` and returns a SQL boolean expression
+ * that is true iff the viewer may see content written by the row's
+ * `authorColumn`. `authorColumn` defaults to the unqualified
+ * `author_user_id`, so callers that later re-alias their WHERE clause (the
+ * Trending queries rewrite `author_user_id` to `pp.author_user_id` /
+ * `vv.author_user_id`) keep working. The sub-selects use their own aliases
+ * (`vbu`, `vpu`, `vpf`) and none of those tables has an `author_user_id`
+ * column, so the unqualified name always resolves to the outer row.
+ */
+export function appendViewerCanSeeAuthorCondition(params: unknown[], viewerUserId: string, authorColumn = "author_user_id"): string {
+  params.push(viewerUserId);
+  const viewer = `$${params.length}`;
+  return `(${authorColumn} = ${viewer} OR (
+    NOT EXISTS (
+      SELECT 1 FROM blocked_users vbu
+      WHERE (vbu.blocker_id = ${viewer} AND vbu.blocked_id = ${authorColumn})
+         OR (vbu.blocker_id = ${authorColumn} AND vbu.blocked_id = ${viewer})
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM users vpu
+      WHERE vpu.user_id = ${authorColumn}
+        AND vpu.is_private = true
+        AND NOT EXISTS (SELECT 1 FROM follows vpf WHERE vpf.follower_id = ${viewer} AND vpf.followee_id = vpu.user_id)
+    )
+  ))`;
+}
+
+/**
+ * Single-author form of the same rule, for code paths that already hold
+ * an author id (repost create, followers/following lists, portfolio).
+ * Same result as appendViewerCanSeeAuthorCondition for that author.
+ */
+export async function canViewerSeeAuthorContent(viewerUserId: string, authorUserId: string): Promise<boolean> {
+  if (viewerUserId === authorUserId) return true;
+  if (await areBlockedEitherDirection(viewerUserId, authorUserId)) return false;
+  return !(await isPrivateAndLockedForViewer(authorUserId, viewerUserId));
+}

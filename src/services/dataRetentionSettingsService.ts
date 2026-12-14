@@ -31,11 +31,17 @@ export const DATA_RETENTION_CONTENT_TYPES = [
 export type DataRetentionContentType = (typeof DATA_RETENTION_CONTENT_TYPES)[number];
 
 /** Real, confirmed set from main-app's dataRetention.ts — see the migration's doc comment for the correction this makes from this task's own illustrative list. */
-export const RETENTION_DURATION_DAYS = [1, 7, 14, 28, 56, 84, 182, 365] as const;
+/**
+ * `0` means "keep forever": nothing in that category is ever deleted.
+ * Added in fix round 1 (SET-B19) after the owner decided on Dec 11 that
+ * content is kept forever until the user picks a shorter time.
+ */
+export const KEEP_FOREVER = 0;
+export const RETENTION_DURATION_DAYS = [KEEP_FOREVER, 1, 7, 14, 28, 56, 84, 182, 365] as const;
 export type RetentionDurationDays = (typeof RETENTION_DURATION_DAYS)[number];
 
-/** No row for a (user, contentType) pair means "never explicitly configured" — treated as this value, matching main-app's own DEFAULT_RETENTION_SETTINGS (every category defaults to 365 / "1 year"). */
-export const DEFAULT_RETENTION_DAYS: RetentionDurationDays = 365;
+/** No row for a (user, contentType) pair means "never explicitly configured", which is treated as keep forever (SET-B19; it used to be 365 days, which quietly deleted a year-old post nobody chose to delete). */
+export const DEFAULT_RETENTION_DAYS: RetentionDurationDays = KEEP_FOREVER;
 
 export interface DataRetentionSettingView {
   contentType: DataRetentionContentType;
@@ -52,8 +58,8 @@ interface DataRetentionSettingDbRow {
 /**
  * Returns all SEVEN categories, in `DATA_RETENTION_CONTENT_TYPES` order,
  * always — never a partial list. A category with no explicit row reports
- * the default (365) with `isDefault: true`, so the client can distinguish
- * "you haven't touched this" from "you explicitly picked 1 year."
+ * the default (0, keep forever) with `isDefault: true`, so the client can distinguish
+ * "you haven't touched this" from "you explicitly picked keep forever."
  */
 export async function getRetentionSettings(userId: string): Promise<DataRetentionSettingView[]> {
   const result = await pool.query<DataRetentionSettingDbRow>(

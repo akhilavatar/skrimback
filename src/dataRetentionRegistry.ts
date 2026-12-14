@@ -12,7 +12,7 @@
 // Routes (both requireJwtAuth — accessToken-only, same single checkpoint
 // every other authenticated route in this repo uses):
 //   GET   /data-retention-settings — all 7 categories for the caller,
-//     defaulted to 365 days for any not yet explicitly set (see
+//     defaulted to keep forever (0) for any not yet explicitly set (see
 //     dataRetentionSettingsService.ts's getRetentionSettings doc comment).
 //   PATCH /data-retention-settings — {contentType, retentionDays}. Upsert.
 // -----------------------------------------------------------------------------
