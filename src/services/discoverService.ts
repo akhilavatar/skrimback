@@ -1,0 +1,225 @@
+// -----------------------------------------------------------------------------
+// src/services/discoverService.ts
+//
+// Real data logic behind src/discoverRegistry.ts's REST routes. Today,
+// main-app's Discover screen (separate repo) fakes people-search and
+// suggested-creators entirely with a bundled mockUsers.ts array — there is
+// no real search or recommendation logic anywhere server-side before this
+// file. Built on top of Phase 1's `users`/`follows` tables
+// (userProfileService.ts) and Phase 0b's `pulse_posts`/`sparks`/`vibes`
+// tables (pulsePostsService.ts/sparksService.ts/vibesService.ts) — no new
+// tables, no migration.
+//
+// This is a simple ILIKE search, not a full text-search engine — a
+// deliberate scope choice, not an oversight. If search quality becomes a
+// real product need later (relevance ranking, typo tolerance, stemming),
+// a proper search index (Postgres full-text search via `tsvector`, or an
+// external service like Elasticsearch/Algolia) should replace this. ILIKE
+// against a `users`/content-table scan is the right scope for this pass:
+// cheap to build, cheap to reason about, and correct for the "does this
+// substring appear" question a basic search bar actually needs.
+//
+// `UserDbRow`/the profile row-mapping shape are duplicated from
+// userProfileService.ts rather than imported (that module doesn't export
+// its internal row mapper) — same "no shared mapping-function coupling
+// beyond what's needed" posture contentRegistry.ts's/repostsRegistry.ts's
+// own duplicated resolveContentAuthor helpers already establish for this
+// repo. The `UserProfile` TYPE itself is shared (imported), since it's
+// the same real shape, not a coincidentally-similar one.
+// -----------------------------------------------------------------------------
+
+import { pool } from "../db/pool.js";
+import type { UserProfile, ProfileLink } from "./userProfileService.js";
+import type { ReshareContentType } from "../types/repost.types.js";
+
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 50;
+
+function clampPagination(options: { limit?: number; offset?: number }): { limit: number; offset: number } {
+  return {
+    limit: Math.min(Math.max(options.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT),
+    offset: Math.max(options.offset ?? 0, 0),
+  };
+}
+
+/**
+ * Escapes LIKE/ILIKE wildcard metacharacters (`%`, `_`) and the escape
+ * character itself (`\`) in user-supplied search text, so a search for a
+ * literal "50%" or "a_b" behaves as the user expects instead of being
+ * interpreted as a wildcard — correctness, not just abuse-prevention
+ * (Postgres's default LIKE escape character is `\`).
+ */
+function escapeLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+// -----------------------------------------------------------------------------
+// People search
+// -----------------------------------------------------------------------------
+
+interface UserDbRow {
+  user_id: string;
+  display_name: string | null;
+  username: string | null;
+  bio: string | null;
+  avatar_url: string | null;
+  cover_url: string | null;
+  location: string | null;
+  links: ProfileLink[] | null;
+  created_at: string;
+  updated_at: string;
+  is_private: boolean;
+  banner_theme?: string | null;
+  status_message?: string | null;
+}
+
+function mapProfileRow(row: UserDbRow): UserProfile {
+  return {
+    userId: row.user_id,
+    hasProfile: true,
+    displayName: row.display_name,
+    username: row.username,
+    bio: row.bio,
+    avatarUrl: row.avatar_url,
+    coverUrl: row.cover_url,
+    location: row.location,
+    links: row.links ?? [],
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    isPrivate: row.is_private,
+    bannerTheme: row.banner_theme || null,
+    statusMessage: row.status_message || null,
+  };
+}
+
+/**
+ * Matches `username` OR `display_name`, case-insensitive substring —
+ * whatever a real user has actually saved via `PATCH /users/me` (a Cognito
+ * sub with no saved profile is, correctly, unsearchable — there's nothing
+ * to match against). Alphabetical, not relevance-ranked (a plain ILIKE
+ * scan has no relevance score to rank by) — see this module's own doc
+ * comment for why that's an acceptable scope for this pass.
+ */
+export async function searchUsers(query: string, options: { limit?: number; offset?: number } = {}): Promise<UserProfile[]> {
+  const { limit, offset } = clampPagination(options);
+  const pattern = `%${escapeLikePattern(query)}%`;
+
+  const result = await pool.query<UserDbRow>(
+    `SELECT user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private
+     FROM users
+     WHERE username ILIKE $1 OR display_name ILIKE $1
+     ORDER BY username ASC NULLS LAST, display_name ASC NULLS LAST
+     LIMIT $2 OFFSET $3`,
+    [pattern, limit, offset],
+  );
+  return result.rows.map(mapProfileRow);
+}
+
+// -----------------------------------------------------------------------------
+// Content search
+// -----------------------------------------------------------------------------
+
+export interface DiscoverContentResult {
+  id: string;
+  contentType: ReshareContentType;
+  authorUserId: string;
+  text: string | null;
+  createdAt: string;
+}
+
+interface ContentSearchDbRow {
+  id: string;
+  author_user_id: string;
+  text: string | null;
+  created_at: string;
+}
+
+/**
+ * Searches `caption` (pulse_posts, vibes) / `text_content` (sparks) across
+ * all three content tables and merges the results into one newest-first
+ * list. Each per-table query fetches its own top `offset + limit` matches
+ * (already ORDER BY created_at DESC, capped at MAX_LIMIT) before merging —
+ * this keeps the final merge-then-slice correct without an expensive
+ * cross-table UNION query, at the cost of only supporting pagination up to
+ * MAX_LIMIT total combined results, matching this module's own "keep this
+ * cheap, not a full search engine" scope. Deliberately does NOT hydrate
+ * reactionCounts/myReaction/commentCount (unlike listPulsePosts/
+ * listSparks/listVibes) — a search result list has no reason to pay for
+ * per-item reaction/comment queries the caller likely never renders.
+ * Sparks respects the same `expires_at > now()` TTL filter listSparks
+ * already applies — an expired Spark shouldn't be discoverable via search
+ * either.
+ */
+export async function searchContent(query: string, options: { limit?: number; offset?: number } = {}): Promise<DiscoverContentResult[]> {
+  const { limit, offset } = clampPagination(options);
+  const fetchCount = Math.min(limit + offset, MAX_LIMIT);
+  const pattern = `%${escapeLikePattern(query)}%`;
+
+  const [postsResult, sparksResult, vibesResult] = await Promise.all([
+    pool.query<ContentSearchDbRow>(
+      // Never search scheduled (not live yet) or sealed Time Capsule posts.
+      `SELECT id, author_user_id, caption AS text, created_at FROM pulse_posts
+        WHERE caption ILIKE $1 AND created_at <= now() AND (unlock_at IS NULL OR unlock_at <= now())
+        ORDER BY created_at DESC LIMIT $2`,
+      [pattern, fetchCount],
+    ),
+    pool.query<ContentSearchDbRow>(
+      `SELECT id, author_user_id, text_content AS text, created_at FROM sparks WHERE text_content ILIKE $1 AND expires_at > now() ORDER BY created_at DESC LIMIT $2`,
+      [pattern, fetchCount],
+    ),
+    pool.query<ContentSearchDbRow>(
+      `SELECT id, author_user_id, caption AS text, created_at FROM vibes WHERE caption ILIKE $1 ORDER BY created_at DESC LIMIT $2`,
+      [pattern, fetchCount],
+    ),
+  ]);
+
+  const merged: DiscoverContentResult[] = [
+    ...postsResult.rows.map((r) => ({ id: r.id, contentType: "pulse_post" as const, authorUserId: r.author_user_id, text: r.text, createdAt: r.created_at })),
+    ...sparksResult.rows.map((r) => ({ id: r.id, contentType: "spark" as const, authorUserId: r.author_user_id, text: r.text, createdAt: r.created_at })),
+    ...vibesResult.rows.map((r) => ({ id: r.id, contentType: "vibe" as const, authorUserId: r.author_user_id, text: r.text, createdAt: r.created_at })),
+  ];
+  merged.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+  return merged.slice(offset, offset + limit);
+}
+
+// -----------------------------------------------------------------------------
+// Suggested creators
+// -----------------------------------------------------------------------------
+
+export interface SuggestedCreator extends UserProfile {
+  followerCount: number;
+}
+
+interface SuggestedCreatorDbRow extends UserDbRow {
+  follower_count: string;
+}
+
+const DEFAULT_SUGGESTED_LIMIT = 20;
+const MAX_SUGGESTED_LIMIT = 20;
+
+/**
+ * "Popular accounts you don't follow yet" — an intentionally simple
+ * heuristic (real follower count, descending), NOT a real recommendation
+ * engine (no interest/affinity/mutual-connection scoring). That's out of
+ * scope for this pass; this exists to make main-app's Discover screen show
+ * something real instead of a hardcoded mock list. Excludes the caller
+ * themselves and anyone already followed. Capped at 20 — a fixed
+ * discovery shelf, not a paginated feed, so there's no `offset` param.
+ */
+export async function getSuggestedCreators(callerUserId: string, options: { limit?: number } = {}): Promise<SuggestedCreator[]> {
+  const limit = Math.min(Math.max(options.limit ?? DEFAULT_SUGGESTED_LIMIT, 1), MAX_SUGGESTED_LIMIT);
+
+  const result = await pool.query<SuggestedCreatorDbRow>(
+    `SELECT u.user_id, u.display_name, u.username, u.bio, u.avatar_url, u.cover_url, u.location, u.links, u.created_at, u.updated_at, u.is_private,
+            COUNT(f2.follower_id) AS follower_count
+     FROM users u
+     LEFT JOIN follows f2 ON f2.followee_id = u.user_id
+     WHERE u.user_id <> $1
+       AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followee_id = u.user_id)
+     GROUP BY u.user_id
+     ORDER BY follower_count DESC, u.created_at DESC
+     LIMIT $2`,
+    [callerUserId, limit],
+  );
+  return result.rows.map((row) => ({ ...mapProfileRow(row), followerCount: Number(row.follower_count) }));
+}

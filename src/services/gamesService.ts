@@ -1,0 +1,330 @@
+// -----------------------------------------------------------------------------
+// src/services/gamesService.ts
+//
+// Real score persistence + minimal server-side validation for Discover's
+// solo games (Snake, Emoji Guess). Root cause: both games run entirely
+// client-side today — a score is whatever the client claims it is,
+// including in Phase 15's Game Challenges, where `score_to_beat` is
+// "trusted as given from the challenger" by that feature's own explicit
+// design note. This file is what gives this repo a real, persisted score
+// record for the first time, plus a real coin/Pulse Score reward for
+// genuine gameplay (replacing the fake "500-50,000 coins per game"
+// promise that had no real payout behind it — see GamesRewardConfig's
+// doc comment, src/config.ts).
+//
+// HONEST SCOPING NOTE, same posture as gameChallengesService.ts's own:
+// the anti-cheat here is a basic sanity ceiling per game type
+// (gamesSchemas.ts's SCORE_SANITY_CEILING), NOT full server-authoritative
+// gameplay simulation — this repo does not re-run either game's actual
+// logic server-side to verify a submitted score is achievable move-by-
+// move. A determined cheater capable of running a headless client could
+// still submit a merely-implausible-but-under-the-ceiling score
+// undetected. What IS real and load-bearing: a score can only be
+// submitted once per session (a fresh POST /games/:gameType/start is
+// required before every submission, and that session token is consumed
+// exactly once — see claimSession below), so there is no unlimited/free
+// replay of the same "proof of play."
+// -----------------------------------------------------------------------------
+
+import { randomBytes } from "node:crypto";
+import { pool } from "../db/pool.js";
+import { config } from "../config.js";
+import { logAudit, logError } from "../logger.js";
+import { pushToUser } from "../redis/userNotify.js";
+import { getBalance, creditCoins } from "./coinsService.js";
+import type { CoinBalance } from "./coinsService.js";
+import { awardPulseScore } from "./userStatsService.js";
+import { SCORE_SANITY_CEILING } from "../validators/gamesSchemas.js";
+import type { GameType } from "../validators/gamesSchemas.js";
+
+// -----------------------------------------------------------------------------
+// POST /games/:gameType/start
+// -----------------------------------------------------------------------------
+
+export interface GameSession {
+  sessionToken: string;
+  gameType: GameType;
+  startedAt: string;
+  expiresAt: string;
+}
+
+interface GameSessionStartDbRow {
+  session_token: string;
+  started_at: string;
+  expires_at: string;
+}
+
+/** session_token is a real, high-entropy, server-generated random value (same generation convention as src/redis/qrPairing.ts's pairingToken) — a client can't simply invent one and skip the "did you actually start a session" check. */
+export async function startGameSession(userId: string, gameType: GameType): Promise<GameSession> {
+  const sessionToken = randomBytes(32).toString("base64url");
+  const result = await pool.query<GameSessionStartDbRow>(
+    `INSERT INTO game_sessions (user_id, game_type, session_token, expires_at)
+     VALUES ($1, $2, $3, now() + ($4 || ' seconds')::interval)
+     RETURNING session_token, started_at, expires_at`,
+    [userId, gameType, sessionToken, config.gamesSessionTtlSeconds],
+  );
+  const row = result.rows[0];
+  return { sessionToken: row.session_token, gameType, startedAt: row.started_at, expiresAt: row.expires_at };
+}
+
+// -----------------------------------------------------------------------------
+// POST /games/:gameType/submit-score
+// -----------------------------------------------------------------------------
+
+type ClaimResult =
+  | { claimed: true }
+  | { claimed: false; reason: "not_found" | "forbidden" | "wrong_game_type" | "already_consumed" | "expired" };
+
+/**
+ * The actual anti-replay gate: a single atomic guarded UPDATE
+ * (`WHERE ... AND consumed = false AND expires_at > now()`), never a
+ * read-then-write — same "atomic, not read-then-write" discipline this
+ * repo already applies to coin-wallet balance mutations
+ * (coinsService.ts) and poll-vote counting (server.ts's
+ * CAST_VOTE_SCRIPT). Two concurrent submissions for the same session
+ * token can never both succeed: exactly one UPDATE wins, the other sees
+ * `rowCount === 0` and falls through to the diagnostic-only read below
+ * (which does NOT retry the claim — it only exists to report a specific,
+ * honest reason for the rejection).
+ */
+async function claimSession(sessionToken: string, userId: string, gameType: GameType): Promise<ClaimResult> {
+  const claim = await pool.query(
+    `UPDATE game_sessions SET consumed = true
+     WHERE session_token = $1 AND user_id = $2 AND game_type = $3 AND consumed = false AND expires_at > now()`,
+    [sessionToken, userId, gameType],
+  );
+  if ((claim.rowCount ?? 0) > 0) return { claimed: true };
+
+  const existing = await pool.query<{ user_id: string; game_type: GameType; consumed: boolean; expires_at: string }>(
+    `SELECT user_id, game_type, consumed, expires_at FROM game_sessions WHERE session_token = $1`,
+    [sessionToken],
+  );
+  const row = existing.rows[0];
+  if (!row) return { claimed: false, reason: "not_found" };
+  if (row.user_id !== userId) return { claimed: false, reason: "forbidden" };
+  if (row.game_type !== gameType) return { claimed: false, reason: "wrong_game_type" };
+  if (row.consumed) return { claimed: false, reason: "already_consumed" };
+  return { claimed: false, reason: "expired" };
+}
+
+/**
+ * Marks any still-open ('accepted', no winner yet) Game Challenge of this
+ * game type as won by `userId`, wherever this real score beats that
+ * challenge's `score_to_beat` — the first piece of real challenge-outcome
+ * verification (see src/gameChallengesRegistry.ts's module doc comment).
+ * Deliberately excludes challenges `userId` themselves created
+ * (`challenger_user_id <> $1`) — a challenge is "beat MY score," so only
+ * the OTHER party (whoever the challenger challenged) can win it, and
+ * scoped to conversations `userId` is actually a member of (real
+ * membership, not trusted from the caller). A single real score can win
+ * more than one open challenge at once, by design — no reason to cap it
+ * to one.
+ */
+async function markChallengesWonIfBeaten(userId: string, gameType: GameType, score: number): Promise<string[]> {
+  const result = await pool.query<{ id: string; challenger_user_id: string }>(
+    `UPDATE game_challenges
+     SET winner_user_id = $1
+     WHERE game_type = $2
+       AND status = 'accepted'
+       AND winner_user_id IS NULL
+       AND challenger_user_id <> $1
+       AND score_to_beat IS NOT NULL
+       AND score_to_beat < $3
+       AND conversation_id IN (SELECT conversation_id FROM conversation_members WHERE user_id = $1)
+     RETURNING id, challenger_user_id`,
+    [userId, gameType, score],
+  );
+
+  for (const row of result.rows) {
+    void pushToUser(row.challenger_user_id, { type: "game-challenge-won", challengeId: row.id, winnerUserId: userId }).catch((err: unknown) => {
+      logError("Failed to push game-challenge-won", {
+        challengerUserId: row.challenger_user_id,
+        challengeId: row.id,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    });
+  }
+
+  return result.rows.map((row) => row.id);
+}
+
+export interface GameScoreRecord {
+  id: string;
+  userId: string;
+  gameType: GameType;
+  score: number;
+  createdAt: string;
+}
+
+interface GameScoreDbRow {
+  id: string;
+  user_id: string;
+  game_type: GameType;
+  score: number;
+  created_at: string;
+}
+
+function mapScoreRow(row: GameScoreDbRow): GameScoreRecord {
+  return { id: row.id, userId: row.user_id, gameType: row.game_type, score: row.score, createdAt: row.created_at };
+}
+
+export type SubmitScoreOutcome =
+  | {
+      outcome: "success";
+      score: GameScoreRecord;
+      coinsAwarded: number;
+      balance: CoinBalance;
+      pulseScore: number;
+      challengesWon: string[];
+    }
+  | { outcome: "invalid"; reason: string }
+  | { outcome: "not_found" }
+  | { outcome: "forbidden" }
+  | { outcome: "conflict"; reason: "already_consumed" | "expired" };
+
+/**
+ * The one entry point every real score submission goes through. Order of
+ * operations, deliberately in this sequence:
+ *   1. Sanity ceiling check (cheap, no DB write yet — reject obviously
+ *      fabricated scores before touching any session state).
+ *   2. Atomic session claim (see claimSession above) — the real
+ *      anti-replay gate.
+ *   3. Persist the score row (game_scores.session_token is UNIQUE — real
+ *      defense-in-depth on top of step 2, not a redundant check: even a
+ *      hypothetical future bug in claimSession's atomicity would still be
+ *      caught here).
+ *   4. Real coin reward (creditCoins, Phase 8A) — skipped entirely for a
+ *      zero-coin result (creditCoins requires a positive amount).
+ *   5. Real Pulse Score award (awardPulseScore, Phase 8B) — gameplay was
+ *      always meant to count toward Daily Missions/Pulse Score.
+ *   6. Real challenge-outcome verification (markChallengesWonIfBeaten).
+ */
+export async function submitScore(userId: string, gameType: GameType, sessionToken: string, score: number): Promise<SubmitScoreOutcome> {
+  const ceiling = SCORE_SANITY_CEILING[gameType];
+  if (score > ceiling) {
+    return { outcome: "invalid", reason: `Score exceeds the sanity ceiling for ${gameType} (max ${ceiling}).` };
+  }
+
+  const claim = await claimSession(sessionToken, userId, gameType);
+  if (!claim.claimed) {
+    if (claim.reason === "not_found") return { outcome: "not_found" };
+    if (claim.reason === "forbidden") return { outcome: "forbidden" };
+    if (claim.reason === "wrong_game_type") return { outcome: "invalid", reason: "This session was issued for a different game type." };
+    return { outcome: "conflict", reason: claim.reason };
+  }
+
+  const scoreResult = await pool.query<GameScoreDbRow>(
+    `INSERT INTO game_scores (user_id, game_type, score, session_token)
+     VALUES ($1, $2, $3, $4)
+     RETURNING id, user_id, game_type, score, created_at`,
+    [userId, gameType, score, sessionToken],
+  );
+  const scoreRecord = mapScoreRow(scoreResult.rows[0]);
+
+  const coinsAwarded = Math.min(score * config.gamesReward.coinsPerPoint, config.gamesReward.maxCoinsPerSession);
+  const balance = coinsAwarded > 0 ? await creditCoins(userId, coinsAwarded, `game_score_reward_${gameType}`) : await getBalance(userId);
+
+  const pulseResult = await awardPulseScore(userId, "game_played", config.gamesReward.pulseScorePoints);
+
+  const challengesWon = await markChallengesWonIfBeaten(userId, gameType, score);
+
+  logAudit("game_score_submitted", { actorUserId: userId, gameType, score, coinsAwarded, challengesWon }, true);
+
+  return {
+    outcome: "success",
+    score: scoreRecord,
+    coinsAwarded,
+    balance,
+    pulseScore: pulseResult.pulseScore,
+    challengesWon,
+  };
+}
+
+// -----------------------------------------------------------------------------
+// GET /games/:gameType/leaderboard
+// -----------------------------------------------------------------------------
+
+export interface LeaderboardEntry {
+  userId: string;
+  hasProfile: boolean;
+  displayName: string | null;
+  username: string | null;
+  avatarUrl: string | null;
+  score: number;
+  achievedAt: string;
+}
+
+interface LeaderboardDbRow {
+  user_id: string;
+  score: number;
+  achieved_at: string;
+  profile_user_id: string | null;
+  display_name: string | null;
+  username: string | null;
+  avatar_url: string | null;
+}
+
+const DEFAULT_LEADERBOARD_LIMIT = 50;
+const MAX_LEADERBOARD_LIMIT = 50;
+
+/**
+ * Real top scores — one row per DISTINCT player (that player's own best
+ * score for this game type), not a raw list of every submission, so one
+ * prolific player can't occupy multiple leaderboard slots. This is what
+ * replaces "Beat my score! Fast reflexes" with an actually-real "score to
+ * beat."
+ */
+export async function getLeaderboard(gameType: GameType, options: { limit?: number; offset?: number } = {}): Promise<LeaderboardEntry[]> {
+  const limit = Math.min(Math.max(options.limit ?? DEFAULT_LEADERBOARD_LIMIT, 1), MAX_LEADERBOARD_LIMIT);
+  const offset = Math.max(options.offset ?? 0, 0);
+
+  const result = await pool.query<LeaderboardDbRow>(
+    `SELECT best.user_id, best.score, best.achieved_at,
+            u.user_id AS profile_user_id, u.display_name, u.username, u.avatar_url
+     FROM (
+       SELECT DISTINCT ON (user_id) user_id, score, created_at AS achieved_at
+       FROM game_scores
+       WHERE game_type = $1
+       ORDER BY user_id, score DESC, created_at DESC
+     ) best
+     LEFT JOIN users u ON u.user_id = best.user_id
+     ORDER BY best.score DESC, best.achieved_at ASC
+     LIMIT $2 OFFSET $3`,
+    [gameType, limit, offset],
+  );
+
+  return result.rows.map((row) => ({
+    userId: row.user_id,
+    hasProfile: row.profile_user_id !== null,
+    displayName: row.display_name,
+    username: row.username,
+    avatarUrl: row.avatar_url,
+    score: row.score,
+    achievedAt: row.achieved_at,
+  }));
+}
+
+// -----------------------------------------------------------------------------
+// GET /games/:gameType/my-best
+// -----------------------------------------------------------------------------
+
+/** `null` for a user with no real score submission yet — never a fabricated 0 (this repo's established "absence is a valid empty state" posture, e.g. coinsService.ts's getBalance for a fresh user). Also consulted internally by gameChallengesService.ts's createChallenge for the real, non-trusted score_to_beat. */
+/** Every game's personal best for one user in one query: {gameType: best}. Games never played are omitted. */
+export async function getMyBests(userId: string): Promise<Record<string, number>> {
+  const result = await pool.query<{ game_type: string; best: number }>(
+    `SELECT game_type, MAX(score) AS best FROM game_scores WHERE user_id = $1 GROUP BY game_type`,
+    [userId],
+  );
+  const out: Record<string, number> = {};
+  for (const row of result.rows) if (row.best !== null && row.best !== undefined) out[row.game_type] = Number(row.best);
+  return out;
+}
+
+export async function getMyBest(userId: string, gameType: GameType): Promise<number | null> {
+  const result = await pool.query<{ best: number | null }>(`SELECT MAX(score) AS best FROM game_scores WHERE user_id = $1 AND game_type = $2`, [
+    userId,
+    gameType,
+  ]);
+  const best = result.rows[0]?.best;
+  return best === null || best === undefined ? null : Number(best);
+}

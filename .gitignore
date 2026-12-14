@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment files — NEVER commit real secrets (DATABASE_URL, REDIS_URL,
+# Cognito config, etc.). .env.example (committed) documents every
+# variable with placeholder/default values only.
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS/editor cruft
+.DS_Store
+*.swp

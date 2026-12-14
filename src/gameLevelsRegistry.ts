@@ -1,0 +1,107 @@
+// -----------------------------------------------------------------------------
+// src/gameLevelsRegistry.ts — level progress routes (Bubble Shooter first).
+//   GET  /games/:gameType/levels                 my highest level + stars per level
+//   POST /games/:gameType/levels/:level/complete {stars: 1-3, score}
+//   GET/PUT/DELETE /games/:gameType/levels/save   a half-played level
+//        (PUT {level, state}: continue later on any phone; Snakes & Ladders)
+// -----------------------------------------------------------------------------
+import { Router } from "express";
+import type { Request, Response } from "express";
+import { z } from "zod";
+import { config } from "./config.js";
+import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
+import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
+import { logWarn } from "./logger.js";
+import { clearSave, completeLevel, getProgress, getSave, LEVEL_GAMES, LevelError, putSave } from "./services/gameLevelsService.js";
+
+const readLimiter = new TokenBucketRateLimiter("http-game-levels-read");
+const writeLimiter = new TokenBucketRateLimiter("http-game-levels-write");
+const saveLimiter = new TokenBucketRateLimiter("http-game-levels-save");
+
+export const gameLevelsRouter = Router();
+
+const bodySchema = z.object({ stars: z.number().int().min(1).max(3), score: z.number().int().min(0).max(10_000_000).optional() });
+
+function gameOf(req: Request, res: Response): string | null {
+  const g = String(req.params.gameType);
+  if (!LEVEL_GAMES[g]) { res.status(404).json({ success: false, error: "Unknown game." }); return null; }
+  return g;
+}
+
+gameLevelsRouter.get("/games/:gameType/levels", requireJwtAuth, async (req: Request, res: Response) => {
+  const g = gameOf(req, res);
+  if (!g) return;
+  const me = req.authUser!.userId;
+  try {
+    if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, progress: await getProgress(me, g) });
+  } catch (e) {
+    logWarn("game levels read failed", { error: (e as Error).name });
+    res.status(500).json({ success: false, error: "Something went wrong." });
+  }
+});
+
+gameLevelsRouter.post("/games/:gameType/levels/:level/complete", requireJwtAuth, async (req: Request, res: Response) => {
+  const g = gameOf(req, res);
+  if (!g) return;
+  const level = Number(req.params.level);
+  const body = bodySchema.safeParse(req.body);
+  if (!body.success) return res.status(400).json({ success: false, error: body.error.issues[0]?.message || "Invalid request." });
+  const me = req.authUser!.userId;
+  try {
+    // generous: a level takes at least ~20 s to play
+    if (!(await writeLimiter.consume(me, config.gamesRateLimits.submit))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, progress: await completeLevel(me, g, level, body.data.stars, body.data.score ?? 0) });
+  } catch (e) {
+    if (e instanceof LevelError) return res.status(e.status).json({ success: false, error: e.message });
+    logWarn("game level complete failed", { error: (e as Error).name });
+    res.status(500).json({ success: false, error: "Something went wrong." });
+  }
+});
+
+const saveSchema = z.object({ level: z.number().int().min(1).max(10_000), state: z.record(z.string(), z.unknown()) });
+
+gameLevelsRouter.get("/games/:gameType/levels/save", requireJwtAuth, async (req: Request, res: Response) => {
+  const g = gameOf(req, res);
+  if (!g) return;
+  const me = req.authUser!.userId;
+  try {
+    if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, save: await getSave(me, g) });
+  } catch (e) {
+    logWarn("game level save read failed", { error: (e as Error).name });
+    res.status(500).json({ success: false, error: "Something went wrong." });
+  }
+});
+
+gameLevelsRouter.put("/games/:gameType/levels/save", requireJwtAuth, async (req: Request, res: Response) => {
+  const g = gameOf(req, res);
+  if (!g) return;
+  const body = saveSchema.safeParse(req.body);
+  if (!body.success) return res.status(400).json({ success: false, error: body.error.issues[0]?.message || "Invalid request." });
+  const me = req.authUser!.userId;
+  try {
+    // the phone saves at most every few seconds while playing
+    if (!(await saveLimiter.consume(me, config.gamesRateLimits.submit))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    await putSave(me, g, body.data.level, body.data.state);
+    res.json({ success: true });
+  } catch (e) {
+    if (e instanceof LevelError) return res.status(e.status).json({ success: false, error: e.message });
+    logWarn("game level save failed", { error: (e as Error).name });
+    res.status(500).json({ success: false, error: "Something went wrong." });
+  }
+});
+
+gameLevelsRouter.delete("/games/:gameType/levels/save", requireJwtAuth, async (req: Request, res: Response) => {
+  const g = gameOf(req, res);
+  if (!g) return;
+  const me = req.authUser!.userId;
+  try {
+    if (!(await saveLimiter.consume(me, config.gamesRateLimits.submit))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    await clearSave(me, g);
+    res.json({ success: true });
+  } catch (e) {
+    logWarn("game level save clear failed", { error: (e as Error).name });
+    res.status(500).json({ success: false, error: "Something went wrong." });
+  }
+});

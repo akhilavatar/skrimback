@@ -1,0 +1,128 @@
+// -----------------------------------------------------------------------------
+// Input validation for the user profile + follow graph REST routes
+// (src/userProfileRegistry.ts). Same conventions as src/validators/
+// worldsSchemas.ts / groupChatSchemas.ts: plain zod object schemas,
+// `safeParse`, bounded string lengths, regex-constrained ids.
+// -----------------------------------------------------------------------------
+
+import { z } from "zod";
+
+const USER_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+/** Lowercase letters/digits/underscore only, 3-30 chars — validated case-insensitively then normalized to lowercase (see the `.transform` below), so a single plain unique index on `users.username` is enough (no "alice" vs "Alice" collision to guard against separately). */
+const USERNAME_RE = /^[A-Za-z0-9_]{3,30}$/;
+
+export const userIdParamSchema = z.object({
+  userId: z.string().regex(USER_ID_RE, "userId contains invalid characters or is too long"),
+});
+
+/** Fix: Private Account approval-gating — POST /follow-requests/:requestId/{approve,deny} route param. Same uuid-param convention as conversationSchemas.ts's requestIdParamSchema. */
+/** POST /users/lookup — resolves author ids to public display info (name, @username, avatar) in one call. */
+export const lookupUsersSchema = z.object({
+  userIds: z.array(z.string().regex(USER_ID_RE, "userId contains invalid characters or is too long")).min(1).max(100),
+});
+
+export const followRequestIdParamSchema = z.object({
+  requestId: z.string().uuid("requestId must be a valid UUID"),
+});
+
+export const usernameParamSchema = z.object({
+  username: z
+    .string()
+    .regex(USERNAME_RE, "username must be 3-30 characters, letters/digits/underscore only")
+    .transform((s) => s.toLowerCase()),
+});
+
+const profileLinkSchema = z.object({
+  label: z.string().min(1).max(60),
+  url: z.string().min(1).max(500),
+});
+
+/**
+ * Feature: real Age Filter (Orbit) — `dateOfBirth` is a genuinely SENSITIVE
+ * field, kept out of `UserProfile`'s public shape entirely (see
+ * userProfileService.ts's `upsertProfile` doc comment: it's accepted here,
+ * persisted, and never read back by ANY route — not even GET /users/me).
+ * `YYYY-MM-DD` calendar-date string, must be in the past and not older than
+ * 120 years (matches `users.date_of_birth`'s own DB CHECK, migration
+ * 1735400000000 — defense in depth, not the only bound).
+ */
+const DATE_OF_BIRTH_RE = /^\d{4}-\d{2}-\d{2}$/;
+const dateOfBirthSchema = z.string().regex(DATE_OF_BIRTH_RE, "dateOfBirth must be YYYY-MM-DD").refine(
+  (val) => {
+    const parsed = new Date(`${val}T00:00:00.000Z`);
+    if (Number.isNaN(parsed.getTime())) return false;
+    const now = Date.now();
+    const minMs = now - 120 * 365.25 * 24 * 60 * 60 * 1000;
+    return parsed.getTime() <= now && parsed.getTime() >= minMs;
+  },
+  { message: "dateOfBirth must be a real past date, no more than 120 years ago" },
+);
+
+/**
+ * At least one field required — matches this repo's own
+ * updateBrandingSchema precedent (worldsSchemas.ts): a PATCH with an empty
+ * body isn't a meaningful request. `username`, when provided, is
+ * normalized to lowercase here (see USERNAME_RE's doc comment above)
+ * before it ever reaches userProfileService.ts's upsertProfile.
+ */
+export const updateProfileSchema = z
+  .object({
+    displayName: z.string().max(100).optional(),
+    username: z
+      .string()
+      .regex(USERNAME_RE, "username must be 3-30 characters, letters/digits/underscore only")
+      .transform((s) => s.toLowerCase())
+      .optional(),
+    bio: z.string().max(500).optional(),
+    avatarUrl: z.string().max(2048).optional(),
+    coverUrl: z.string().max(2048).optional(),
+    location: z.string().max(120).optional(),
+    links: z.array(profileLinkSchema).max(10).optional(),
+    dateOfBirth: dateOfBirthSchema.optional(),
+    bannerTheme: z.string().max(40).regex(/^[a-z0-9_-]*$/i, "bannerTheme must be a theme id").optional(),
+    statusMessage: z.string().max(60).optional(),
+  })
+  .refine(
+    (val) =>
+      val.displayName !== undefined ||
+      val.username !== undefined ||
+      val.bio !== undefined ||
+      val.avatarUrl !== undefined ||
+      val.coverUrl !== undefined ||
+      val.location !== undefined ||
+      val.links !== undefined ||
+      val.dateOfBirth !== undefined ||
+      val.bannerTheme !== undefined ||
+      val.statusMessage !== undefined,
+    { message: "At least one profile field is required" },
+  );
+
+/**
+ * `limit`/`offset` are lenient-clamped by userProfileService.ts's
+ * listFollowers/listFollowing (same "clamp, don't strictly reject"
+ * convention as notificationSchemas.ts's listNotificationsQuerySchema),
+ * not strictly enforced here.
+ */
+export const paginationQuerySchema = z.object({
+  limit: z.coerce.number().int().nonnegative().optional(),
+  offset: z.coerce.number().int().nonnegative().optional(),
+});
+
+/**
+ * Connect real-features pass — PATCH /users/me/mood. `mood` is a short,
+ * free-form string (main-app's own mood picker is expected to send either
+ * a short emoji+label preset or free text — this server has no fixed enum
+ * to validate against, same "open string, bounded length" posture as
+ * paymentSchemas.ts's purchaseType). 100 chars is generous for a status
+ * line while still bounding it against an absurd value.
+ */
+export const updateMoodSchema = z.object({
+  mood: z.string().min(1).max(100),
+});
+
+export type UserIdParam = z.infer<typeof userIdParamSchema>;
+export type UsernameParam = z.infer<typeof usernameParamSchema>;
+export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
+export type PaginationQuery = z.infer<typeof paginationQuerySchema>;
+export type FollowRequestIdParam = z.infer<typeof followRequestIdParamSchema>;
+export type UpdateMoodInput = z.infer<typeof updateMoodSchema>;

@@ -1,0 +1,104 @@
+// -----------------------------------------------------------------------------
+// Veil account — PIN, decoy PIN and settings saved on the server so Veil
+// works on a new phone without setting it up again.
+//
+// PINs are stored as salted scrypt hashes ("scrypt$<salt>$<hash>"), with an
+// optional server secret (VEIL_PIN_PEPPER) mixed in. The hash is never sent
+// back to any client; a PIN can only be checked through verifyVeilPin,
+// which the route rate-limits hard (10 tries / 15 min by default).
+// -----------------------------------------------------------------------------
+import { randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
+import { pool } from "../db/pool.js";
+import { config } from "../config.js";
+
+const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, keylen: number) => Promise<Buffer>;
+
+async function hashPin(pin: string): Promise<string> {
+  const salt = randomBytes(16);
+  const out = await scrypt(`${config.veilPinPepper}:${pin}`, salt, 32);
+  return `scrypt$${salt.toString("base64")}$${out.toString("base64")}`;
+}
+
+async function pinMatches(pin: string, stored: string | null): Promise<boolean> {
+  if (!stored) return false;
+  const [kind, saltB64, hashB64] = stored.split("$");
+  if (kind !== "scrypt" || !saltB64 || !hashB64) return false;
+  const expected = Buffer.from(hashB64, "base64");
+  const got = await scrypt(`${config.veilPinPepper}:${pin}`, Buffer.from(saltB64, "base64"), expected.length);
+  return got.length === expected.length && timingSafeEqual(got, expected);
+}
+
+interface VeilAccountRow { user_id: string; pin_hash: string | null; decoy_hash: string | null; settings: unknown; settings_updated_at: Date | null }
+
+async function getRow(userId: string): Promise<VeilAccountRow | undefined> {
+  return (await pool.query<VeilAccountRow>(`SELECT * FROM veil_accounts WHERE user_id = $1`, [userId])).rows[0];
+}
+
+export interface VeilAccountView { hasPin: boolean; hasDecoy: boolean; settings: unknown; settingsUpdatedAt: string | null }
+
+export async function getVeilAccount(userId: string): Promise<VeilAccountView> {
+  const row = await getRow(userId);
+  return {
+    hasPin: !!row?.pin_hash,
+    hasDecoy: !!row?.decoy_hash,
+    settings: row?.settings ?? null,
+    settingsUpdatedAt: row?.settings_updated_at ? new Date(row.settings_updated_at).toISOString() : null,
+  };
+}
+
+export type VeilPinMatch = "real" | "decoy" | null;
+
+export async function verifyVeilPin(userId: string, pin: string): Promise<VeilPinMatch> {
+  const row = await getRow(userId);
+  if (!row) return null;
+  if (await pinMatches(pin, row.pin_hash)) return "real";
+  if (await pinMatches(pin, row.decoy_hash)) return "decoy";
+  return null;
+}
+
+export type SetPinOutcome = "ok" | "wrong_current_pin" | "same_as_real" | "no_real_pin";
+
+/** Sets the real PIN. Once a PIN exists, the current PIN is required to change it. */
+export async function setRealPin(userId: string, pin: string, currentPin: string | undefined): Promise<SetPinOutcome> {
+  const row = await getRow(userId);
+  if (row?.pin_hash && !(currentPin && (await pinMatches(currentPin, row.pin_hash)))) return "wrong_current_pin";
+  const hash = await hashPin(pin);
+  // A new real PIN that equals the old decoy would make the decoy useless — drop the decoy then.
+  const dropDecoy = row?.decoy_hash ? await pinMatches(pin, row.decoy_hash) : false;
+  await pool.query(
+    `INSERT INTO veil_accounts (user_id, pin_hash, updated_at) VALUES ($1, $2, now())
+     ON CONFLICT (user_id) DO UPDATE SET pin_hash = EXCLUDED.pin_hash, updated_at = now()${dropDecoy ? ", decoy_hash = NULL" : ""}`,
+    [userId, hash],
+  );
+  return "ok";
+}
+
+/**
+ * Sets or removes (pin = null) the decoy PIN. Needs the real PIN when one
+ * exists — except that a missing decoy may be added without it (a decoy only
+ * ever opens an empty Veil, so this is how an existing phone uploads it).
+ */
+export async function setDecoyPin(userId: string, pin: string | null, currentPin: string | undefined): Promise<SetPinOutcome> {
+  const row = await getRow(userId);
+  if (!row?.pin_hash) return "no_real_pin";
+  const realOk = !!currentPin && (await pinMatches(currentPin, row.pin_hash));
+  if (!realOk && (pin === null || row.decoy_hash)) return "wrong_current_pin";
+  if (pin !== null && (await pinMatches(pin, row.pin_hash))) return "same_as_real";
+  await pool.query(`UPDATE veil_accounts SET decoy_hash = $2, updated_at = now() WHERE user_id = $1`, [userId, pin === null ? null : await hashPin(pin)]);
+  return "ok";
+}
+
+export async function saveVeilSettings(userId: string, settings: unknown): Promise<string> {
+  const r = await pool.query<{ settings_updated_at: Date }>(
+    `INSERT INTO veil_accounts (user_id, settings, settings_updated_at, updated_at) VALUES ($1, $2, now(), now())
+     ON CONFLICT (user_id) DO UPDATE SET settings = EXCLUDED.settings, settings_updated_at = now(), updated_at = now()
+     RETURNING settings_updated_at`,
+    [userId, JSON.stringify(settings)],
+  );
+  return new Date(r.rows[0]!.settings_updated_at).toISOString();
+}
+
+export async function deleteVeilAccount(userId: string): Promise<void> {
+  await pool.query(`DELETE FROM veil_accounts WHERE user_id = $1`, [userId]);
+}

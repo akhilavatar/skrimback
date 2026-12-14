@@ -1,0 +1,355 @@
+/**
+ * Real group chats (the app used to keep groups only on the creator's
+ * device, so other members never had them).
+ *
+ * Roles: owner (one, the creator) · admin · member.
+ *   - owner/admin: add members, remove members (an admin can't remove the
+ *     owner or another admin), rename, change the photo
+ *   - owner only: make someone admin / member
+ *   - anyone: leave. If the owner leaves, the longest-standing admin (else
+ *     member) becomes owner; the group is deleted when the last person leaves.
+ * Up to 256 members. People who block each other can't be added together.
+ * Messages stay end-to-end encrypted and relay-only; this file only manages
+ * who is in the group. Removing someone also removes them from the group's
+ * live chat room right away.
+ */
+import { randomBytes } from "node:crypto";
+import { pool } from "../db/pool.js";
+import { broadcastToRoom } from "../redis/roomState.js";
+import { evictUserFromRoom } from "../redis/roomEviction.js";
+import { logError } from "../logger.js";
+
+export const MAX_GROUP_MEMBERS = 256;
+export type GroupRole = "owner" | "admin" | "member";
+
+export interface GroupMemberView {
+  userId: string;
+  role: GroupRole;
+  joinedAt: string;
+  displayName: string | null;
+  username: string | null;
+  avatarUrl: string | null;
+}
+export interface GroupView {
+  conversationId: string;
+  name: string;
+  avatarUrl: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  memberCount: number;
+  myRole: GroupRole;
+  members?: GroupMemberView[];
+}
+
+export type GroupOutcome<T = GroupView> =
+  | { outcome: "ok"; group: T }
+  | { outcome: "not_found" }
+  | { outcome: "forbidden"; reason: string }
+  | { outcome: "invalid"; reason: string };
+
+const iso = (d: Date | string) => new Date(d).toISOString();
+
+async function myRole(conversationId: string, userId: string): Promise<GroupRole | null> {
+  const r = await pool.query<{ role: GroupRole }>(
+    `SELECT cm.role FROM conversation_members cm JOIN conversations c ON c.conversation_id = cm.conversation_id
+      WHERE cm.conversation_id = $1 AND cm.user_id = $2 AND c.is_group`,
+    [conversationId, userId],
+  );
+  return r.rows[0]?.role ?? null;
+}
+
+/** Ids among `candidates` that block / are blocked by `userId`. */
+export async function blockedWith(userId: string, candidates: string[]): Promise<Set<string>> {
+  if (!candidates.length) return new Set();
+  const r = await pool.query<{ other: string }>(
+    `SELECT CASE WHEN blocker_id = $1 THEN blocked_id ELSE blocker_id END AS other FROM blocked_users
+      WHERE (blocker_id = $1 AND blocked_id = ANY($2)) OR (blocked_id = $1 AND blocker_id = ANY($2))`,
+    [userId, candidates],
+  );
+  return new Set(r.rows.map((x) => x.other));
+}
+
+/**
+ * Removes someone from the group's live chat room so they stop receiving:
+ * forgets their room membership AND (Part 2) drops any connection they
+ * still have open in the room, on every server instance.
+ */
+async function dropFromRoom(conversationId: string, userId: string, reason: "removed" | "left"): Promise<void> {
+  await pool.query(`DELETE FROM room_members WHERE room_id = $1 AND user_id = $2`, [conversationId, userId]).catch(() => {});
+  await evictUserFromRoom(conversationId, userId, reason);
+}
+
+// -----------------------------------------------------------------------------
+// Group messages, Part 2 — membership notices ("Priya added Ravi").
+// Stored (membership facts only, never message content) so members who were
+// offline still see them, and broadcast live to the group room.
+// -----------------------------------------------------------------------------
+
+export type GroupEventKind = "created" | "added" | "removed" | "left" | "role" | "owner" | "renamed" | "photo";
+
+export interface GroupEventView {
+  id: string;
+  conversationId: string;
+  kind: GroupEventKind;
+  actorUserId: string | null;
+  actorName: string | null;
+  targetUserId: string | null;
+  targetName: string | null;
+  detail: Record<string, unknown>;
+  createdAt: string;
+}
+
+async function namesOf(ids: string[]): Promise<Map<string, string>> {
+  const unique = Array.from(new Set(ids.filter(Boolean)));
+  if (!unique.length) return new Map();
+  const r = await pool.query<{ user_id: string; display_name: string | null; username: string | null }>(
+    `SELECT user_id, display_name, username FROM users WHERE user_id = ANY($1)`,
+    [unique],
+  );
+  const out = new Map<string, string>();
+  for (const row of r.rows) {
+    const name = row.display_name || row.username;
+    if (name) out.set(row.user_id, name);
+  }
+  return out;
+}
+
+function toEventView(row: any): GroupEventView {
+  const detail = (row.detail ?? {}) as Record<string, unknown>;
+  const { actorName, targetName, ...rest } = detail as { actorName?: string; targetName?: string };
+  return {
+    id: String(row.id),
+    conversationId: row.conversation_id,
+    kind: row.kind,
+    actorUserId: row.actor_user_id,
+    actorName: actorName ?? null,
+    targetUserId: row.target_user_id,
+    targetName: targetName ?? null,
+    detail: rest,
+    createdAt: iso(row.created_at),
+  };
+}
+
+/** Saves the events and tells everyone currently in the group room. Never throws (a notice must not fail the real change). */
+export async function recordGroupEvents(
+  conversationId: string,
+  events: { kind: GroupEventKind; actor: string; target?: string; detail?: Record<string, unknown> }[],
+): Promise<void> {
+  if (!events.length) return;
+  try {
+    const names = await namesOf(events.flatMap((e) => [e.actor, e.target ?? ""]));
+    for (const e of events) {
+      const detail = {
+        ...(e.detail ?? {}),
+        ...(names.get(e.actor) ? { actorName: names.get(e.actor) } : {}),
+        ...(e.target && names.get(e.target) ? { targetName: names.get(e.target) } : {}),
+      };
+      const r = await pool.query(
+        `INSERT INTO group_events (conversation_id, kind, actor_user_id, target_user_id, detail)
+         VALUES ($1, $2, $3, $4, $5::jsonb)
+         RETURNING id, conversation_id, kind, actor_user_id, target_user_id, detail, created_at`,
+        [conversationId, e.kind, e.actor, e.target ?? null, JSON.stringify(detail)],
+      );
+      await broadcastToRoom(conversationId, { type: "group-member-event", conversationId, event: toEventView(r.rows[0]) });
+    }
+  } catch (err) {
+    logError("Failed to record group event", { conversationId, message: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+/** Notices since you joined (newest 200), optionally only those after `afterId`. */
+export async function listGroupEvents(conversationId: string, callerId: string, afterId?: string): Promise<GroupOutcome<GroupEventView[]>> {
+  const me = await pool.query<{ joined_at: Date }>(
+    `SELECT cm.joined_at FROM conversation_members cm JOIN conversations c ON c.conversation_id = cm.conversation_id
+      WHERE cm.conversation_id = $1 AND cm.user_id = $2 AND c.is_group`,
+    [conversationId, callerId],
+  );
+  if (!me.rows[0]) {
+    const exists = await pool.query(`SELECT 1 FROM conversations WHERE conversation_id = $1 AND is_group`, [conversationId]);
+    return (exists.rowCount ?? 0) > 0 ? { outcome: "forbidden", reason: "You're not in this group." } : { outcome: "not_found" };
+  }
+  const after = afterId && /^[0-9]{1,19}$/.test(afterId) ? afterId : "0";
+  const r = await pool.query(
+    `SELECT * FROM (
+       SELECT id, conversation_id, kind, actor_user_id, target_user_id, detail, created_at FROM group_events
+        WHERE conversation_id = $1 AND id > $2::bigint AND created_at >= $3::timestamptz
+        ORDER BY id DESC LIMIT 200) recent
+      ORDER BY id`,
+    [conversationId, after, me.rows[0].joined_at],
+  );
+  return { outcome: "ok", group: r.rows.map(toEventView) };
+}
+
+export async function getGroup(conversationId: string, callerId: string): Promise<GroupOutcome> {
+  const role = await myRole(conversationId, callerId);
+  if (!role) {
+    const exists = await pool.query(`SELECT 1 FROM conversations WHERE conversation_id = $1 AND is_group`, [conversationId]);
+    return (exists.rowCount ?? 0) > 0 ? { outcome: "forbidden", reason: "You're not in this group." } : { outcome: "not_found" };
+  }
+  const c = await pool.query(`SELECT conversation_id, name, avatar_url, created_by, created_at FROM conversations WHERE conversation_id = $1`, [conversationId]);
+  const m = await pool.query<{ user_id: string; role: GroupRole; joined_at: Date; display_name: string | null; username: string | null; avatar_url: string | null }>(
+    `SELECT cm.user_id, cm.role, cm.joined_at, u.display_name, u.username, u.avatar_url
+       FROM conversation_members cm LEFT JOIN users u ON u.user_id = cm.user_id
+      WHERE cm.conversation_id = $1
+      ORDER BY CASE cm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, cm.joined_at, cm.user_id`,
+    [conversationId],
+  );
+  const row = c.rows[0];
+  return {
+    outcome: "ok",
+    group: {
+      conversationId,
+      name: row.name || "Group",
+      avatarUrl: row.avatar_url,
+      createdBy: row.created_by,
+      createdAt: iso(row.created_at),
+      memberCount: m.rows.length,
+      myRole: role,
+      members: m.rows.map((x) => ({ userId: x.user_id, role: x.role, joinedAt: iso(x.joined_at), displayName: x.display_name, username: x.username, avatarUrl: x.avatar_url })),
+    },
+  };
+}
+
+export async function listMyGroups(userId: string): Promise<GroupView[]> {
+  const r = await pool.query(
+    `SELECT c.conversation_id, c.name, c.avatar_url, c.created_by, c.created_at, cm.role,
+            (SELECT count(*) FROM conversation_members x WHERE x.conversation_id = c.conversation_id) AS n
+       FROM conversations c JOIN conversation_members cm ON cm.conversation_id = c.conversation_id AND cm.user_id = $1
+      WHERE c.is_group
+      ORDER BY c.last_message_at DESC`,
+    [userId],
+  );
+  return r.rows.map((x: any) => ({ conversationId: x.conversation_id, name: x.name || "Group", avatarUrl: x.avatar_url, createdBy: x.created_by, createdAt: iso(x.created_at), memberCount: Number(x.n), myRole: x.role }));
+}
+
+export async function createGroup(creatorId: string, input: { name: string; memberIds: string[]; avatarUrl?: string }): Promise<GroupOutcome> {
+  const name = input.name.trim();
+  if (!name) return { outcome: "invalid", reason: "Give the group a name." };
+  const others = Array.from(new Set(input.memberIds.filter((id) => id && id !== creatorId)));
+  if (others.length === 0) return { outcome: "invalid", reason: "Add at least one other person." };
+  if (others.length + 1 > MAX_GROUP_MEMBERS) return { outcome: "invalid", reason: `A group can have up to ${MAX_GROUP_MEMBERS} members.` };
+  const blocked = await blockedWith(creatorId, others);
+  const memberIds = others.filter((id) => !blocked.has(id));
+  if (memberIds.length === 0) return { outcome: "invalid", reason: "None of those people can be added." };
+
+  const conversationId = `gconv-${creatorId}-${Date.now()}-${randomBytes(4).toString("hex")}`;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`INSERT INTO conversations (conversation_id, is_group, name, avatar_url, created_by) VALUES ($1, true, $2, $3, $4)`, [conversationId, name.slice(0, 80), input.avatarUrl ?? null, creatorId]);
+    await client.query(`INSERT INTO conversation_members (conversation_id, user_id, role) VALUES ($1, $2, 'owner')`, [conversationId, creatorId]);
+    for (const id of memberIds) await client.query(`INSERT INTO conversation_members (conversation_id, user_id, role) VALUES ($1, $2, 'member')`, [conversationId, id]);
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
+  await recordGroupEvents(conversationId, [{ kind: "created", actor: creatorId, detail: { name: name.slice(0, 80), memberCount: memberIds.length + 1 } }]);
+  return getGroup(conversationId, creatorId);
+}
+
+export async function updateGroup(conversationId: string, callerId: string, patch: { name?: string; avatarUrl?: string | null }): Promise<GroupOutcome> {
+  const role = await myRole(conversationId, callerId);
+  if (!role) return { outcome: "not_found" };
+  if (role === "member") return { outcome: "forbidden", reason: "Only admins can change the group." };
+  if (patch.name !== undefined && !patch.name.trim()) return { outcome: "invalid", reason: "Give the group a name." };
+  const before = (await pool.query<{ name: string | null; avatar_url: string | null }>(`SELECT name, avatar_url FROM conversations WHERE conversation_id = $1`, [conversationId])).rows[0];
+  await pool.query(
+    `UPDATE conversations SET name = COALESCE($2, name), avatar_url = CASE WHEN $3 THEN $4 ELSE avatar_url END WHERE conversation_id = $1`,
+    [conversationId, patch.name?.trim().slice(0, 80) ?? null, patch.avatarUrl !== undefined, patch.avatarUrl ?? null],
+  );
+  const events: { kind: GroupEventKind; actor: string; detail?: Record<string, unknown> }[] = [];
+  const newName = patch.name?.trim().slice(0, 80);
+  if (newName !== undefined && newName !== before?.name) events.push({ kind: "renamed", actor: callerId, detail: { name: newName } });
+  if (patch.avatarUrl !== undefined && (patch.avatarUrl ?? null) !== (before?.avatar_url ?? null)) events.push({ kind: "photo", actor: callerId });
+  await recordGroupEvents(conversationId, events);
+  return getGroup(conversationId, callerId);
+}
+
+export async function addMembers(conversationId: string, callerId: string, userIds: string[]): Promise<GroupOutcome> {
+  const role = await myRole(conversationId, callerId);
+  if (!role) return { outcome: "not_found" };
+  if (role === "member") return { outcome: "forbidden", reason: "Only admins can add people." };
+  const current = new Set((await pool.query<{ user_id: string }>(`SELECT user_id FROM conversation_members WHERE conversation_id = $1`, [conversationId])).rows.map((r) => r.user_id));
+  const fresh = Array.from(new Set(userIds)).filter((id) => id && !current.has(id));
+  if (current.size + fresh.length > MAX_GROUP_MEMBERS) return { outcome: "invalid", reason: `A group can have up to ${MAX_GROUP_MEMBERS} members.` };
+  const blocked = await blockedWith(callerId, fresh);
+  const added: string[] = [];
+  for (const id of fresh.filter((x) => !blocked.has(x))) {
+    const r = await pool.query(`INSERT INTO conversation_members (conversation_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING`, [conversationId, id]);
+    if ((r.rowCount ?? 0) > 0) added.push(id);
+  }
+  await recordGroupEvents(conversationId, added.map((id) => ({ kind: "added" as const, actor: callerId, target: id })));
+  return getGroup(conversationId, callerId);
+}
+
+export async function removeMember(conversationId: string, callerId: string, targetId: string): Promise<GroupOutcome> {
+  if (targetId === callerId) return leaveGroup(conversationId, callerId) as Promise<GroupOutcome>;
+  const role = await myRole(conversationId, callerId);
+  if (!role) return { outcome: "not_found" };
+  const targetRole = await myRole(conversationId, targetId);
+  if (!targetRole) return { outcome: "not_found" };
+  if (role === "member") return { outcome: "forbidden", reason: "Only admins can remove people." };
+  if (targetRole === "owner") return { outcome: "forbidden", reason: "The group owner can't be removed." };
+  if (targetRole === "admin" && role !== "owner") return { outcome: "forbidden", reason: "Only the owner can remove an admin." };
+  await pool.query(`DELETE FROM conversation_members WHERE conversation_id = $1 AND user_id = $2`, [conversationId, targetId]);
+  await dropFromRoom(conversationId, targetId, "removed");
+  await recordGroupEvents(conversationId, [{ kind: "removed", actor: callerId, target: targetId }]);
+  return getGroup(conversationId, callerId);
+}
+
+export async function setRole(conversationId: string, callerId: string, targetId: string, newRole: "admin" | "member"): Promise<GroupOutcome> {
+  const role = await myRole(conversationId, callerId);
+  if (!role) return { outcome: "not_found" };
+  if (role !== "owner") return { outcome: "forbidden", reason: "Only the owner can change roles." };
+  const targetRole = await myRole(conversationId, targetId);
+  if (!targetRole) return { outcome: "not_found" };
+  if (targetRole === "owner") return { outcome: "invalid", reason: "The owner's role can't be changed." };
+  const r = await pool.query(`UPDATE conversation_members SET role = $3 WHERE conversation_id = $1 AND user_id = $2 AND role <> $3`, [conversationId, targetId, newRole]);
+  if ((r.rowCount ?? 0) > 0) await recordGroupEvents(conversationId, [{ kind: "role", actor: callerId, target: targetId, detail: { role: newRole } }]);
+  return getGroup(conversationId, callerId);
+}
+
+export async function leaveGroup(conversationId: string, userId: string): Promise<GroupOutcome<{ left: true; deleted: boolean }>> {
+  const role = await myRole(conversationId, userId);
+  if (!role) return { outcome: "not_found" };
+  const client = await pool.connect();
+  let deleted = false;
+  let newOwner: string | null = null;
+  try {
+    await client.query("BEGIN");
+    await client.query(`DELETE FROM conversation_members WHERE conversation_id = $1 AND user_id = $2`, [conversationId, userId]);
+    const rest = await client.query<{ user_id: string; role: GroupRole }>(
+      `SELECT user_id, role FROM conversation_members WHERE conversation_id = $1 ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, joined_at LIMIT 1`,
+      [conversationId],
+    );
+    if (rest.rows.length === 0) {
+      await client.query(`DELETE FROM conversations WHERE conversation_id = $1`, [conversationId]);
+      deleted = true;
+    } else if (role === "owner") {
+      await client.query(`UPDATE conversation_members SET role = 'owner' WHERE conversation_id = $1 AND user_id = $2`, [conversationId, rest.rows[0].user_id]);
+      newOwner = rest.rows[0].user_id;
+    }
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
+  await dropFromRoom(conversationId, userId, "left");
+  if (!deleted) {
+    await recordGroupEvents(conversationId, [
+      { kind: "left", actor: userId },
+      ...(newOwner ? [{ kind: "owner" as const, actor: userId, target: newOwner }] : []),
+    ]);
+  }
+  return { outcome: "ok", group: { left: true, deleted } };
+}
+
+/** For the live-room rule: is this user a current member of this group? */
+export async function isGroupMember(conversationId: string, userId: string): Promise<boolean> {
+  return (await myRole(conversationId, userId)) !== null;
+}

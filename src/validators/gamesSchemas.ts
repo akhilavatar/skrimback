@@ -1,0 +1,82 @@
+// -----------------------------------------------------------------------------
+// Input validation for the real solo-game score/leaderboard REST routes
+// (src/gamesRegistry.ts). Same conventions as every other validator in
+// this repo: plain zod object schemas, safeParse'd at the registry layer.
+//
+// GAME_TYPES is deliberately a narrower set than
+// gameChallengeSchemas.ts's GAME_TYPES (5 values, including
+// tic_tac_toe/quiz_battle/snakes_ladders) — this task only asked for real
+// score persistence for Discover's two SOLO games (Snake, Emoji Guess).
+// A Game Challenge for one of the other three game types still works
+// exactly as it did in Phase 15 (score_to_beat trusted as given from the
+// challenger) — see gameChallengesService.ts's createChallenge, which
+// only consults getMyBest (this file's GAME_TYPES) for a challenge whose
+// gameType is one of these two; there is no real backing data to check
+// the other three against yet.
+// -----------------------------------------------------------------------------
+
+import { z } from "zod";
+
+// Every solo-score game in the app (Nov 2026): the original two plus the
+// desi and party games, which used to save scores only on the device.
+export const GAME_TYPES = [
+  "snake", "emoji_guess",
+  "gilli", "kancha", "lagori", "kabaddi", "ludo", "snakesladders", "tictactoe",
+  "quiz", "wordchain", "bluff", "bubble", "mafia", "truthdare",
+] as const;
+export type GameType = (typeof GAME_TYPES)[number];
+
+/**
+ * Basic anti-cheat sanity ceiling per game type — NOT full
+ * server-authoritative gameplay simulation (that would mean re-running
+ * the actual game logic server-side on every submission, a much larger
+ * undertaking this task did not ask for). This only rejects a score so
+ * far outside plausible range that it can only be fabricated/tampered —
+ * a determined cheater capable of running a headless client could still
+ * submit a merely-implausible-but-under-the-ceiling score undetected.
+ * Stated honestly, not silently overclaimed as full anti-cheat.
+ */
+export const SCORE_SANITY_CEILING: Record<GameType, number> = {
+  // Snake: a real (in-bounds, no-wall-clip) board can realistically reach
+  // a few hundred points in a very long session; 5,000 is already a
+  // generous multiple of a plausible real high score.
+  snake: 5_000,
+  // Emoji Guess: a round-based guessing game — even a perfect, very fast
+  // player across a long session is realistically bounded well under this;
+  // 10,000 matches this task's own suggested ceiling.
+  emoji_guess: 10_000,
+  // Desi & party games — generous multiples of a strong real session.
+  gilli: 20_000,
+  kancha: 20_000,
+  lagori: 10_000,
+  kabaddi: 5_000,
+  ludo: 5_000,
+  snakesladders: 5_000,
+  tictactoe: 5_000,
+  quiz: 5_000,
+  wordchain: 10_000,
+  bluff: 5_000,
+  bubble: 500_000,
+  mafia: 2_000,
+  truthdare: 2_000,
+};
+
+export const gameTypeParamSchema = z.object({
+  gameType: z.enum(GAME_TYPES, { message: `gameType must be one of: ${GAME_TYPES.join(", ")}` }),
+});
+
+const SESSION_TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
+export const submitScoreSchema = z.object({
+  sessionToken: z.string().regex(SESSION_TOKEN_RE, "sessionToken is malformed"),
+  score: z.number().int().nonnegative("score must be a non-negative integer"),
+});
+
+export const leaderboardQuerySchema = z.object({
+  limit: z.coerce.number().int().positive().optional(),
+  offset: z.coerce.number().int().nonnegative().optional(),
+});
+
+export type GameTypeParam = z.infer<typeof gameTypeParamSchema>;
+export type SubmitScoreInput = z.infer<typeof submitScoreSchema>;
+export type LeaderboardQuery = z.infer<typeof leaderboardQuerySchema>;

@@ -1,0 +1,54 @@
+services:
+  signaling:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-4000}:${PORT:-4000}"
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Local development only. In production, Postgres is a managed RDS
+  # instance and DATABASE_URL is injected via Secrets Manager / SSM at the
+  # ECS task-definition level — this service is not deployed there.
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-skrimchat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-skrimchat}
+      POSTGRES_DB: ${POSTGRES_DB:-skrimchat_signaling}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - skrimchat_signaling_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-skrimchat} -d ${POSTGRES_DB:-skrimchat_signaling}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Local development only. In production, Redis is a managed ElastiCache
+  # (Redis-compatible) cluster and REDIS_URL is injected via Secrets
+  # Manager / SSM at the ECS task-definition level — this service is not
+  # deployed there.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - skrimchat_signaling_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  skrimchat_signaling_pgdata:
+  skrimchat_signaling_redisdata:

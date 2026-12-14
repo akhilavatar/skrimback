@@ -1,0 +1,76 @@
+// -----------------------------------------------------------------------------
+// Veil account routes — PIN / decoy PIN / settings that follow you to a new
+// phone (see services/veilAccountService.ts).
+//
+//   GET    /veil/account            { hasPin, hasDecoy, settings, settingsUpdatedAt }
+//   POST   /veil/pin/verify         { pin } -> { match: "real" | "decoy" | null }   (10 tries / 15 min)
+//   PUT    /veil/pin                { pin, currentPin? }   currentPin needed once a PIN exists
+//   PUT    /veil/decoy-pin          { pin | null, currentPin? }
+//   PUT    /veil/settings           { settings }   (small JSON object)
+// -----------------------------------------------------------------------------
+import { Router } from "express";
+import type { NextFunction, Request, Response } from "express";
+import { z } from "zod";
+import { config } from "./config.js";
+import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
+import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
+import { sendValidationError } from "./utils/httpResponse.js";
+import { getVeilAccount, saveVeilSettings, setDecoyPin, setRealPin, verifyVeilPin } from "./services/veilAccountService.js";
+
+const verifyLimiter = new TokenBucketRateLimiter("http-veil-pin-verify");
+const writeLimiter = new TokenBucketRateLimiter("http-veil-account-write");
+
+const PIN = z.string().regex(/^\d{6}$/, "PIN must be 6 digits");
+
+export const veilAccountRouter = Router();
+
+const me = (req: Request) => req.authUser!.userId;
+const tooMany = (res: Response) => res.status(429).json({ success: false, error: "Too many tries. Wait a few minutes and try again." });
+const wrap = (fn: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response, next: NextFunction) => {
+  fn(req, res).catch(next);
+};
+
+veilAccountRouter.get("/veil/account", requireJwtAuth, wrap(async (req, res) => {
+  if (!(await writeLimiter.consume(me(req), config.veilAccountRateLimits.write))) { tooMany(res); return; }
+  res.json({ success: true, ...(await getVeilAccount(me(req))) });
+}));
+
+veilAccountRouter.post("/veil/pin/verify", requireJwtAuth, wrap(async (req, res) => {
+  const body = z.object({ pin: PIN }).safeParse(req.body);
+  if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid request body"); return; }
+  if (!(await verifyLimiter.consume(me(req), config.veilAccountRateLimits.verify))) { tooMany(res); return; }
+  res.json({ success: true, match: await verifyVeilPin(me(req), body.data.pin) });
+}));
+
+const pinMessages: Record<string, [number, string]> = {
+  wrong_current_pin: [403, "Your current Veil PIN is needed to change this."],
+  same_as_real: [400, "Decoy PIN must be different from your real PIN."],
+  no_real_pin: [400, "Set your Veil PIN first."],
+};
+
+veilAccountRouter.put("/veil/pin", requireJwtAuth, wrap(async (req, res) => {
+  const body = z.object({ pin: PIN, currentPin: PIN.optional() }).safeParse(req.body);
+  if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid request body"); return; }
+  // Uses the strict bucket too: a wrong currentPin is a guess.
+  if (!(await verifyLimiter.consume(me(req), config.veilAccountRateLimits.verify))) { tooMany(res); return; }
+  const out = await setRealPin(me(req), body.data.pin, body.data.currentPin);
+  if (out !== "ok") { const [s, e] = pinMessages[out]!; res.status(s).json({ success: false, code: out, error: e }); return; }
+  res.json({ success: true });
+}));
+
+veilAccountRouter.put("/veil/decoy-pin", requireJwtAuth, wrap(async (req, res) => {
+  const body = z.object({ pin: PIN.nullable(), currentPin: PIN.optional() }).safeParse(req.body);
+  if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid request body"); return; }
+  if (!(await verifyLimiter.consume(me(req), config.veilAccountRateLimits.verify))) { tooMany(res); return; }
+  const out = await setDecoyPin(me(req), body.data.pin, body.data.currentPin);
+  if (out !== "ok") { const [s, e] = pinMessages[out]!; res.status(s).json({ success: false, code: out, error: e }); return; }
+  res.json({ success: true });
+}));
+
+veilAccountRouter.put("/veil/settings", requireJwtAuth, wrap(async (req, res) => {
+  const body = z.object({ settings: z.record(z.string(), z.unknown()) }).safeParse(req.body);
+  if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid request body"); return; }
+  if (JSON.stringify(body.data.settings).length > 4000) { sendValidationError(res, "Settings are too large"); return; }
+  if (!(await writeLimiter.consume(me(req), config.veilAccountRateLimits.write))) { tooMany(res); return; }
+  res.json({ success: true, settingsUpdatedAt: await saveVeilSettings(me(req), body.data.settings) });
+}));

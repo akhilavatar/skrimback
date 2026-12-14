@@ -1,0 +1,146 @@
+# =============================================================================
+# SkrimChat on your own computer — Docker only, NO AWS (local test login).
+#
+#   docker compose -f docker-compose.local.yml up --build
+#   then open http://localhost:8080  (pick Rajani / Ravi / Priya, or any username)
+#
+# Runs: Postgres + Redis, the database updates (migrations), the backend
+# (port 4000) and the frontend (port 8080). The frontend is built from the
+# main-app folder next to this one — set FRONTEND_DIR if yours is elsewhere:
+#   FRONTEND_DIR=../my-frontend-folder docker compose -f docker-compose.local.yml up --build
+# To use it from a phone on the same Wi-Fi, set your computer's IP:
+#   SIGNALING_URL=http://192.168.1.20:4000 docker compose -f docker-compose.local.yml up --build
+#   and open http://192.168.1.20:8080 on the phone.
+#
+# Voice rooms / big group calls use a LOCAL LiveKit server (dev mode, for
+# testing only). Its key/secret live in .env.livekit.local (gitignored, never
+# used in production — production reads them from AWS Secrets Manager).
+# Without that file, LiveKit is simply off and everything else still works.
+#
+# Not available locally (they need AWS / outside services): photo & video
+# uploads (S3), real payments (Razorpay), push notifications to closed apps.
+# Everything else works.
+# Everything is kept between runs (Docker volumes). Start fresh with:
+#   docker compose -f docker-compose.local.yml down -v
+# =============================================================================
+x-backend-env: &backend-env
+  NODE_ENV: development            # plain (non-SSL) local database, open CORS
+  PORT: "4000"
+  DATABASE_URL: postgres://skrimchat:skrimchat@postgres:5432/skrimchat_signaling
+  REDIS_URL: redis://redis:6379
+  # Local test login: this server signs its own logins; no Cognito.
+  LOCAL_TEST_LOGIN: "true"
+  LOCAL_TEST_LOGIN_KEY_FILE: /data/local-test-login-key.pem
+  COGNITO_REGION: local
+  COGNITO_USER_POOL_ID: local_test
+  COGNITO_APP_CLIENT_ID: local-test-client
+  # Required settings — dummy values (payments don't work locally)
+  RAZORPAY_KEY_ID: rzp_local_dummy
+  RAZORPAY_KEY_SECRET: local_dummy_secret
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: skrimchat
+      POSTGRES_PASSWORD: skrimchat
+      POSTGRES_DB: skrimchat_signaling
+    volumes:
+      - skrimchat_local_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U skrimchat -d skrimchat_signaling"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - skrimchat_local_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Database updates — runs once, then the backend starts.
+  migrate:
+    build: .
+    image: skrimchat-signaling:local
+    command: ["npx", "node-pg-migrate", "up"]
+    environment:
+      DATABASE_URL: postgres://skrimchat:skrimchat@postgres:5432/skrimchat_signaling
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  signaling:
+    build: .
+    image: skrimchat-signaling:local
+    restart: unless-stopped
+    environment: *backend-env
+    env_file:                      # local LiveKit URL/key/secret (optional file)
+      - path: .env.livekit.local
+        required: false
+    ports:
+      - "4000:4000"
+    volumes:
+      - skrimchat_local_keys:/data
+    user: root                     # so it can write the login key to the /data volume
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  # LiveKit SFU in dev mode — LOCAL TESTING ONLY. Small UDP range on purpose
+  # (Docker Desktop on Windows is slow with big port ranges). Key/secret come
+  # from .env.livekit.local; it refuses to start if that file is missing.
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    restart: unless-stopped
+    env_file:
+      - path: .env.livekit.local
+        required: false
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -z "$$LIVEKIT_API_KEY" ] || [ -z "$$LIVEKIT_API_SECRET" ]; then
+          echo "LiveKit: .env.livekit.local is missing LIVEKIT_API_KEY/LIVEKIT_API_SECRET - not starting." >&2
+          exit 1
+        fi
+        export LIVEKIT_CONFIG="$$(printf 'rtc:\n  tcp_port: 7881\n  port_range_start: 50000\n  port_range_end: 50100\n  use_external_ip: false\nwebhook:\n  api_key: %s\n  urls:\n    - http://signaling:4000/webhooks/livekit\n' "$$LIVEKIT_API_KEY")"
+        exec /livekit-server --dev --bind 0.0.0.0 --node-ip "$${LIVEKIT_NODE_IP:-127.0.0.1}" --keys "$$LIVEKIT_API_KEY: $$LIVEKIT_API_SECRET"
+    ports:
+      - "7880:7880"                # signaling (WebSocket) for browsers
+      - "7881:7881"                # ICE over TCP (fallback)
+      - "50000-50100:50000-50100/udp"  # media (ICE over UDP)
+
+  frontend:
+    build:
+      context: ${FRONTEND_DIR:-../srkskrimv15-main-merged}
+      args:
+        VITE_SIGNALING_URL: ${SIGNALING_URL:-http://localhost:4000}
+    restart: unless-stopped
+    environment:
+      LOCAL_TEST_LOGIN: "true"
+      API_BASE_URL: ${SIGNALING_URL:-http://localhost:4000}
+      COGNITO_USER_POOL_ID: local_test
+      COGNITO_CLIENT_ID: local-test-client
+      COGNITO_DOMAIN: local.test
+      CLOUDFRONT_DOMAIN: localhost
+      S3_BUCKET: local
+      RAZORPAY_KEY_ID: rzp_local_dummy
+      AWS_REGION: local
+    ports:
+      - "8080:80"
+    depends_on:
+      - signaling
+
+volumes:
+  skrimchat_local_pgdata:
+  skrimchat_local_redisdata:
+  skrimchat_local_keys:
