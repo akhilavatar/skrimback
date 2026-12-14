@@ -34,6 +34,7 @@
 // reimplement that broadcast, only calls it.
 // -----------------------------------------------------------------------------
 
+import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
 import { config } from "./config.js";
@@ -53,7 +54,8 @@ import {
   hostTransferSchema,
   hostUserIdParamSchema,
 } from "./validators/streamSchemas.js";
-import { STREAM_ROOM_TYPES } from "./types/room.types.js";
+import { STREAM_ROOM_TYPES, WORLD_VOICE_ROOM_ID_PREFIX } from "./types/room.types.js";
+import { PAIR_ROOM_PREFIXES } from "./services/pairRoomId.js";
 
 // -----------------------------------------------------------------------------
 // Rate limiter — same shared Redis-backed TokenBucketRateLimiter class used
@@ -376,6 +378,17 @@ async function removeCoHost(roomId: string, userId: string): Promise<boolean> {
 // Routes
 // -----------------------------------------------------------------------------
 
+/**
+ * Fix round 2 (CALL-B12): room id shapes that belong to other parts of the
+ * app. A stream can never be created with one of these ids.
+ */
+const RESERVED_ROOM_ID_PREFIXES = [...PAIR_ROOM_PREFIXES, "gconv-", "veil-", WORLD_VOICE_ROOM_ID_PREFIX];
+
+function isReservedRoomId(roomId: string): boolean {
+  if (roomId === config.globalSignalingRoomId) return true;
+  return RESERVED_ROOM_ID_PREFIXES.some((prefix) => roomId.startsWith(prefix));
+}
+
 const streamRegistryRouter = Router();
 
 streamRegistryRouter.post("/streams", rateLimiterMiddleware, requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
@@ -388,7 +401,19 @@ streamRegistryRouter.post("/streams", rateLimiterMiddleware, requireJwtAuth, (re
 
   const { roomId, title, category, visibility, roomType, scheduledAt, minAge } = parsed.data;
   const createdBy = req.authUser!.userId;
-  const resolvedRoomId = roomId ?? `stream-${createdBy}-${Date.now()}`;
+  // Fix round 2 (CALL-B12): a stream may not take a room id that belongs to
+  // something else — a 1:1 chat or call, a group, a Veil chat, a World
+  // voice room or the app-wide room. Before this, creating a stream with,
+  // say, someone's 1:1 chat id would make that chat's room a stream owned
+  // by a stranger.
+  if (roomId !== undefined && isReservedRoomId(roomId)) {
+    logWarn("streams POST rejected reserved roomId", { createdBy });
+    res.status(400).json({ success: false, error: "That room id is reserved. Leave roomId out to get one made for you." });
+    return;
+  }
+  // Fix round 2 (CALL-B11): the generated id no longer carries the
+  // creator's account id or a guessable timestamp.
+  const resolvedRoomId = roomId ?? `stream-${randomUUID()}`;
 
   (async () => {
     const existing = await getStream(resolvedRoomId);

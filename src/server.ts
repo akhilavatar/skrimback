@@ -28,6 +28,7 @@ import { groupsRouter } from "./groupsRegistry.js";
 import { inboxRouter } from "./inboxRegistry.js";
 import { storeInboxFrames, sweepInbox } from "./services/inboxService.js";
 import { notifyDueMentions } from "./services/pulsePostsService.js";
+import { notifyDueWorldPosts } from "./services/worldPostsService.js";
 import { contentReportsRouter } from "./contentReportsRegistry.js";
 import { reactionsRouter } from "./reactionsRegistry.js";
 import { commentsRouter } from "./commentsRegistry.js";
@@ -104,6 +105,7 @@ import {
   relayToRoomMembers,
   getLocalSocketsInRoom,
   isRoomMember,
+  hasRoleInRoom,
 } from "./redis/roomState.js";
 import { isVeilRoomActive, veilPeerFromRoom, veilRoomId } from "./services/veilInvitesService.js";
 import { setRoomEvictionHandler } from "./redis/roomEviction.js";
@@ -160,6 +162,7 @@ import type { AuthenticatedUser } from "./types/auth.types.js";
 import { createLiveKitMediaServerAdapter, selectMediaServerAdapter } from "./media/mediaServerAdapter.js";
 import { sfuJoinBlockedTotal, qrPairingEventsTotal } from "./metrics/definitions.js";
 import { parseWorldVoiceRoomId } from "./types/room.types.js";
+import { pairRoomPeer } from "./services/pairRoomId.js";
 import { endActiveSessionForRoomIfAny } from "./services/worldVoiceService.js";
 import {
   raiseHand,
@@ -625,6 +628,18 @@ async function resolveVoiceRoomParticipantRole(roomId: string, userId: string): 
   return "listener";
 }
 
+/**
+ * Fix round 2 (CALL-B11): the LiveKit grant for someone already in a room
+ * when it moves to LiveKit. Undefined (the old "everyone can publish"
+ * default) for anything that isn't a live stream, and for the stream's
+ * hosts; "speaker" for an approved guest; "listener" for everyone else.
+ */
+async function resolveStreamMediaRole(roomId: string, userId: string): Promise<"speaker" | "listener" | undefined> {
+  const status = await roomAuthorizationService.getStreamHostStatus(roomId, userId);
+  if (!status || status.isHost) return undefined;
+  return (await hasRoleInRoom(roomId, userId, "streamer")) ? "speaker" : "listener";
+}
+
 async function handleJoin(
   socket: WebSocket,
   message: JoinMessage,
@@ -637,7 +652,7 @@ async function handleJoin(
     roomJoinStartedAt.set(roomId, Date.now());
     roomJoinSpans.set(roomId, tracer.startSpan("call.setup", { attributes: { roomId } }));
   }
-  const role: Role = message.role === "streamer" ? "streamer" : message.role === "viewer" ? "viewer" : "normal";
+  let role: Role = message.role === "streamer" ? "streamer" : message.role === "viewer" ? "viewer" : "normal";
 
   // Phase 1 (security): identity comes ONLY from the verified JWT (`sub`
   // claim, resolved at connection time — see wss.on("connection") below).
@@ -682,10 +697,36 @@ async function handleJoin(
   // consumes this for the exact join that creates the ad hoc room (see its
   // doc comment), so passing it on every join is safe; it's simply ignored
   // otherwise.
+  // Fix round 2 (CON-B17): two people who blocked each other (either way)
+  // can't open their 1:1 chat or call room at all.
+  if (await isPairRoomBlocked(roomId, userId)) {
+    logWarn("Rejected room join: blocked pair", { userId, roomId });
+    sendError(socket, "You cannot message this user.", "USER_BLOCKED");
+    return;
+  }
   if (!(await roomAuthorizationService.canJoinRoom(authUser, roomId, { allowAdHocProvision, inviteeIds: message.inviteeIds }))) {
     logWarn("Rejected room join: not authorized", { userId, roomId });
     sendError(socket, `Not authorized to join room '${roomId}'.`, "UNAUTHORIZED");
     return;
+  }
+
+  // Fix round 2 (CALL-B11): in a live stream, only the streamer, accepted
+  // co-hosts and guests the host approved may send video and sound. Anyone
+  // else watches: a self-claimed "streamer" role is dropped to "viewer",
+  // and on the LiveKit path they get a watch-only token (see
+  // streamMediaRole below). An approved guest keeps "streamer" across a
+  // rejoin, because handleGuestApprove already recorded it in this room.
+  const streamHostStatus = await roomAuthorizationService.getStreamHostStatus(roomId, userId);
+  let streamMediaRole: "speaker" | "listener" | undefined;
+  if (streamHostStatus && !streamHostStatus.isHost) {
+    const isApprovedGuest = await hasRoleInRoom(roomId, userId, "streamer");
+    if (isApprovedGuest) {
+      role = "streamer";
+      streamMediaRole = "speaker";
+    } else {
+      if (role === "streamer") role = "viewer";
+      streamMediaRole = "listener";
+    }
   }
 
   // Room-join fix (2026-07-16): the mesh-vs-SFU decision and its
@@ -874,7 +915,7 @@ async function handleJoin(
   // behavior for calls.
   const ownRoutingPlan = isWorldVoiceRoom
     ? await mediaAdapter.planRoutingForRoom(roomId, participantsAfterJoin, userId, await resolveVoiceRoomParticipantRole(roomId, userId))
-    : await mediaAdapter.planRoutingForRoom(roomId, participantsAfterJoin, userId);
+    : await mediaAdapter.planRoutingForRoom(roomId, participantsAfterJoin, userId, streamMediaRole);
   send(socket, { type: "media-routing-plan", ...ownRoutingPlan });
 
   // If THIS join is the one that crosses the mesh->SFU threshold, every
@@ -911,7 +952,7 @@ async function handleJoin(
                 existingUserId,
                 await resolveVoiceRoomParticipantRole(roomId, existingUserId),
               )
-            : await mediaAdapter.planRoutingForRoom(roomId, participantsAfterJoin, existingUserId);
+            : await mediaAdapter.planRoutingForRoom(roomId, participantsAfterJoin, existingUserId, await resolveStreamMediaRole(roomId, existingUserId));
           await relayToRoomMember(roomId, existingUserId, { type: "media-routing-plan", ...theirRoutingPlan });
         }),
       );
@@ -1309,6 +1350,32 @@ function deriveChatPairRoomId(userIdA: string, userIdB: string): string {
   return raw.length <= 128 ? raw : raw.slice(0, 128);
 }
 
+/** True when `userId` and the other person in this 1:1 room have blocked each other (either way). */
+async function isPairRoomBlocked(roomId: string, userId: string): Promise<boolean> {
+  const peer = pairRoomPeer(roomId, userId);
+  return peer ? areBlockedEitherDirection(userId, peer) : false;
+}
+
+/**
+ * Fix round 2 (CON-B17): every message kind that reaches the other person
+ * in a 1:1 room. Checked once, centrally, in handleIncomingMessage, instead
+ * of route by route (where shared posts, reactions, edits, read receipts
+ * and typing used to slip through). Hang-up and decline still pass, so a
+ * call that was already ringing when someone blocked can still end.
+ */
+const PAIR_BLOCK_LOUD_TYPES = new Set(["live-chat-message", "live-chat-attachment", "content-share", "offer", "answer", "ice-candidate", "ice-restart", "renegotiate-offer", "renegotiate-answer"]);
+const PAIR_BLOCK_SILENT_TYPES = new Set([
+  "message-recall",
+  "message-edit",
+  "view-once-opened",
+  "message-read",
+  "reaction",
+  "message-reaction-added",
+  "message-reaction-removed",
+  "typing",
+  "raise-hand",
+]);
+
 /**
  * A group member who isn't in the chat right now gets one "new message"
  * notification per group per cooldown (default 5 min), not one per message.
@@ -1375,10 +1442,16 @@ async function handleGroupEnvelopes(socket: WebSocket, message: GroupEnvelopesMe
   const timestamp = new Date().toISOString();
 
   // Offline delivery: keep each copy for its device (current members only).
+  // Fix round 2 (CON-B17): inside a group, a copy never goes to someone
+  // the sender blocked or who blocked the sender.
   const members = new Set(
     (await pool.query<{ user_id: string }>(
-      `SELECT user_id FROM conversation_members WHERE conversation_id = $1 AND user_id = ANY($2)`,
-      [info.roomId, Array.from(new Set(message.envelopes.map((e) => e.targetUserId)))],
+      `SELECT m.user_id FROM conversation_members m
+        WHERE m.conversation_id = $1 AND m.user_id = ANY($2)
+          AND (m.user_id = $3 OR NOT EXISTS (
+            SELECT 1 FROM blocked_users b
+             WHERE (b.blocker_id = $3 AND b.blocked_id = m.user_id) OR (b.blocker_id = m.user_id AND b.blocked_id = $3)))`,
+      [info.roomId, Array.from(new Set(message.envelopes.map((e) => e.targetUserId))), info.userId],
     )).rows.map((r) => r.user_id),
   );
   const inboxIds = await storeInboxFrames(
@@ -3141,6 +3214,14 @@ async function handleIncomingMessage(
 
   wsMessagesTotal.inc({ type, direction: "inbound" });
 
+  if (PAIR_BLOCK_LOUD_TYPES.has(type) || PAIR_BLOCK_SILENT_TYPES.has(type)) {
+    const pairInfo = getClientInfo(socket);
+    if (pairInfo && (await isPairRoomBlocked(pairInfo.roomId, pairInfo.userId))) {
+      if (PAIR_BLOCK_LOUD_TYPES.has(type)) sendError(socket, "You cannot message this user.", "USER_BLOCKED");
+      return;
+    }
+  }
+
   if (LEGACY_GROUP_CONTENT_TYPES.has(type)) {
     const roomInfo = getClientInfo(socket);
     if (roomInfo && isRealGroupRoom(roomInfo.roomId)) {
@@ -4115,6 +4196,10 @@ inboxSweepInterval.unref?.();
 // Pulse: scheduled posts that just went live notify their @mentions / tags.
 const mentionSweepInterval = setInterval(() => void notifyDueMentions(), 60 * 1000);
 mentionSweepInterval.unref?.();
+
+// Worlds (fix round 2, WLD-B02): scheduled events/announcements notify members when they go live.
+const worldPostSweepInterval = setInterval(() => void notifyDueWorldPosts(), 60 * 1000);
+worldPostSweepInterval.unref?.();
 
 const heartbeatInterval = setInterval(() => {
   const now = Date.now();

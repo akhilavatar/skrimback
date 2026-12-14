@@ -846,6 +846,15 @@ export async function changeRole(worldId: string, requesterId: string, targetUse
   const target = await getMember(worldId, targetUserId);
   if (!target) return { outcome: "not_found" };
 
+  // Fix round 2 (WLD-B24): an admin can't change the role of an Owner or of
+  // another admin. Only an Owner can. (An admin may still step themselves
+  // down.) Before this, an admin could demote the Owner to a plain member
+  // and the server only stopped it when that Owner was the very last one.
+  if (requester.role !== "owner") {
+    if (target.role === "owner") return { outcome: "forbidden" };
+    if (target.role === "admin" && targetUserId !== requesterId) return { outcome: "forbidden" };
+  }
+
   if (newRole !== "owner" && (await wouldOrphanWorld(worldId, targetUserId, target.role))) {
     return { outcome: "last_owner" };
   }

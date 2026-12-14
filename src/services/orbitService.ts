@@ -498,6 +498,14 @@ export async function createBlock(blockerUserId: string, blockedUserId: string):
      ON CONFLICT (blocker_user_id, blocked_user_id) DO NOTHING`,
     [blockerUserId, blockedUserId],
   );
+  // Fix round 2 (ORB-B04): a block also ends every pending or accepted
+  // icebreaker between the two, so neither side can accept or reveal later.
+  await pool.query(
+    `UPDATE orbit_requests SET status = 'declined'
+      WHERE status IN ('sent', 'accepted')
+        AND ((from_user_id = $1 AND to_user_id = $2) OR (from_user_id = $2 AND to_user_id = $1))`,
+    [blockerUserId, blockedUserId],
+  );
 }
 
 export async function removeBlock(blockerUserId: string, blockedUserId: string): Promise<boolean> {
@@ -612,10 +620,16 @@ function mapRequestRow(row: OrbitRequestDbRow): OrbitRequestRow {
  * had, and findNearby's already-tested query is left untouched.
  */
 async function arePairBlocked(userA: string, userB: string): Promise<boolean> {
+  // Fix round 2 (ORB-B03): Orbit's own block list AND the app-wide one
+  // (which Love and profile blocks write), so a block anywhere holds here.
   const result = await pool.query(
     `SELECT 1 FROM orbit_blocks
      WHERE (blocker_user_id = $1 AND blocked_user_id = $2)
         OR (blocker_user_id = $2 AND blocked_user_id = $1)
+     UNION ALL
+     SELECT 1 FROM blocked_users
+     WHERE (blocker_id = $1 AND blocked_id = $2)
+        OR (blocker_id = $2 AND blocked_id = $1)
      LIMIT 1`,
     [userA, userB],
   );
@@ -814,14 +828,22 @@ export interface ListRequestsResult {
 }
 
 /** Lists a user's requests, split by direction relative to `userId` — internal, real-user_id-keyed shape. Never returned to a client directly — see listRequestsForClient, below, for the public-safe wrapper every route actually uses. */
+/** Fix round 2 (ORB-B04): requests with someone you're blocked with (either list, either way) drop out of your lists. `$1` is you. */
+const NOT_BLOCKED_REQUEST = (otherCol: string) => `AND NOT EXISTS (SELECT 1 FROM orbit_blocks ob
+    WHERE (ob.blocker_user_id = $1 AND ob.blocked_user_id = ${otherCol}) OR (ob.blocker_user_id = ${otherCol} AND ob.blocked_user_id = $1))
+  AND NOT EXISTS (SELECT 1 FROM blocked_users gb
+    WHERE (gb.blocker_id = $1 AND gb.blocked_id = ${otherCol}) OR (gb.blocker_id = ${otherCol} AND gb.blocked_id = $1))`;
+
 export async function listRequests(userId: string): Promise<ListRequestsResult> {
   const [incomingResult, outgoingResult] = await Promise.all([
     pool.query<OrbitRequestDbRow>(
-      "SELECT id, from_user_id, to_user_id, type, status, created_at FROM orbit_requests WHERE to_user_id = $1 ORDER BY created_at DESC",
+      `SELECT id, from_user_id, to_user_id, type, status, created_at FROM orbit_requests r
+        WHERE to_user_id = $1 ${NOT_BLOCKED_REQUEST("r.from_user_id")} ORDER BY created_at DESC`,
       [userId],
     ),
     pool.query<OrbitRequestDbRow>(
-      "SELECT id, from_user_id, to_user_id, type, status, created_at FROM orbit_requests WHERE from_user_id = $1 ORDER BY created_at DESC",
+      `SELECT id, from_user_id, to_user_id, type, status, created_at FROM orbit_requests r
+        WHERE from_user_id = $1 ${NOT_BLOCKED_REQUEST("r.to_user_id")} ORDER BY created_at DESC`,
       [userId],
     ),
   ]);
@@ -914,6 +936,11 @@ export async function respondToRequest(
   const row = existing.rows[0];
   if (!row) return { outcome: "not_found" };
   if (row.to_user_id !== userId) return { outcome: "forbidden" };
+  // Fix round 2 (ORB-B04): no accepting a request from someone you're blocked with.
+  if (newStatus === "accepted") {
+    const from = (await pool.query<{ from_user_id: string }>("SELECT from_user_id FROM orbit_requests WHERE id = $1", [requestId])).rows[0];
+    if (from && (await arePairBlocked(from.from_user_id, userId))) return { outcome: "forbidden" };
+  }
   if (row.status !== "sent") return { outcome: "conflict", status: row.status };
 
   const result = await pool.query<OrbitRequestDbRow>(
@@ -962,6 +989,8 @@ export async function revealRequest(userId: string, requestId: string): Promise<
   if (!isParty || row.status !== "accepted") {
     return { outcome: "forbidden" };
   }
+  // Fix round 2 (ORB-B04): a block after matching hides the real identity again.
+  if (await arePairBlocked(row.fromUserId, row.toUserId)) return { outcome: "forbidden" };
 
   const revealedUserId = row.fromUserId === userId ? row.toUserId : row.fromUserId;
   const view = await toPublicRequestView(row, userId);
@@ -1145,6 +1174,12 @@ export async function findNearby(requesterId: string): Promise<FindNearbyOutcome
          SELECT 1 FROM orbit_blocks b
          WHERE (b.blocker_user_id = $1 AND b.blocked_user_id = p.user_id)
             OR (b.blocker_user_id = p.user_id AND b.blocked_user_id = $1)
+       )
+       -- Fix round 2 (ORB-B03): the app-wide block list counts here too.
+       AND NOT EXISTS (
+         SELECT 1 FROM blocked_users gb
+         WHERE (gb.blocker_id = $1 AND gb.blocked_id = p.user_id)
+            OR (gb.blocker_id = p.user_id AND gb.blocked_id = $1)
        )
        AND ($3 != 'women_only' OR pr.gender = 'female')
        -- "Women only" works both ways: a woman who turned it on is also

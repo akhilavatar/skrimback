@@ -145,7 +145,10 @@ import type { AuthenticatedUser } from "../types/auth.types.js";
 import type { RoomAuthorizationService } from "../auth/roomAuthorization.js";
 import { pool } from "../db/pool.js";
 import { logAudit } from "../logger.js";
-import { AD_HOC_CALL_ROOM_TYPE, WORLD_VOICE_ROOM_TYPE, parseWorldVoiceRoomId, worldVoiceRoomId } from "../types/room.types.js";
+import { AD_HOC_CALL_ROOM_TYPE, STREAM_ROOM_TYPES, WORLD_VOICE_ROOM_TYPE, parseWorldVoiceRoomId, worldVoiceRoomId } from "../types/room.types.js";
+import { canUserBeInPairRoom, pairRoomPeer } from "./pairRoomId.js";
+import { areBlockedEitherDirection } from "./privacyService.js";
+import { isAcceptedStreamHost } from "./streamAuthorizationService.js";
 import { isWorldManager } from "./worldsService.js";
 import { isLocked as isVoiceRoomLocked } from "../redis/voiceRoomState.js";
 import { config } from "../config.js";
@@ -179,6 +182,16 @@ function isOneHostPerRoomViolation(err: unknown): boolean {
 
 type RoomJoinCheckRow = { locked: boolean; capacity: number | null; room_type: string; created_by: string };
 
+/** Fix round 2 (CALL-B11): what a live stream join is checked against. */
+type StreamJoinCheckRow = { room_type: string; created_by: string; status: string; visibility: string | null; min_age: number | null };
+
+/** Fix round 2 (CALL-B11): stream statuses a viewer may join. A scheduled stream isn't on yet; an ended one is over. */
+const JOINABLE_STREAM_STATUSES = new Set(["live", "paused"]);
+
+function isStreamRoomType(roomType: string): boolean {
+  return (STREAM_ROOM_TYPES as readonly string[]).includes(roomType);
+}
+
 export class PostgresRoomAuthorizationService implements RoomAuthorizationService {
   async canJoinRoom(
     user: AuthenticatedUser,
@@ -197,6 +210,19 @@ export class PostgresRoomAuthorizationService implements RoomAuthorizationServic
       );
       return true;
     }
+
+    // Fix round 2 (CALL-B12): a 1:1 room ("chat_<a>_<b>" / "dm_<a>_<b>")
+    // is only ever for the two people its id was built from. Anyone else is
+    // refused, even if they got in (or created the room) first — before
+    // this, the first person to join an unknown 1:1 room id became its
+    // owner and could lock the real pair out of their own chat or call.
+    if (!canUserBeInPairRoom(roomId, user.userId)) return false;
+
+    // Fix round 2 (CALL-B11): a live stream checks who may watch on EVERY
+    // join, rejoins included, so being blocked by the streamer or the
+    // stream ending also keeps out someone who was already in once.
+    const streamRow = await this.fetchStreamForJoinCheck(roomId);
+    if (streamRow && !(await this.canWatchStream(roomId, streamRow, user.userId))) return false;
 
     const isExistingMember = await this.isRoomMember(roomId, user.userId);
     if (isExistingMember) return true; // rejoin — bypasses lock and capacity below
@@ -256,7 +282,12 @@ export class PostgresRoomAuthorizationService implements RoomAuthorizationServic
     }
 
     const isCreator = roomRow.created_by === user.userId;
-    if (roomRow.room_type === AD_HOC_CALL_ROOM_TYPE) {
+    // Fix round 2 (CALL-B12): either of the two people in a 1:1 room may
+    // always join it, whoever happened to open it first.
+    const isPairParty = pairRoomPeer(roomId, user.userId) !== null;
+    if (roomRow.room_type === AD_HOC_CALL_ROOM_TYPE && isPairParty && !isCreator) {
+      // Allowed: falls through to the capacity check below.
+    } else if (roomRow.room_type === AD_HOC_CALL_ROOM_TYPE) {
       if (isCreator) {
         // isExistingMember was already false above, so reaching here means
         // this is genuinely the creator's own FIRST join — safe to create
@@ -281,6 +312,74 @@ export class PostgresRoomAuthorizationService implements RoomAuthorizationServic
     }
 
     return true;
+  }
+
+  /** Fix round 2 (CALL-B11): the stream fields a join is checked against, or undefined when this room isn't a live stream. */
+  private async fetchStreamForJoinCheck(roomId: string): Promise<StreamJoinCheckRow | undefined> {
+    const result = await pool.query<StreamJoinCheckRow>(
+      "SELECT room_type, created_by, status, visibility, min_age FROM rooms WHERE room_id = $1",
+      [roomId],
+    );
+    const row = result.rows[0];
+    return row && isStreamRoomType(row.room_type) ? row : undefined;
+  }
+
+  /** Fix round 2 (CALL-B11): true for the stream's creator and its accepted co-hosts. */
+  private async isStreamHost(roomId: string, createdBy: string, userId: string): Promise<boolean> {
+    if (createdBy === userId) return true;
+    return isAcceptedStreamHost(roomId, userId);
+  }
+
+  /**
+   * Fix round 2 (CALL-B11): may this person watch this live stream?
+   * Before this, knowing (or guessing) a stream's room id was enough to
+   * join it, whatever its visibility, age limit or status. Now:
+   *   - the streamer and accepted co-hosts always may;
+   *   - nobody else may join a stream that is scheduled (not on yet) or ended;
+   *   - nobody blocked with the streamer (either way) may;
+   *   - an age-limited stream needs a date of birth on file that meets it;
+   *   - "public" is open to everyone signed in; "followers_only",
+   *     "subscribers" and "community" need you to follow the streamer
+   *     (there is no paid-subscription system on the server yet, so
+   *     following is the closest real check) or an invite;
+   *     "private_invite" needs an invite.
+   */
+  private async canWatchStream(roomId: string, row: StreamJoinCheckRow, userId: string): Promise<boolean> {
+    if (await this.isStreamHost(roomId, row.created_by, userId)) return true;
+    if (!JOINABLE_STREAM_STATUSES.has(row.status)) return false;
+    if (await areBlockedEitherDirection(userId, row.created_by)) return false;
+
+    if (row.min_age !== null && row.min_age > 0) {
+      const ageResult = await pool.query<{ computed_age: number }>(
+        `SELECT EXTRACT(YEAR FROM age(current_date, date_of_birth))::int AS computed_age
+           FROM users WHERE user_id = $1 AND date_of_birth IS NOT NULL`,
+        [userId],
+      );
+      const age = ageResult.rows[0]?.computed_age;
+      if (age === undefined || age < row.min_age) return false;
+    }
+
+    const visibility = row.visibility ?? "public";
+    if (visibility === "public") return true;
+    if (await this.hasActiveInviteForJoin(roomId, userId)) return true;
+    if (visibility === "private_invite") return false;
+    const follows = await pool.query("SELECT 1 FROM follows WHERE follower_id = $1 AND followee_id = $2 LIMIT 1", [
+      userId,
+      row.created_by,
+    ]);
+    return (follows.rowCount ?? 0) > 0;
+  }
+
+  /**
+   * Fix round 2 (CALL-B11): for a live stream room, whether this person is
+   * one of its hosts (creator or accepted co-host). Returns null when the
+   * room isn't a live stream at all. Used by server.ts to decide who gets
+   * to send video and sound into the stream.
+   */
+  async getStreamHostStatus(roomId: string, userId: string): Promise<{ isHost: boolean } | null> {
+    const row = await this.fetchStreamForJoinCheck(roomId);
+    if (!row) return null;
+    return { isHost: await this.isStreamHost(roomId, row.created_by, userId) };
   }
 
   private async fetchRoomForJoinCheck(roomId: string): Promise<RoomJoinCheckRow | undefined> {

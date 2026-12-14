@@ -507,6 +507,33 @@ export async function isRoomMember(roomId: string, userId: string): Promise<bool
 }
 
 /**
+ * Fix round 2 (CALL-B11): true if ANY of userId's devices in this room
+ * currently holds `role` — used to recognise a live-stream guest the host
+ * already approved (handleGuestApprove promotes them to "streamer" here).
+ */
+export async function hasRoleInRoom(roomId: string, userId: string, role: Role): Promise<boolean> {
+  try {
+    const raw: Record<string, string> = await timeRedisCommand("hgetall", () => redis.hgetall(roomMembersKey(roomId)));
+    for (const value of Object.values(raw)) {
+      try {
+        const record = JSON.parse(value) as RoomMemberRecord;
+        if (record.userId === userId && record.role === role) return true;
+      } catch {
+        // Skip a malformed entry rather than failing the whole check.
+      }
+    }
+    return false;
+  } catch (err) {
+    logError("Failed to check room member role in Redis", {
+      roomId,
+      userId,
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return false;
+  }
+}
+
+/**
  * Counts DISTINCT users with this role (Signaling Phase 6: a user with 2
  * devices both joined as "viewer" must count once, not twice — otherwise
  * multi-device would inflate viewer/streamer counts, e.g.
