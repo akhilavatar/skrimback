@@ -23,6 +23,7 @@
 // -----------------------------------------------------------------------------
 
 import { extractMentionUsernames } from "./pulsePostsService.js";
+import type { SparkDecorations } from "../validators/contentSchemas.js";
 import { logError } from "../logger.js";
 import { pool } from "../db/pool.js";
 import { createNotification } from "./notificationsService.js";
@@ -68,6 +69,8 @@ export interface SparkView {
   resharedFromContentId: string | null;
   music: { url: string; title: string; startMs?: number; durationS?: number } | null;
   mediaDurationS: number | null;
+  /** SPK-B01: stickers, text, filter, trim and tags, as saved. */
+  decorations: SparkDecorations | null;
   createdAt: string;
   expiresAt: string;
   reactionCounts: Record<ReactionType, number>;
@@ -113,6 +116,7 @@ function mapRow(
     resharedFromContentId: row.reshared_from_content_id,
     music: (row as any).music ?? null,
     mediaDurationS: (row as any).media_duration_s ?? null,
+    decorations: (row as any).decorations ?? null,
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     reactionCounts,
@@ -185,6 +189,7 @@ export interface CreateSparkInput {
   resharedFromContentId?: string;
   music?: { url: string; title: string; startMs?: number; durationS?: number };
   mediaDurationS?: number;
+  decorations?: SparkDecorations;
 }
 
 /**
@@ -203,8 +208,8 @@ export async function createSpark(authorUserId: string, input: CreateSparkInput)
   const expiresAt = new Date(Date.now() + SPARK_TTL_MS);
 
   const result = await pool.query<SparkDbRow>(
-    `INSERT INTO sparks (author_user_id, type, text_content, media_url, background_theme, mood, visibility, collab_partner_user_id, collab_status, reshared_from_content_type, reshared_from_content_id, expires_at, music, media_duration_s)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+    `INSERT INTO sparks (author_user_id, type, text_content, media_url, background_theme, mood, visibility, collab_partner_user_id, collab_status, reshared_from_content_type, reshared_from_content_id, expires_at, music, media_duration_s, decorations)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
      RETURNING *`,
     [
       authorUserId,
@@ -221,6 +226,7 @@ export async function createSpark(authorUserId: string, input: CreateSparkInput)
       expiresAt.toISOString(),
       input.music ? JSON.stringify(input.music) : null,
       input.type === "video" ? input.mediaDurationS ?? null : null,
+      input.decorations ? JSON.stringify(input.decorations) : null,
     ],
   );
   // A freshly created spark has no reactions or comments yet — correct by
@@ -251,7 +257,9 @@ async function notifyCollabInvite(row: SparkDbRow): Promise<void> {
 /** @mentions in a Spark notify those people (the app used to put a fake "mentioned you" in the poster's own list). */
 async function notifySparkMentions(row: SparkDbRow): Promise<void> {
   try {
-    const usernames = extractMentionUsernames((row as any).text_content || "");
+    // SPK-B01: people tagged on the photo are told too, the same way.
+    const tagged = (((row as any).decorations as SparkDecorations | null)?.tags ?? []).map((t) => t.username.toLowerCase());
+    const usernames = Array.from(new Set([...extractMentionUsernames((row as any).text_content || ""), ...tagged])).slice(0, 40);
     if (!usernames.length) return;
     const r = await pool.query<{ user_id: string }>(`SELECT user_id FROM users WHERE lower(username) = ANY($1)`, [usernames]);
     for (const { user_id } of r.rows) {
