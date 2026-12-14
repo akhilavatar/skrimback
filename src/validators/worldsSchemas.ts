@@ -17,9 +17,13 @@ export const worldIdParamSchema = z.object({
   worldId: z.string().regex(WORLD_ID_RE, "worldId contains invalid characters or is too long"),
 });
 
-/** `worldId` is optional — omit to let the server generate one (mirrors createStreamSchema's roomId / createGroupChatSchema's chatId convention). */
+/**
+ * The server always makes the World's id (a random `world-<uuid>`). A
+ * client-chosen id used to be accepted, which let anyone take a name first,
+ * and the default id had the owner's account id inside it. Any `worldId` a
+ * client still sends is ignored (zod drops unknown keys).
+ */
 export const createWorldSchema = z.object({
-  worldId: z.string().regex(WORLD_ID_RE).optional(),
   name: z.string().min(1).max(120),
   description: z.string().max(2000).optional(),
   category: z.string().max(64).optional(),

@@ -109,7 +109,7 @@ import {
 } from "./redis/roomState.js";
 import { isVeilRoomActive, veilPeerFromRoom, veilRoomId } from "./services/veilInvitesService.js";
 import { setRoomEvictionHandler } from "./redis/roomEviction.js";
-import { canManageStreamChat } from "./services/streamAuthorizationService.js";
+import { canManageStreamChat, listStreamManagerIds } from "./services/streamAuthorizationService.js";
 import { broadcastViewerCount } from "./services/viewerCountBroadcaster.js";
 import {
   authorizationFailuresTotal,
@@ -380,12 +380,12 @@ interface GuestRequestMessage {
 
 interface GuestApproveMessage {
   type: "guest-approve";
-  targetId: string;
+  requestId: string;
 }
 
 interface GuestRejectMessage {
   type: "guest-reject";
-  targetId: string;
+  requestId: string;
 }
 
 interface RejoinStreamMessage {
@@ -2167,6 +2167,31 @@ async function handleReactionBurst(socket: WebSocket, message: ReactionBurstMess
 // rejects.
 // -----------------------------------------------------------------------------
 
+// Fix round 3 (JRN-B49): a guest request used to be broadcast to every
+// viewer with the requester's account id, and the host answered by that id.
+// Now each request gets a random requestId kept in Redis for this room.
+// Only the hosts/co-hosts/moderators get the request (with the requester's
+// public name), the requester gets "guest-request-sent", and approve/reject
+// name the requestId. Every host's panel drops the row when any host answers.
+const GUEST_REQUEST_TTL_SECONDS = 2 * 60 * 60;
+
+function guestRequestsKey(roomId: string): string {
+  return `stream-guest-requests:${roomId}`;
+}
+
+async function sendToStreamManagers(roomId: string, payload: unknown): Promise<void> {
+  const managers = await listStreamManagerIds(roomId);
+  await relayToRoomMembers(roomId, new Map(managers.map((id) => [id, payload])));
+}
+
+async function takeGuestRequest(roomId: string, requestId: string): Promise<string | null> {
+  const key = guestRequestsKey(roomId);
+  const userId = await redis.hget(key, requestId);
+  if (!userId) return null;
+  const removed = await redis.hdel(key, requestId);
+  return removed > 0 ? userId : null;
+}
+
 async function handleGuestRequest(socket: WebSocket, authUser: AuthenticatedUser): Promise<void> {
   const info = getClientInfo(socket);
   if (!info) {
@@ -2174,7 +2199,31 @@ async function handleGuestRequest(socket: WebSocket, authUser: AuthenticatedUser
     return;
   }
 
-  await broadcastToRoom(info.roomId, { type: "guest-request-received", requesterId: authUser.userId }, authUser.userId);
+  const key = guestRequestsKey(info.roomId);
+  const open = await redis.hgetall(key);
+  let requestId = Object.entries(open).find(([, uid]) => uid === authUser.userId)?.[0];
+  const isNew = !requestId;
+  if (!requestId) {
+    requestId = randomUUID();
+    await redis.hset(key, requestId, authUser.userId);
+  }
+  await redis.expire(key, GUEST_REQUEST_TTL_SECONDS);
+
+  await relayToRoomMember(info.roomId, authUser.userId, { type: "guest-request-sent", requestId });
+  if (!isNew) return;
+
+  const profile = await pool.query<{ username: string | null; display_name: string | null; avatar_url: string | null }>(
+    `SELECT username, display_name, avatar_url FROM users WHERE user_id = $1`,
+    [authUser.userId],
+  );
+  const p = profile.rows[0];
+  await sendToStreamManagers(info.roomId, {
+    type: "guest-request-received",
+    requestId,
+    username: p?.username ?? null,
+    displayName: p?.display_name ?? null,
+    avatar: p?.avatar_url ?? null,
+  });
 }
 
 async function handleGuestApprove(socket: WebSocket, message: GuestApproveMessage, authUser: AuthenticatedUser): Promise<void> {
@@ -2194,12 +2243,18 @@ async function handleGuestApprove(socket: WebSocket, message: GuestApproveMessag
     return;
   }
 
-  logAudit("guest_approved", { roomId: info.roomId, actorUserId: authUser.userId, targetId: message.targetId }, false);
+  const targetId = await takeGuestRequest(info.roomId, message.requestId);
+  if (!targetId) {
+    sendError(socket, "That request is no longer open.", "NOT_FOUND");
+    return;
+  }
+
+  logAudit("guest_approved", { roomId: info.roomId, actorUserId: authUser.userId, targetId }, false);
 
   // Authoritative, cross-instance-safe update — see roomState.ts's
   // updateRoomMemberRole doc comment for why this alone is sufficient for
   // correctness (countRoleInRoom/broadcastViewerCount below read this).
-  await updateRoomMemberRole(info.roomId, message.targetId, "streamer");
+  await updateRoomMemberRole(info.roomId, targetId, "streamer");
 
   // Best-effort: refresh local ClientInfo immediately, rather than waiting
   // on the documented eventual-consistency path, for every one of the
@@ -2209,12 +2264,13 @@ async function handleGuestApprove(socket: WebSocket, message: GuestApproveMessag
   // OTHER local devices with a stale role).
   for (const client of wss.clients) {
     const targetInfo = getClientInfo(client);
-    if (targetInfo && targetInfo.roomId === info.roomId && targetInfo.userId === message.targetId) {
+    if (targetInfo && targetInfo.roomId === info.roomId && targetInfo.userId === targetId) {
       await updateClientRole(client, "streamer");
     }
   }
 
-  await broadcastToRoom(info.roomId, { type: "guest-approved", targetId: message.targetId, approvedBy: authUser.userId });
+  await sendToStreamManagers(info.roomId, { type: "guest-approved", requestId: message.requestId });
+  await relayToRoomMember(info.roomId, targetId, { type: "guest-approved", requestId: message.requestId, isMe: true });
   broadcastViewerCount(info.roomId);
 }
 
@@ -2234,11 +2290,14 @@ async function handleGuestReject(socket: WebSocket, message: GuestRejectMessage,
     return;
   }
 
-  await relayToRoomMember(info.roomId, message.targetId, {
-    type: "guest-rejected",
-    targetId: message.targetId,
-    rejectedBy: authUser.userId,
-  });
+  const targetId = await takeGuestRequest(info.roomId, message.requestId);
+  if (!targetId) {
+    sendError(socket, "That request is no longer open.", "NOT_FOUND");
+    return;
+  }
+
+  await sendToStreamManagers(info.roomId, { type: "guest-rejected", requestId: message.requestId });
+  await relayToRoomMember(info.roomId, targetId, { type: "guest-rejected", requestId: message.requestId, isMe: true });
 }
 
 /**

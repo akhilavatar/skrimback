@@ -325,8 +325,12 @@ export interface CreatorAudienceLocationBreakdown {
   count: number;
 }
 
+/** A fan as the creator sees them: public profile fields only, never the fan's account id. `username` is null for a fan with no profile yet. */
 export interface CreatorAudienceTopFan {
-  userId: string;
+  rank: number;
+  username: string | null;
+  displayName: string | null;
+  avatarUrl: string | null;
   interactionCount: number;
 }
 
@@ -384,7 +388,7 @@ export async function getCreatorAudience(userId: string): Promise<CreatorAudienc
   const locationDataAvailable = followersWithLocation >= MIN_FOLLOWERS_FOR_LOCATION_BREAKDOWN;
   const locations = locationDataAvailable ? locationsResult.rows.map((r) => ({ location: r.location, count: Number(r.count) })) : [];
 
-  const topFansResult = await pool.query<{ user_id: string; interaction_count: string }>(
+  const topFansResult = await pool.query<{ username: string | null; display_name: string | null; avatar_url: string | null; interaction_count: string }>(
     `WITH own_content AS (
        SELECT 'pulse_post'::text AS content_type, id::text AS content_id FROM pulse_posts WHERE author_user_id = $1
        UNION ALL
@@ -400,15 +404,31 @@ export async function getCreatorAudience(userId: string): Promise<CreatorAudienc
        SELECT cc.author_user_id AS user_id FROM content_comments cc
        JOIN own_content oc ON oc.content_type = cc.content_type AND oc.content_id = cc.content_id
        WHERE cc.author_user_id <> $1
+     ),
+     counted AS (
+       SELECT user_id, COUNT(*) AS n
+       FROM interactions
+       WHERE NOT EXISTS (
+         SELECT 1 FROM blocked_users b
+         WHERE (b.blocker_id = $1 AND b.blocked_id = interactions.user_id) OR (b.blocker_id = interactions.user_id AND b.blocked_id = $1)
+       )
+       GROUP BY user_id
      )
-     SELECT user_id, COUNT(*)::text AS interaction_count
-     FROM interactions
-     GROUP BY user_id
-     ORDER BY interaction_count DESC
+     SELECT u.username, u.display_name, u.avatar_url, c.n::text AS interaction_count
+     FROM counted c
+     LEFT JOIN users u ON u.user_id = c.user_id
+     ORDER BY c.n DESC, c.user_id
      LIMIT 10`,
     [userId],
   );
-  const topFans = topFansResult.rows.map((r) => ({ userId: r.user_id, interactionCount: Number(r.interaction_count) }));
+  // Ordered by the real count (the old query sorted the count as text, so 9 ranked above 47).
+  const topFans = topFansResult.rows.map((r, i) => ({
+    rank: i + 1,
+    username: r.username,
+    displayName: r.display_name,
+    avatarUrl: r.avatar_url,
+    interactionCount: Number(r.interaction_count),
+  }));
 
   return { totalFollowers, locations, locationDataAvailable, topFans };
 }

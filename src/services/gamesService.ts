@@ -244,8 +244,14 @@ export async function submitScore(userId: string, gameType: GameType, sessionTok
 // GET /games/:gameType/leaderboard
 // -----------------------------------------------------------------------------
 
+/**
+ * One leaderboard row. Never carries the player's account id (it used to,
+ * for the top 50 of every game, to any signed-in user). `isMe` marks the
+ * caller's own row; `username` is what the app opens a profile with.
+ */
 export interface LeaderboardEntry {
-  userId: string;
+  rank: number;
+  isMe: boolean;
   hasProfile: boolean;
   displayName: string | null;
   username: string | null;
@@ -274,7 +280,11 @@ const MAX_LEADERBOARD_LIMIT = 50;
  * replaces "Beat my score! Fast reflexes" with an actually-real "score to
  * beat."
  */
-export async function getLeaderboard(gameType: GameType, options: { limit?: number; offset?: number } = {}): Promise<LeaderboardEntry[]> {
+export async function getLeaderboard(
+  gameType: GameType,
+  options: { limit?: number; offset?: number } = {},
+  viewerUserId?: string,
+): Promise<LeaderboardEntry[]> {
   const limit = Math.min(Math.max(options.limit ?? DEFAULT_LEADERBOARD_LIMIT, 1), MAX_LEADERBOARD_LIMIT);
   const offset = Math.max(options.offset ?? 0, 0);
 
@@ -293,8 +303,9 @@ export async function getLeaderboard(gameType: GameType, options: { limit?: numb
     [gameType, limit, offset],
   );
 
-  return result.rows.map((row) => ({
-    userId: row.user_id,
+  return result.rows.map((row, i) => ({
+    rank: offset + i + 1,
+    isMe: viewerUserId !== undefined && row.user_id === viewerUserId,
     hasProfile: row.profile_user_id !== null,
     displayName: row.display_name,
     username: row.username,

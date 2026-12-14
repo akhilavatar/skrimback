@@ -114,6 +114,7 @@
 //     it's never left ambiguous to a caller.
 // -----------------------------------------------------------------------------
 
+import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
 import { config } from "./config.js";
@@ -150,6 +151,7 @@ import {
   listCommunities,
   getWorldEarnings,
   disablePaidAccess,
+  toClientWorld,
 } from "./services/worldsService.js";
 import { worldsRequestsTotal } from "./metrics/definitions.js";
 import { purchaseWithCoins, coinPriceForPaise, getBalance } from "./services/coinsService.js";
@@ -179,7 +181,7 @@ worldsRouter.post("/worlds", requireJwtAuth, (req: Request, res: Response, next:
     return;
   }
   const ownerUserId = req.authUser!.userId;
-  const resolvedWorldId = parsed.data.worldId ?? `world-${ownerUserId}-${Date.now()}`;
+  const resolvedWorldId = `world-${randomUUID()}`;
 
   (async () => {
     const allowed = await createLimiter.consume(ownerUserId, CREATE_RATE_LIMIT);
@@ -199,7 +201,7 @@ worldsRouter.post("/worlds", requireJwtAuth, (req: Request, res: Response, next:
     logInfo("World created", { worldId: resolvedWorldId, ownerUserId });
     logAudit("world_created", { worldId: resolvedWorldId, actorUserId: ownerUserId }, true);
     worldsRequestsTotal.inc({ action: "create", outcome: "success" });
-    res.status(201).json({ success: true, world: result.world });
+    res.status(201).json({ success: true, world: toClientWorld(result.world, ownerUserId) });
   })().catch(next);
 });
 
@@ -695,7 +697,7 @@ worldsRouter.post(
           logInfo("World branding updated", { worldId, requesterId });
           logAudit("world_branding_updated", { worldId, actorUserId: requesterId }, true);
           worldsRequestsTotal.inc({ action: "branding", outcome: "success" });
-          res.status(200).json({ success: true, world: result.world });
+          res.status(200).json({ success: true, world: toClientWorld(result.world, requesterId) });
           return;
       }
     })().catch(next);

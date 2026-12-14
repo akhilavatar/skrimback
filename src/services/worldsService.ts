@@ -112,6 +112,21 @@ function mapWorld(row: WorldDbRow): WorldRow {
   };
 }
 
+/** A World as a client sees it: never the owner's account id, only whether the caller owns it. */
+export type ClientWorldRow = Omit<WorldRow, "ownerUserId"> & { isOwner: boolean };
+
+export function toClientWorld(world: WorldRow, viewerUserId: string): ClientWorldRow {
+  const { ownerUserId, ...rest } = world;
+  return { ...rest, isOwner: ownerUserId === viewerUserId };
+}
+
+/** The original creator's public profile, for a World's About card. Null fields when they have no profile yet. */
+export interface WorldOwnerPublic {
+  username: string | null;
+  displayName: string | null;
+  avatar: string | null;
+}
+
 interface WorldMemberDbRow {
   world_id: string;
   user_id: string;
@@ -182,13 +197,17 @@ export interface CommunityListItem {
   adminRules: string[];
   members: number;
   joined: boolean;
-  ownerUserId: string;
+  isOwner: boolean;
+  owner: WorldOwnerPublic;
   createdAt: string;
 }
 
 interface CommunityListDbRow extends WorldDbRow {
   member_count: string;
   is_member: boolean;
+  owner_username: string | null;
+  owner_display_name: string | null;
+  owner_avatar_url: string | null;
 }
 
 /**
@@ -224,8 +243,10 @@ export async function listCommunities(callerUserId: string): Promise<CommunityLi
   const result = await pool.query<CommunityListDbRow>(
     `SELECT w.*,
             (SELECT COUNT(*) FROM world_members wm WHERE wm.world_id = w.world_id) AS member_count,
-            EXISTS(SELECT 1 FROM world_members wm2 WHERE wm2.world_id = w.world_id AND wm2.user_id = $1) AS is_member
+            EXISTS(SELECT 1 FROM world_members wm2 WHERE wm2.world_id = w.world_id AND wm2.user_id = $1) AS is_member,
+            ou.username AS owner_username, ou.display_name AS owner_display_name, ou.avatar_url AS owner_avatar_url
      FROM worlds w
+     LEFT JOIN users ou ON ou.user_id = w.owner_user_id
      WHERE w.is_private = false
         OR EXISTS(SELECT 1 FROM world_members wm3 WHERE wm3.world_id = w.world_id AND wm3.user_id = $1)
      ORDER BY w.created_at DESC`,
@@ -247,7 +268,8 @@ export async function listCommunities(callerUserId: string): Promise<CommunityLi
     adminRules: row.admin_rules ?? [],
     members: Number(row.member_count),
     joined: row.is_member,
-    ownerUserId: row.owner_user_id,
+    isOwner: row.owner_user_id === callerUserId,
+    owner: { username: row.owner_username, displayName: row.owner_display_name, avatar: row.owner_avatar_url },
     createdAt: row.created_at,
   }));
 }

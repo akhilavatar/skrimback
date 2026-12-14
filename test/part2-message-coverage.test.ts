@@ -284,24 +284,35 @@ describe("Part 2 — live handler reachability: every client-sent WS message typ
     expect(msg.seconds).toBe(0);
   });
 
-  it("guest-request -> \"guest-request-received\" broadcast (reaches host/observer, not the requester)", async () => {
+  // Fix round 3 (JRN-B49): guest requests go to the hosts only, named by a
+  // random requestId — never the viewer's account id.
+  let guestRequestId = "";
+  it("guest-request -> \"guest-request-received\" reaches the host with a requestId (no account id); requester gets \"guest-request-sent\"", async () => {
     member.send({ type: "guest-request" });
-    const msg = await observer.waitFor((m: any) => m.type === "guest-request-received");
-    expect(msg.requesterId).toBe(memberUserId);
+    const msg = await host.waitFor((m: any) => m.type === "guest-request-received");
+    expect(msg.requestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(JSON.stringify(msg)).not.toContain(memberUserId);
+    const sent = await member.waitFor((m: any) => m.type === "guest-request-sent");
+    expect(sent.requestId).toBe(msg.requestId);
+    guestRequestId = msg.requestId;
   });
 
-  it("guest-approve (host) -> \"guest-approved\" broadcast", async () => {
-    host.send({ type: "guest-approve", targetId: memberUserId });
-    const msg = await observer.waitFor((m: any) => m.type === "guest-approved");
-    expect(msg.targetId).toBe(memberUserId);
+  it("guest-approve (host) -> \"guest-approved\" to the host and, marked isMe, to the guest", async () => {
+    host.send({ type: "guest-approve", requestId: guestRequestId });
+    const atHost = await host.waitFor((m: any) => m.type === "guest-approved" && m.requestId === guestRequestId);
+    expect(atHost.isMe).toBeUndefined();
+    const atGuest = await member.waitFor((m: any) => m.type === "guest-approved" && m.requestId === guestRequestId);
+    expect(atGuest.isMe).toBe(true);
   });
 
-  it("guest-reject (host) -> \"guest-rejected\" targeted relay reaches only the target", async () => {
-    member.send({ type: "guest-request" }); // re-request so reject has a fresh, plausible context
-    await observer.waitFor((m: any) => m.type === "guest-request-received");
-    host.send({ type: "guest-reject", targetId: memberUserId });
+  it("guest-reject (host) -> \"guest-rejected\" reaches the requester (isMe) and the host", async () => {
+    const beforeHost = host.received.length;
+    member.send({ type: "guest-request" });
+    const req = await host.waitFor((m: any) => m.type === "guest-request-received" && host.received.indexOf(m) >= beforeHost);
+    host.send({ type: "guest-reject", requestId: req.requestId });
     const msg = await member.waitFor((m: any) => m.type === "guest-rejected");
-    expect(msg.targetId).toBe(memberUserId);
+    expect(msg).toMatchObject({ requestId: req.requestId, isMe: true });
+    await host.waitFor((m: any) => m.type === "guest-rejected" && m.requestId === req.requestId);
   });
 
   it("raise-hand -> \"raise-hand-update\" broadcast", async () => {

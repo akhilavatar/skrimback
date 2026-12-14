@@ -731,15 +731,19 @@ export const guestRequestMessageSchema = z.object({
   type: z.literal("guest-request"),
 });
 
-/** Host/co-host/moderator-only; promotes targetId's Role from "viewer" to "streamer" (src/redis/roomState.ts's updateClientRole). */
+/**
+ * Host/co-host/moderator-only; promotes the requester's Role from "viewer"
+ * to "streamer". Names the request by the `requestId` the host got in
+ * "guest-request-received", never by the viewer's account id.
+ */
 export const guestApproveMessageSchema = z.object({
   type: z.literal("guest-approve"),
-  targetId: z.string().regex(USER_ID_RE),
+  requestId: z.string().uuid(),
 });
 
 export const guestRejectMessageSchema = z.object({
   type: z.literal("guest-reject"),
-  targetId: z.string().regex(USER_ID_RE),
+  requestId: z.string().uuid(),
 });
 
 /**
