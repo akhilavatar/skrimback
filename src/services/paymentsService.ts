@@ -63,6 +63,22 @@ export class WorldNotForSaleError extends Error {
   }
 }
 
+/** WLD-B38: this person has already paid to join this World. */
+export class AlreadyPaidError extends Error {
+  constructor(public readonly referenceId: string) {
+    super(`Already paid for '${referenceId}'.`);
+    this.name = "AlreadyPaidError";
+  }
+}
+
+/** PRO-B02: the ad campaign isn't the caller's, or isn't waiting for payment. */
+export class AdCampaignNotPayableError extends Error {
+  constructor(public readonly campaignId: string) {
+    super(`Ad campaign '${campaignId}' can't be paid for.`);
+    this.name = "AdCampaignNotPayableError";
+  }
+}
+
 export async function createOrder(
   userId: string,
   amount: number,
@@ -86,6 +102,34 @@ export async function createOrder(
       throw new WorldNotForSaleError(referenceId ?? "");
     }
     amount = row.price_paise;
+    currency = "INR";
+
+    // WLD-B38: someone who already paid (and left, or never finished
+    // joining) is never charged a second time.
+    const paid = await pool.query(
+      `SELECT 1 FROM payment_orders
+       WHERE user_id = $1 AND purchase_type = 'world_subscription' AND reference_id = $2 AND status = 'paid'
+       LIMIT 1`,
+      [userId, referenceId ?? ""],
+    );
+    if ((paid.rowCount ?? 0) > 0) {
+      throw new AlreadyPaidError(referenceId ?? "");
+    }
+  }
+
+  // PRO-B02: an ad campaign's price always comes from the campaign itself,
+  // and only its own creator can pay for it while it waits for payment.
+  if (purchaseType === "ad_campaign") {
+    const c = await pool.query<{ total_paise: number }>(
+      `SELECT total_paise FROM ad_campaigns
+       WHERE id::text = $1 AND creator_user_id = $2 AND status = 'pending_payment'`,
+      [referenceId ?? "", userId],
+    );
+    const row = c.rows[0];
+    if (!row || !row.total_paise || row.total_paise <= 0) {
+      throw new AdCampaignNotPayableError(referenceId ?? "");
+    }
+    amount = row.total_paise;
     currency = "INR";
   }
 

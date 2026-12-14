@@ -77,8 +77,10 @@ import {
   pauseCampaign,
   resumeCampaign,
   recordAdClick,
+  markAdImpression,
   getCampaignDashboard,
 } from "./services/promoteService.js";
+import { z } from "zod";
 import { promoteRequestsTotal, adClicksRecordedTotal } from "./metrics/definitions.js";
 
 const eligibilityLimiter = new TokenBucketRateLimiter("http-promote-eligibility");
@@ -400,6 +402,38 @@ promoteRouter.post("/ad-campaigns/:id/click", requireJwtAuth, (req: Request, res
     res.json({ success: true, counted: result.outcome === "recorded" });
   })().catch(next);
 });
+
+// PRO-B10: the app reports when an ad was actually seen, or dismissed.
+const adImpressionLimiter = new TokenBucketRateLimiter("http-promote-ad-impression");
+const adImpressionParamSchema = z.object({ id: z.string().uuid() });
+
+for (const [path, kind] of [
+  ["/ad-impressions/:id/viewed", "viewed"],
+  ["/ad-impressions/:id/dismiss", "dismissed"],
+] as const) {
+  promoteRouter.post(path, requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+    const parsed = adImpressionParamSchema.safeParse(req.params);
+    if (!parsed.success) {
+      sendValidationError(res, "Invalid impression id");
+      return;
+    }
+    const viewerUserId = req.authUser!.userId;
+    (async () => {
+      const allowed = await adImpressionLimiter.consume(viewerUserId, CAMPAIGN_CLICK_RATE_LIMIT);
+      if (!allowed) {
+        res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+        return;
+      }
+      const result = await markAdImpression(viewerUserId, parsed.data.id, kind);
+      if (result.outcome === "not_found") {
+        res.status(404).json({ success: false, error: "Ad not found." });
+        return;
+      }
+      if (kind === "dismissed") logAudit("ad_dismissed", { actorUserId: viewerUserId, impressionId: parsed.data.id }, false);
+      res.json({ success: true });
+    })().catch(next);
+  });
+}
 
 promoteRouter.get("/ad-campaigns/:id/dashboard", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
   const paramsParsed = campaignIdParamSchema.safeParse(req.params);

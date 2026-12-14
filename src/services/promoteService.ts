@@ -566,6 +566,16 @@ export async function maybeActivateAdCampaignPurchase(userId: string, orderId: s
     return { activated: false };
   }
 
+  // PRO-B02: only a payment of the campaign's full price activates it.
+  if (!orderRow || orderRow.amount !== campaign.total_paise) {
+    logAudit(
+      "ad_campaign_activation_amount_mismatch",
+      { actorUserId: userId, orderId, campaignId, paidPaise: orderRow?.amount ?? null, pricePaise: campaign.total_paise },
+      true,
+    );
+    return { activated: false };
+  }
+
   const newStatus = activeOrPendingStart(campaign.start_date);
   const activated = await pool.query<AdCampaignDbRow>(
     `UPDATE ad_campaigns SET status = $1 WHERE id = $2 AND creator_user_id = $3 AND status = 'pending_payment' RETURNING *`,
@@ -582,7 +592,7 @@ export async function maybeActivateAdCampaignPurchase(userId: string, orderId: s
 
   await pool.query(
     `INSERT INTO ad_campaign_payments (campaign_id, payment_id, amount_paise, paid_with) VALUES ($1, $2, $3, 'razorpay')`,
-    [campaignId, orderId, orderRow?.amount ?? campaign.total_paise],
+    [campaignId, orderId, orderRow.amount],
   );
 
   logAudit("ad_campaign_paid", { actorUserId: userId, campaignId, paidWith: "razorpay", orderId }, true);
@@ -661,6 +671,8 @@ const PLACEMENT_TO_FORMATS: Record<AdPlacement, AdFormat[]> = {
 export interface PublicAdView {
   isAd: true;
   campaignId: string;
+  /** PRO-B10: send this back to POST /ad-impressions/:id/viewed (or /dismiss). */
+  impressionId: string;
   format: AdFormat;
   headline: string | null;
   ctaText: string | null;
@@ -671,10 +683,11 @@ export interface PublicAdView {
   contentId: string | null;
 }
 
-function toPublicAdView(campaign: AdCampaignDbRow): PublicAdView {
+function toPublicAdView(campaign: AdCampaignDbRow, impressionId: string): PublicAdView {
   return {
     isAd: true,
     campaignId: campaign.id,
+    impressionId,
     format: campaign.format as AdFormat,
     headline: campaign.headline,
     ctaText: campaign.cta_text,
@@ -791,6 +804,11 @@ export async function selectAdForUser(viewerUserId: string, placement: AdPlaceme
          SELECT COUNT(*) FROM ad_impressions ai
          WHERE ai.campaign_id = c.id AND ai.viewer_user_id = $1 AND ai.shown_at > now() - interval '24 hours'
        ) < c.frequency_cap_per_day
+       AND NOT EXISTS (
+         SELECT 1 FROM ad_impressions dis
+         WHERE dis.campaign_id = c.id AND dis.viewer_user_id = $1
+           AND dis.dismissed_at IS NOT NULL AND dis.dismissed_at > now() - interval '7 days'
+       )
      ORDER BY random()
      LIMIT 1`,
     [viewerUserId, formats, userRow.date_of_birth, userRow.location],
@@ -799,14 +817,41 @@ export async function selectAdForUser(viewerUserId: string, placement: AdPlaceme
   const campaign = result.rows[0];
   if (!campaign) return null;
 
-  await pool.query(`INSERT INTO ad_impressions (campaign_id, viewer_user_id, placement) VALUES ($1, $2, $3)`, [
-    campaign.id,
-    viewerUserId,
-    placement,
-  ]);
+  // Served, not yet seen: this row holds the frequency-cap slot, and
+  // counts as an impression only once the app reports it was seen
+  // (markAdImpression below, PRO-B10).
+  const inserted = await pool.query<{ id: string }>(
+    `INSERT INTO ad_impressions (campaign_id, viewer_user_id, placement) VALUES ($1, $2, $3) RETURNING id`,
+    [campaign.id, viewerUserId, placement],
+  );
   adImpressionsRecordedTotal.inc({ placement });
 
-  return toPublicAdView(campaign);
+  return toPublicAdView(campaign, inserted.rows[0].id);
+}
+
+// -----------------------------------------------------------------------------
+// POST /ad-impressions/:id/{viewed,dismiss} (PRO-B10)
+// -----------------------------------------------------------------------------
+
+export type MarkAdImpressionOutcome = { outcome: "recorded" } | { outcome: "not_found" };
+
+/**
+ * Marks an ad this viewer was served as seen, or as dismissed. Only the
+ * viewer it was served to can mark it; anyone else gets not_found.
+ * Marking twice changes nothing (the first time stands).
+ */
+export async function markAdImpression(
+  viewerUserId: string,
+  impressionId: string,
+  kind: "viewed" | "dismissed",
+): Promise<MarkAdImpressionOutcome> {
+  const column = kind === "viewed" ? "viewed_at" : "dismissed_at";
+  const result = await pool.query(
+    `UPDATE ad_impressions SET ${column} = COALESCE(${column}, now())
+     WHERE id::text = $1 AND viewer_user_id = $2`,
+    [impressionId, viewerUserId],
+  );
+  return (result.rowCount ?? 0) > 0 ? { outcome: "recorded" } : { outcome: "not_found" };
 }
 
 // -----------------------------------------------------------------------------
@@ -906,7 +951,7 @@ export async function getCampaignDashboard(userId: string, campaignId: string): 
 
   const totals = await pool.query<{ total_impressions: string; total_clicks: string }>(
     `SELECT
-       (SELECT COUNT(*) FROM ad_impressions WHERE campaign_id = $1) AS total_impressions,
+       (SELECT COUNT(*) FROM ad_impressions WHERE campaign_id = $1 AND viewed_at IS NOT NULL) AS total_impressions,
        (SELECT COUNT(*) FROM ad_clicks WHERE campaign_id = $1) AS total_clicks`,
     [campaignId],
   );
@@ -916,8 +961,8 @@ export async function getCampaignDashboard(userId: string, campaignId: string): 
 
   const perDayResult = await pool.query<{ day: string; impressions: string; clicks: string }>(
     `SELECT day::text AS day, SUM(impressions)::int AS impressions, SUM(clicks)::int AS clicks FROM (
-       SELECT (shown_at AT TIME ZONE 'UTC')::date AS day, COUNT(*) AS impressions, 0 AS clicks
-       FROM ad_impressions WHERE campaign_id = $1 GROUP BY 1
+       SELECT (viewed_at AT TIME ZONE 'UTC')::date AS day, COUNT(*) AS impressions, 0 AS clicks
+       FROM ad_impressions WHERE campaign_id = $1 AND viewed_at IS NOT NULL GROUP BY 1
        UNION ALL
        SELECT (clicked_at AT TIME ZONE 'UTC')::date AS day, 0 AS impressions, COUNT(*) AS clicks
        FROM ad_clicks WHERE campaign_id = $1 GROUP BY 1
