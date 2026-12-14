@@ -707,7 +707,7 @@ async function handleJoin(
   }
   if (!(await roomAuthorizationService.canJoinRoom(authUser, roomId, { allowAdHocProvision, inviteeIds: message.inviteeIds }))) {
     logWarn("Rejected room join: not authorized", { userId, roomId });
-    sendError(socket, `Not authorized to join room '${roomId}'.`, "UNAUTHORIZED");
+    sendError(socket, "You don't have access to this chat.", "UNAUTHORIZED");
     return;
   }
 
@@ -1383,6 +1383,12 @@ const PAIR_BLOCK_SILENT_TYPES = new Set([
  * No content — just who and which group.
  */
 async function notifyOfflineGroupMembers(conversationId: string, senderUserId: string, userIds: string[]): Promise<void> {
+  // The group's name, so the notification says which group.
+  let groupName: string | null = null;
+  try {
+    const g = await pool.query<{ name: string | null }>(`SELECT name FROM conversations WHERE conversation_id = $1`, [conversationId]);
+    groupName = g.rows[0]?.name ?? null;
+  } catch { /* the notification still goes without the name */ }
   for (const userId of userIds) {
     if (userId === senderUserId) continue;
     try {
@@ -1395,7 +1401,7 @@ async function notifyOfflineGroupMembers(conversationId: string, senderUserId: s
         type: "new_message",
         contentType: "conversation",
         contentId: conversationId,
-        metadata: { conversationId, senderUserId, isGroup: true },
+        metadata: { conversationId, senderUserId, isGroup: true, ...(groupName ? { groupName: groupName.slice(0, 80) } : {}) },
       });
     } catch (err) {
       logError("Failed to create group message notification", { conversationId, message: err instanceof Error ? err.message : String(err) });

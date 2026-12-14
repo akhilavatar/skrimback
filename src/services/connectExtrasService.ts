@@ -47,25 +47,45 @@ export async function getOnlineStatus(viewerId: string, targetId: string): Promi
 
 // ---- Mute / pin / hide a chat (just for you) --------------------------------
 
-export interface ChatPrefs { muted: boolean; pinned: boolean; hidden: boolean }
+export interface ChatPrefs { muted: boolean; pinned: boolean; hidden: boolean; mutedUntil: string | null }
+export interface ChatPrefsPatch { muted?: boolean; pinned?: boolean; hidden?: boolean; muteForHours?: number }
 
-export async function setChatPrefs(conversationId: string, userId: string, patch: Partial<ChatPrefs>): Promise<{ outcome: "ok"; prefs: ChatPrefs } | { outcome: "not_found" }> {
-  const r = await pool.query<{ muted: boolean; pinned: boolean; hidden_at: string | null }>(
+/** A mute with an end time that has passed no longer counts. */
+const MUTE_ACTIVE_SQL = "(muted AND (muted_until IS NULL OR muted_until > now()))";
+
+export async function setChatPrefs(conversationId: string, userId: string, patch: ChatPrefsPatch): Promise<{ outcome: "ok"; prefs: ChatPrefs } | { outcome: "not_found" }> {
+  // muted: true with muteForHours -> muted until then; without -> always.
+  // muted: false clears both.
+  const muteHours = patch.muted === true && patch.muteForHours ? patch.muteForHours : null;
+  const r = await pool.query<{ muted_now: boolean; muted_until: Date | null; pinned: boolean; hidden_at: string | null }>(
     `UPDATE conversation_members SET
        muted = COALESCE($3, muted),
+       muted_until = CASE WHEN $3::boolean IS NULL THEN muted_until
+                          WHEN $3 AND $6::int IS NOT NULL THEN now() + make_interval(hours => $6::int)
+                          ELSE NULL END,
        pinned = COALESCE($4, pinned),
        hidden_at = CASE WHEN $5::boolean IS NULL THEN hidden_at WHEN $5 THEN now() ELSE NULL END
      WHERE conversation_id = $1 AND user_id = $2
-     RETURNING muted, pinned, hidden_at`,
-    [conversationId, userId, patch.muted ?? null, patch.pinned ?? null, patch.hidden ?? null],
+     RETURNING ${MUTE_ACTIVE_SQL} AS muted_now, muted_until, pinned, hidden_at`,
+    [conversationId, userId, patch.muted ?? null, patch.pinned ?? null, patch.hidden ?? null, muteHours],
   );
   const row = r.rows[0];
   if (!row) return { outcome: "not_found" };
-  return { outcome: "ok", prefs: { muted: row.muted, pinned: row.pinned, hidden: row.hidden_at !== null } };
+  return { outcome: "ok", prefs: { muted: row.muted_now, mutedUntil: row.muted_now && row.muted_until ? new Date(row.muted_until).toISOString() : null, pinned: row.pinned, hidden: row.hidden_at !== null } };
+}
+
+export async function getChatPrefs(conversationId: string, userId: string): Promise<ChatPrefs | null> {
+  const r = await pool.query<{ muted_now: boolean; muted_until: Date | null; pinned: boolean; hidden_at: string | null }>(
+    `SELECT ${MUTE_ACTIVE_SQL} AS muted_now, muted_until, pinned, hidden_at FROM conversation_members WHERE conversation_id = $1 AND user_id = $2`,
+    [conversationId, userId],
+  );
+  const row = r.rows[0];
+  if (!row) return null;
+  return { muted: row.muted_now, mutedUntil: row.muted_now && row.muted_until ? new Date(row.muted_until).toISOString() : null, pinned: row.pinned, hidden: row.hidden_at !== null };
 }
 
 export async function isChatMuted(conversationId: string, userId: string): Promise<boolean> {
-  const r = await pool.query(`SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2 AND muted`, [conversationId, userId]);
+  const r = await pool.query(`SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2 AND ${MUTE_ACTIVE_SQL}`, [conversationId, userId]);
   return (r.rowCount ?? 0) > 0;
 }
 
