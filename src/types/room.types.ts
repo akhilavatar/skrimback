@@ -51,7 +51,7 @@ export const AD_HOC_CALL_ROOM_TYPE = "adhoc_call";
  */
 export const WORLD_VOICE_ROOM_TYPE = "world_voice";
 
-const WORLD_VOICE_ROOM_ID_PREFIX = "world-voice:";
+export const WORLD_VOICE_ROOM_ID_PREFIX = "world-voice:";
 
 /**
  * The deterministic roomId for `worldId`'s voice room — always the SAME

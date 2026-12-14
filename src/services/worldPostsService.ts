@@ -180,6 +180,7 @@ interface WorldPostDbRow {
   pinned: boolean;
   created_at: string;
   scheduled_for: string | null;
+  fanout_notified_at: string | null;
 }
 
 interface WorldEventDbRow {
@@ -312,9 +313,12 @@ export async function createPost(worldId: string, authorUserId: string, input: C
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    // Fix round 2 (WLD-B02): a post scheduled for later leaves
+    // fanout_notified_at empty; notifyDueWorldPosts sends its notifications
+    // once it goes live. Anything posted now is marked handled straight away.
     const postResult = await client.query<WorldPostDbRow>(
-      `INSERT INTO world_posts (id, world_id, author_user_id, type, content, pinned, scheduled_for)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO world_posts (id, world_id, author_user_id, type, content, pinned, scheduled_for, fanout_notified_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, CASE WHEN $7::timestamptz > now() THEN NULL ELSE now() END)
        RETURNING *`,
       [id, worldId, authorUserId, input.type, JSON.stringify(content), pinned, scheduledFor ?? null],
     );
@@ -336,7 +340,7 @@ export async function createPost(worldId: string, authorUserId: string, input: C
     // awaited — see fanOutWorldPostNotification's own doc comment for why
     // (a large world's fan-out must never delay this request's response,
     // and must never roll back a post that's already committed above).
-    if (FAN_OUT_POST_TYPES.includes(input.type)) {
+    if (FAN_OUT_POST_TYPES.includes(input.type) && postResult.rows[0].fanout_notified_at !== null) {
       void fanOutWorldPostNotification(worldId, world.name, id, input.type, authorUserId).catch((err: unknown) => {
         logError("World-post notification fan-out failed", {
           worldId,
@@ -352,6 +356,37 @@ export async function createPost(worldId: string, authorUserId: string, input: C
     throw err;
   } finally {
     client.release();
+  }
+}
+
+/**
+ * Fix round 2 (WLD-B02): runs every minute (server.ts). Scheduled posts
+ * that have just gone live get their notifications now — before this, an
+ * event or announcement scheduled for next week notified every member the
+ * moment it was written. Each post is claimed with one UPDATE, so two
+ * servers running the sweep at once never notify twice.
+ */
+export async function notifyDueWorldPosts(): Promise<void> {
+  try {
+    const due = await pool.query<{ id: string; world_id: string; type: PostType; author_user_id: string }>(
+      `UPDATE world_posts SET fanout_notified_at = now()
+        WHERE id IN (
+          SELECT id FROM world_posts
+           WHERE fanout_notified_at IS NULL AND scheduled_for <= now()
+           ORDER BY scheduled_for
+           LIMIT 200
+           FOR UPDATE SKIP LOCKED
+        )
+        RETURNING id, world_id, type, author_user_id`,
+    );
+    for (const post of due.rows) {
+      if (!FAN_OUT_POST_TYPES.includes(post.type)) continue;
+      const world = await getWorld(post.world_id);
+      if (!world) continue;
+      await fanOutWorldPostNotification(post.world_id, world.name, post.id, post.type, post.author_user_id);
+    }
+  } catch (err) {
+    logError("Scheduled World post notification sweep failed", { message: err instanceof Error ? err.message : String(err) });
   }
 }
 
@@ -445,6 +480,10 @@ export type ListPostsOutcome = { outcome: "listed"; posts: WorldPostView[] } | {
  * read in worldsService.ts. Sort order matches CommunityFeed.tsx's own
  * sortedPosts: pinned posts first, then newest first.
  *
+ * Fix round 2 (WLD-B02): a scheduled post (`scheduled_for` in the
+ * future) is now only included for its author and the World's owner,
+ * admins and moderators. The older note below is kept for history:
+ *
  * A scheduled post (`scheduled_for` in the future) IS included here —
  * this service does not run a background "publish when due" job the way
  * main-app's own client-side setInterval poller does (`CommunityFeed.tsx`
@@ -461,9 +500,15 @@ export async function listPosts(worldId: string, callerUserId: string): Promise<
   if (membership.outcome === "world_not_found") return { outcome: "world_not_found" };
   if (membership.outcome === "not_a_member") return { outcome: "not_a_member" };
 
+  // Fix round 2 (WLD-B02): a post scheduled for later is only shown to its
+  // author and the World's owner, admins and moderators until it goes live.
+  const canSeeScheduled = ROLES_THAT_CAN_MODERATE.includes(membership.role);
   const postsResult = await pool.query<WorldPostDbRow>(
-    `SELECT * FROM world_posts WHERE world_id = $1 ORDER BY pinned DESC, created_at DESC`,
-    [worldId],
+    `SELECT * FROM world_posts
+      WHERE world_id = $1
+        AND ($3::boolean OR scheduled_for IS NULL OR scheduled_for <= now() OR author_user_id = $2)
+      ORDER BY pinned DESC, created_at DESC`,
+    [worldId, callerUserId, canSeeScheduled],
   );
   const rows = postsResult.rows;
   if (rows.length === 0) return { outcome: "listed", posts: [] };
@@ -518,6 +563,12 @@ export async function listPosts(worldId: string, callerUserId: string): Promise<
   return { outcome: "listed", posts };
 }
 
+/** Fix round 2 (WLD-B02): a post that isn't live yet is only visible to its author and the World's owner, admins and moderators. */
+function canSeePost(row: WorldPostDbRow, callerUserId: string, callerRole: WorldRole): boolean {
+  if (!row.scheduled_for || new Date(row.scheduled_for).getTime() <= Date.now()) return true;
+  return row.author_user_id === callerUserId || ROLES_THAT_CAN_MODERATE.includes(callerRole);
+}
+
 async function fetchPostRow(worldId: string, postId: string): Promise<WorldPostDbRow | undefined> {
   const result = await pool.query<WorldPostDbRow>(`SELECT * FROM world_posts WHERE id = $1 AND world_id = $2`, [postId, worldId]);
   return result.rows[0];
@@ -532,6 +583,8 @@ export async function getPost(worldId: string, postId: string, callerUserId: str
 
   const row = await fetchPostRow(worldId, postId);
   if (!row) return { outcome: "post_not_found" };
+  // Fix round 2 (WLD-B02): same rule as listPosts — not live yet means not found.
+  if (!canSeePost(row, callerUserId, membership.role)) return { outcome: "post_not_found" };
 
   let eventRow: WorldEventDbRow | undefined;
   let eventStats = { attendeeCount: 0, rsvpd: false };
@@ -637,7 +690,7 @@ export async function castVote(worldId: string, postId: string, userId: string, 
   if (membership.outcome === "not_a_member") return { outcome: "not_a_member" };
 
   const row = await fetchPostRow(worldId, postId);
-  if (!row) return { outcome: "post_not_found" };
+  if (!row || !canSeePost(row, userId, membership.role)) return { outcome: "post_not_found" };
   if (row.type !== "poll") return { outcome: "not_a_poll" };
 
   const content = row.content as PollContent;
@@ -692,7 +745,7 @@ export async function setRsvp(worldId: string, postId: string, userId: string, g
   if (membership.outcome === "not_a_member") return { outcome: "not_a_member" };
 
   const row = await fetchPostRow(worldId, postId);
-  if (!row) return { outcome: "post_not_found" };
+  if (!row || !canSeePost(row, userId, membership.role)) return { outcome: "post_not_found" };
   if (row.type !== "event") return { outcome: "not_an_event" };
 
   if (going) {

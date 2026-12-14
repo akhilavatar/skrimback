@@ -111,8 +111,11 @@ export async function listWorldMembers(worldId: string, userId: string): Promise
 
 // ---- Comments & likes --------------------------------------------------------
 
-async function postInWorld(worldId: string, postId: string): Promise<{ author_user_id: string } | undefined> {
-  const r = await pool.query<{ author_user_id: string }>(`SELECT author_user_id FROM world_posts WHERE id = $1 AND world_id = $2`, [postId, worldId]);
+async function postInWorld(worldId: string, postId: string): Promise<{ author_user_id: string; scheduled_for: string | null } | undefined> {
+  const r = await pool.query<{ author_user_id: string; scheduled_for: string | null }>(
+    `SELECT author_user_id, scheduled_for FROM world_posts WHERE id = $1 AND world_id = $2`,
+    [postId, worldId],
+  );
   return r.rows[0];
 }
 
@@ -125,6 +128,12 @@ async function memberAndPost(worldId: string, postId: string, userId: string): P
   if (!member) return { outcome: "forbidden" };
   const post = await postInWorld(worldId, postId);
   if (!post) return { outcome: "post_not_found" };
+  // Fix round 2 (WLD-B02): a post scheduled for later can't be commented on
+  // or liked by members who can't see it yet.
+  const notLiveYet = post.scheduled_for !== null && new Date(post.scheduled_for).getTime() > Date.now();
+  if (notLiveYet && post.author_user_id !== userId && !["owner", "admin", "moderator"].includes(member.role)) {
+    return { outcome: "post_not_found" };
+  }
   return { outcome: "ok", world, role: member.role, postAuthor: post.author_user_id };
 }
 

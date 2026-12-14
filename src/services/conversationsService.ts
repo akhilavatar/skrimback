@@ -290,7 +290,11 @@ export async function createOneToOneConversation(callerId: string, participantUs
  */
 export async function createGroupConversation(callerId: string, participantUserIds: string[], name: string | undefined): Promise<{ conversationId: string }> {
   const conversationId = generateGroupConversationId(callerId);
-  const memberIds = Array.from(new Set([callerId, ...participantUserIds.filter((id) => id !== callerId)]));
+  // Fix round 2 (CON-B17): never put someone into a group with a person
+  // they blocked or who blocked them (same rule as groupsService.createGroup).
+  const others = Array.from(new Set(participantUserIds.filter((id) => id !== callerId)));
+  const blockedFlags = await Promise.all(others.map((id) => areBlockedEitherDirection(callerId, id)));
+  const memberIds = [callerId, ...others.filter((_, i) => !blockedFlags[i])];
   await insertConversationWithMembers(conversationId, true, name ?? null, memberIds);
   return { conversationId };
 }
