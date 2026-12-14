@@ -30,7 +30,7 @@
 import jwt from "jsonwebtoken";
 import type { JwtConfig, SupportedJwtAlgorithm } from "../config.js";
 import { AuthError, type AuthenticatedUser, type JwtClaims } from "../types/auth.types.js";
-import type { TokenRevocationChecker } from "./revocation.js";
+import { sessionKeyOf, type TokenRevocationChecker } from "./revocation.js";
 import type { SigningKeySource } from "./localTestLogin.js";
 import { logWarn } from "../logger.js";
 
@@ -96,7 +96,7 @@ export class JwtVerifier {
       throw new AuthError("malformed_token", "Token is missing a valid `sub` (user id) claim.");
     }
 
-    const revoked = await this.revocationChecker.isRevoked({ jti: payload.jti, userId: payload.sub });
+    const revoked = await this.revocationChecker.isRevoked({ jti: payload.jti, userId: payload.sub, sessionKey: sessionKeyOf(payload) });
     if (revoked) {
       throw new AuthError("revoked", "Token has been revoked.");
     }

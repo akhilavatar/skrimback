@@ -25,7 +25,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { config } from "../config.js";
 import { JwtVerifier } from "../auth/jwtVerifier.js";
-import { NoopRevocationChecker } from "../auth/revocation.js";
+import { PostgresRevocationChecker } from "../auth/revocation.js";
 import { makeSigningKeySource } from "../auth/localTestLogin.js";
 import { AuthError, type AuthenticatedUser } from "../types/auth.types.js";
 import { logWarn } from "../logger.js";
@@ -42,7 +42,7 @@ declare global {
 }
 
 const cognitoJwksClient = makeSigningKeySource(); // Cognito JWKS (or the local test login key — localTestLogin.ts)
-const jwtVerifier = new JwtVerifier(config.jwt, new NoopRevocationChecker(), cognitoJwksClient);
+const jwtVerifier = new JwtVerifier(config.jwt, new PostgresRevocationChecker(), cognitoJwksClient);
 
 function extractBearerToken(req: Request): string | undefined {
   const header = req.header("Authorization");

@@ -12,6 +12,7 @@
 // -----------------------------------------------------------------------------
 import { pool } from "../db/pool.js";
 import { logError, logInfo } from "../logger.js";
+import { deleteExpiredRevokedSessions } from "../auth/revocation.js";
 
 export const STALE_DEVICE_DAYS = Math.max(Number(process.env.STALE_DEVICE_DAYS) || 60, 7);
 
@@ -23,6 +24,8 @@ export async function runStaleDevicesCheck(): Promise<number> {
   );
   const n = r.rowCount ?? 0;
   if (n) logInfo("Stale devices retired", { count: n, days: STALE_DEVICE_DAYS });
+  const cleared = await deleteExpiredRevokedSessions();
+  if (cleared) logInfo("Expired sign-out records deleted", { count: cleared });
   return n;
 }
 

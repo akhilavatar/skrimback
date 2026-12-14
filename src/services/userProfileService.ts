@@ -185,7 +185,29 @@ export interface UpdateProfileInput {
   statusMessage?: string;
 }
 
-export type UpsertProfileOutcome = { outcome: "updated"; profile: UserProfile } | { outcome: "conflict" };
+export type UpsertProfileOutcome =
+  | { outcome: "updated"; profile: UserProfile }
+  | { outcome: "conflict" }
+  | { outcome: "dob_locked" };
+
+/** The minimum age for the whole app (owner decision 1 in DECISIONS.md). */
+export const MINIMUM_AGE = 18;
+
+/**
+ * Fix round 4 (ORB-B01, JRN-B48): what the app may know about the caller's
+ * own date of birth — whether one is saved, and whether it makes them
+ * under 18 — without ever sending the date itself back.
+ */
+export async function getOwnAgeStatus(userId: string): Promise<{ hasDateOfBirth: boolean; isMinor: boolean }> {
+  const r = await pool.query<{ age: number | null }>(
+    `SELECT CASE WHEN date_of_birth IS NULL THEN NULL ELSE EXTRACT(YEAR FROM age(current_date, date_of_birth))::int END AS age
+     FROM users WHERE user_id = $1`,
+    [userId],
+  );
+  const age = r.rows[0]?.age;
+  if (age === null || age === undefined) return { hasDateOfBirth: false, isMinor: false };
+  return { hasDateOfBirth: true, isMinor: age < MINIMUM_AGE };
+}
 
 /**
  * Upsert semantics — creates the row on the caller's first save (see this
@@ -203,6 +225,18 @@ export type UpsertProfileOutcome = { outcome: "updated"; profile: UserProfile } 
  * catch, not a separate SELECT.
  */
 export async function upsertProfile(userId: string, input: UpdateProfileInput): Promise<UpsertProfileOutcome> {
+  // Fix round 4 (ORB-B01, JRN-B48): a date of birth is set once. Changing a
+  // saved one used to be a plain PATCH, so someone refused by the 18+
+  // checks could type an adult date and get in. Sending the same date again
+  // is harmless; a different one is refused (changes go through support).
+  if (input.dateOfBirth !== undefined) {
+    const existing = await pool.query<{ dob: string | null }>(
+      `SELECT to_char(date_of_birth, 'YYYY-MM-DD') AS dob FROM users WHERE user_id = $1`,
+      [userId],
+    );
+    const saved = existing.rows[0]?.dob ?? null;
+    if (saved !== null && saved !== input.dateOfBirth) return { outcome: "dob_locked" };
+  }
   try {
     const result = await pool.query<UserDbRow>(
       // links is NOT NULL — on the very first INSERT there's no existing
@@ -227,7 +261,9 @@ export async function upsertProfile(userId: string, input: UpdateProfileInput): 
          cover_url = COALESCE($6, users.cover_url),
          location = COALESCE($7, users.location),
          links = COALESCE($8, users.links),
-         date_of_birth = COALESCE($9, users.date_of_birth),
+         -- Write-once (fix round 4): a saved date of birth is never replaced,
+         -- even by a request that raced past the check above.
+         date_of_birth = COALESCE(users.date_of_birth, $9),
          banner_theme = CASE WHEN $10::text IS NULL THEN users.banner_theme ELSE NULLIF($10, '') END,
          status_message = CASE WHEN $11::text IS NULL THEN users.status_message ELSE NULLIF($11, '') END,
          updated_at = now()

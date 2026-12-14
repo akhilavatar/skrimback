@@ -36,9 +36,15 @@ import { logError } from "../logger.js";
 const USER_NOTIFICATIONS_CHANNEL = "user-notifications";
 
 const localUserSockets = new Map<string, Set<WebSocket>>();
+/** Fix round 4 (TRM-B01): which sign-in each socket was opened with, so ending that sign-in can close it. */
+const socketSessionKeys = new WeakMap<WebSocket, string>();
+
+/** WebSocket close code sent when the socket's sign-in was ended (logout or device revoke). */
+export const SESSION_ENDED_CLOSE_CODE = 4001;
 
 /** Call once, right when a WebSocket connection is accepted (before any `join`) — see server.ts's wss.on("connection"). */
-export function registerUserSocket(userId: string, socket: WebSocket): void {
+export function registerUserSocket(userId: string, socket: WebSocket, sessionKey?: string): void {
+  if (sessionKey) socketSessionKeys.set(socket, sessionKey);
   let sockets = localUserSockets.get(userId);
   if (!sockets) {
     sockets = new Set<WebSocket>();
@@ -69,6 +75,32 @@ interface PublishedUserEnvelope {
   originInstanceId: string;
   userId: string;
   payload: unknown;
+  /** Set instead of a payload: close this user's sockets opened with this sign-in. */
+  closeSessionKey?: string;
+}
+
+function closeSessionLocally(userId: string, sessionKey: string): void {
+  const sockets = localUserSockets.get(userId);
+  if (!sockets) return;
+  for (const socket of Array.from(sockets)) {
+    if (socketSessionKeys.get(socket) !== sessionKey) continue;
+    try {
+      socket.close(SESSION_ENDED_CLOSE_CODE, "Signed out");
+    } catch {
+      socket.terminate();
+    }
+  }
+}
+
+/** Closes every socket (on any instance) that `userId` opened with the sign-in `sessionKey`. */
+export async function closeSessionSockets(userId: string, sessionKey: string): Promise<void> {
+  closeSessionLocally(userId, sessionKey);
+  try {
+    const envelope: PublishedUserEnvelope = { originInstanceId: INSTANCE_ID, userId, payload: null, closeSessionKey: sessionKey };
+    await redis.publish(USER_NOTIFICATIONS_CHANNEL, JSON.stringify(envelope));
+  } catch (err) {
+    logError("Failed to publish session close", { userId, message: err instanceof Error ? err.message : String(err) });
+  }
 }
 
 redisSub.subscribe(USER_NOTIFICATIONS_CHANNEL).catch((err: unknown) => {
@@ -95,6 +127,10 @@ redisSub.on("message", (channel: string, raw: string) => {
   // the subscription, same skip as roomState.ts's PublishedEnvelope.
   if (envelope.originInstanceId === INSTANCE_ID) return;
 
+  if (typeof envelope.closeSessionKey === "string") {
+    closeSessionLocally(envelope.userId, envelope.closeSessionKey);
+    return;
+  }
   deliverLocally(envelope.userId, envelope.payload);
 });
 

@@ -101,6 +101,31 @@ export const keysRotateSchema = z.object({
  */
 export const optionalDeviceIdSchema = deviceIdSchema.optional();
 
+// Fix round 4 (SYS-B03): the pre-E1 write routes used to take any body.
+/** Most one-time prekeys accepted in one request. */
+export const MAX_ONE_TIME_PREKEYS_PER_REQUEST = 200;
+
+export const registerKeySchema = z.object({
+  publicKey: z.string().min(1).max(512).regex(BASE64_RE, "publicKey must be base64-encoded"),
+  deviceId: optionalDeviceIdSchema,
+});
+
+export const keysBundleSchema = z.object({
+  deviceId: optionalDeviceIdSchema,
+  bundle: z.object({
+    identityPublicKey: x25519PublicKeySchema,
+    signingIdentityPublicKey: ed25519PublicKeySchema,
+    signedPrekey: x25519PublicKeySchema,
+    signedPreKeySignature: ed25519SignatureSchema,
+    oneTimePrekeys: z.array(oneTimePrekeySchema).max(MAX_ONE_TIME_PREKEYS_PER_REQUEST).optional().default([]),
+  }),
+});
+
+export const keysReplenishSchema = z.object({
+  deviceId: optionalDeviceIdSchema,
+  oneTimePrekeys: z.array(oneTimePrekeySchema).min(1).max(MAX_ONE_TIME_PREKEYS_PER_REQUEST),
+});
+
 export type DeviceRegisterInput = z.infer<typeof deviceRegisterSchema>;
 export type DeviceRevokeInput = z.infer<typeof deviceRevokeSchema>;
 export type DevicesListQuery = z.infer<typeof devicesListQuerySchema>;

@@ -81,7 +81,8 @@ import { applyHttpSecurity } from "./middleware/httpSecurity.js";
 import { requestContext } from "./middleware/requestContext.js";
 import { centralizedErrorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 import { JwtVerifier } from "./auth/jwtVerifier.js";
-import { NoopRevocationChecker } from "./auth/revocation.js";
+import { PostgresRevocationChecker, sessionKeyOf } from "./auth/revocation.js";
+import { authSessionRouter } from "./authSessionRegistry.js";
 import { makeSigningKeySource } from "./auth/localTestLogin.js";
 import { PostgresRoomAuthorizationService, type RoomMemberRole } from "./services/authorizationService.js";
 import { isDatabaseReachable, closePool, pool } from "./db/pool.js";
@@ -522,7 +523,7 @@ const connectionAuth = new Map<WebSocket, AuthenticatedUser>();
 const connectionMeta = new Map<WebSocket, ConnectionMeta>();
 
 const cognitoJwksClient = makeSigningKeySource(); // Cognito JWKS (or the local test login key — localTestLogin.ts)
-const jwtVerifier = new JwtVerifier(config.jwt, new NoopRevocationChecker(), cognitoJwksClient);
+const jwtVerifier = new JwtVerifier(config.jwt, new PostgresRevocationChecker(), cognitoJwksClient);
 // Phase 6b: Postgres-backed authorization (rooms/room_members-driven),
 // replacing the claims-based placeholder. See src/services/authorizationService.ts;
 // the claims-based class remains in src/auth/roomAuthorization.ts, unused, as a
@@ -3679,6 +3680,8 @@ if (config.metricsEnabled) {
 }
 
 app.use(keyRegistryRouter);
+// Fix round 4 (TRM-B01): POST /auth/sign-out ends the login on the server.
+app.use(authSessionRouter);
 // Encryption Phase E3: group key distribution/rekey routes — real
 // Cognito-JWT-authenticated (src/middleware/requireJwtAuth.ts), unlike
 // keyRegistryRouter's routes above (unchanged, still the Phase E1
@@ -4078,7 +4081,7 @@ wss.on("connection", (socket: WebSocket, request: IncomingMessage, authResult: {
   // Notifications completeness pass (Part 4): registered independently of
   // room membership — see src/redis/userNotify.ts's module doc comment for
   // why this can't reuse roomState.ts's room-scoped local maps.
-  registerUserSocket(user.userId, socket);
+  registerUserSocket(user.userId, socket, sessionKeyOf(user.claims));
 
   activeWebSocketConnections.inc();
 

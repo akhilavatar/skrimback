@@ -12,7 +12,12 @@ import {
   devicesListQuerySchema,
   keysRotateSchema,
   userIdSchema,
+  registerKeySchema,
+  keysBundleSchema,
+  keysReplenishSchema,
 } from "./validators/keySchemas.js";
+import { revokeSession, sessionKeyOf } from "./auth/revocation.js";
+import { closeSessionSockets } from "./redis/userNotify.js";
 
 // -----------------------------------------------------------------------------
 // Types
@@ -272,7 +277,7 @@ async function appendOneTimePrekeys(
   userId: string,
   deviceId: string,
   additional: string[],
-): Promise<number | undefined> {
+): Promise<number | "too_many" | undefined> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -288,6 +293,10 @@ async function appendOneTimePrekeys(
 
     const existing: string[] = Array.isArray(row.one_time_prekeys) ? row.one_time_prekeys : [];
     const updated = [...existing, ...additional];
+    if (updated.length > config.maxStoredOneTimePrekeys) {
+      await client.query("ROLLBACK");
+      return "too_many";
+    }
 
     await client.query(
       "UPDATE prekey_bundles SET one_time_prekeys = $3::jsonb, updated_at = now() WHERE user_id = $1 AND device_id = $2",
@@ -336,13 +345,30 @@ async function upsertDevice(
   );
 }
 
-/** @returns true if a device row for (deviceId, userId) was found and revoked. */
-async function revokeDeviceRow(userId: string, deviceId: string): Promise<boolean> {
-  const result = await pool.query(
-    "UPDATE devices SET status = 'revoked', last_seen_at = now() WHERE device_id = $1 AND user_id = $2",
+/**
+ * @returns whether a device row for (deviceId, userId) was found and revoked,
+ * and the sign-in it last used (fix round 4, TRM-B01), so that login can be
+ * ended too.
+ */
+async function revokeDeviceRow(userId: string, deviceId: string): Promise<{ found: boolean; sessionKey: string | null }> {
+  const result = await pool.query<{ session_key: string | null }>(
+    `UPDATE devices d SET status = 'revoked', last_seen_at = now(), session_key = NULL
+     FROM (SELECT device_id, session_key FROM devices WHERE device_id = $1 AND user_id = $2 FOR UPDATE) old
+     WHERE d.device_id = old.device_id
+     RETURNING old.session_key`,
     [deviceId, userId],
   );
-  return (result.rowCount ?? 0) > 0;
+  return { found: (result.rowCount ?? 0) > 0, sessionKey: result.rows[0]?.session_key ?? null };
+}
+
+/** Records which sign-in a device is using now (fix round 4, TRM-B01). */
+async function bindDeviceSession(userId: string, deviceId: string, sessionKey: string | undefined): Promise<void> {
+  if (!sessionKey) return;
+  await pool.query(`UPDATE devices SET session_key = $3 WHERE device_id = $1 AND user_id = $2 AND status <> 'revoked'`, [
+    deviceId,
+    userId,
+    sessionKey,
+  ]);
 }
 
 async function listDevices(
@@ -514,15 +540,16 @@ async function rotateSignedPrekey(
 
 const httpRateLimiter = new TokenBucketRateLimiter("http-keyregistry");
 
+/**
+ * Fix round 4 (SYS-B03): limits are keyed on the signed-in user, never on
+ * the client-supplied X-Forwarded-For header (rotating it used to reset
+ * the limit). Every route below runs requireJwtAuth BEFORE its limiter,
+ * so `req.authUser` is always set here; the socket address is only a
+ * fallback.
+ */
 function getClientKey(req: Request): string {
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.length > 0) {
-    return forwarded.split(",")[0].trim();
-  }
-  if (Array.isArray(forwarded) && forwarded.length > 0) {
-    return forwarded[0];
-  }
-  return req.socket.remoteAddress || "anonymous";
+  if (req.authUser) return `user:${req.authUser.userId}`;
+  return `ip:${req.socket.remoteAddress || "anonymous"}`;
 }
 
 function rateLimiterMiddleware(req: Request, res: Response, next: NextFunction): void {
@@ -566,6 +593,20 @@ function lookupRateLimiterMiddleware(req: Request, res: Response, next: NextFunc
     .catch(next);
 }
 
+/**
+ * Fix round 4 (SYS-B03): fetching someone's prekey bundle uses up one of
+ * their one-time prekeys, so each (caller, target) pair gets its own
+ * small bucket on top of the caller's overall lookup limit.
+ */
+const bundlePerTargetLimiter = new TokenBucketRateLimiter("http-keybundle-target");
+
+function sendKeyValidationError(res: Response, issue: { path: (string | number)[]; message: string } | undefined): void {
+  res.status(400).json({
+    success: false,
+    error: issue ? `${issue.path.join(".") || "body"}: ${issue.message}` : "Invalid request body",
+  });
+}
+
 /** Shared handling for the "wrote to a device_id that isn't registered" case. */
 function handleDeviceNotRegistered(err: unknown, res: Response, next: NextFunction): void {
   if (err instanceof DeviceNotRegisteredError) {
@@ -594,20 +635,22 @@ const keyRegistryRouter = Router();
 
 keyRegistryRouter.post(
   "/register-key",
-  rateLimiterMiddleware,
   requireJwtAuth,
+  rateLimiterMiddleware,
   (req: Request, res: Response, next: NextFunction) => {
     const userId = req.authUser!.userId;
-    const { publicKey, deviceId } = req.body ?? {};
-
-    if (!publicKey) {
-      logWarn("register-key validation failed", { userId, reason: "missing publicKey" });
-      res.status(400).json({ success: false, error: "Missing userId or publicKey in request body" });
+    const parsed = registerKeySchema.safeParse(req.body);
+    if (!parsed.success) {
+      logWarn("register-key validation failed", { userId, reason: parsed.error.issues[0]?.message });
+      sendKeyValidationError(res, parsed.error.issues[0]);
       return;
     }
+    const { publicKey, deviceId } = parsed.data;
+    const resolvedDeviceId = resolveDeviceId(userId, deviceId);
 
-    setPublicKey(userId, resolveDeviceId(userId, deviceId), publicKey)
+    setPublicKey(userId, resolvedDeviceId, publicKey)
       .then(() => {
+        logAudit("public_key_registered", { actorUserId: userId, deviceId: resolvedDeviceId }, true);
         res.json({ success: true, message: `Public key for '${userId}' registered successfully` });
       })
       .catch((err: unknown) => handleDeviceNotRegistered(err, res, next));
@@ -616,53 +659,62 @@ keyRegistryRouter.post(
 
 keyRegistryRouter.post(
   "/keys/bundle",
-  rateLimiterMiddleware,
   requireJwtAuth,
+  rateLimiterMiddleware,
   (req: Request, res: Response, next: NextFunction) => {
     const userId = req.authUser!.userId;
-    const { bundle, deviceId } = req.body ?? {};
-
-    if (!bundle) {
-      logWarn("keys/bundle validation failed", { userId, reason: "missing bundle" });
-      res.status(400).json({ success: false, error: "Missing userId or bundle in request body" });
+    const parsed = keysBundleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      logWarn("keys/bundle validation failed", { userId, reason: parsed.error.issues[0]?.message });
+      sendKeyValidationError(res, parsed.error.issues[0]);
       return;
     }
+    const { bundle, deviceId } = parsed.data;
 
-    const { identityPublicKey, signingIdentityPublicKey, signedPrekey, signedPreKeySignature, oneTimePrekeys } =
-      bundle ?? {};
-
-    if (!identityPublicKey || !signingIdentityPublicKey || !signedPrekey || !signedPreKeySignature) {
-      logWarn("keys/bundle validation failed", { userId, reason: "incomplete bundle fields" });
-      res.status(400).json({
-        success: false,
-        error:
-          "Bundle must include identityPublicKey, signingIdentityPublicKey, signedPrekey, and signedPreKeySignature",
-      });
+    // Fix round 4 (SYS-B03): same check as POST /devices/register — the
+    // signed prekey must really be signed by the submitted signing key.
+    if (!verifyEd25519Signature(bundle.signingIdentityPublicKey, bundle.signedPrekey, bundle.signedPreKeySignature)) {
+      logWarn("keys/bundle signature verification failed", { userId });
+      res.status(400).json({ success: false, error: "Signed prekey signature verification failed" });
       return;
     }
 
     const storedBundle: StoredBundle = {
-      identityPublicKey,
-      signingIdentityPublicKey,
-      signedPrekey,
-      signedPreKeySignature,
-      oneTimePrekeys: Array.isArray(oneTimePrekeys) ? oneTimePrekeys : [],
+      identityPublicKey: bundle.identityPublicKey,
+      signingIdentityPublicKey: bundle.signingIdentityPublicKey,
+      signedPrekey: bundle.signedPrekey,
+      signedPreKeySignature: bundle.signedPreKeySignature,
+      oneTimePrekeys: bundle.oneTimePrekeys,
     };
+    const resolvedDeviceId = resolveDeviceId(userId, deviceId);
 
-    setBundle(userId, resolveDeviceId(userId, deviceId), storedBundle)
+    setBundle(userId, resolvedDeviceId, storedBundle)
       .then(() => {
+        logAudit("prekey_bundle_set", { actorUserId: userId, deviceId: resolvedDeviceId, oneTimePrekeys: storedBundle.oneTimePrekeys.length }, true);
         res.json({ success: true, message: `Prekey bundle for '${userId}' registered successfully` });
       })
       .catch((err: unknown) => handleDeviceNotRegistered(err, res, next));
   },
 );
 
-keyRegistryRouter.get("/keys/bundle/:userId", lookupRateLimiterMiddleware, requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+keyRegistryRouter.get("/keys/bundle/:userId", requireJwtAuth, lookupRateLimiterMiddleware, (req: Request, res: Response, next: NextFunction) => {
   const { userId } = req.params;
   const deviceId = resolveDeviceId(userId, req.query.deviceId);
+  const callerUserId = req.authUser!.userId;
 
-  consumeOneTimePrekey(userId, deviceId)
-    .then((consumed) => {
+  bundlePerTargetLimiter
+    .consume(`${callerUserId}:${userId}`, config.keyBundlePerTargetRateLimit)
+    .then((allowed) => {
+      if (!allowed) {
+        logWarn("keys/bundle per-target rate limit exceeded", { callerUserId, userId });
+        res.status(429).json({ success: false, error: "Too many requests for this person's keys. Try again in a minute." });
+        return undefined;
+      }
+      return consumeOneTimePrekey(userId, deviceId).then((consumed) => ({ consumed }));
+    })
+    .then((result) => {
+      if (!result) return;
+      const { consumed } = result;
       if (!consumed) {
         logWarn("keys/bundle lookup failed", { userId, deviceId, reason: "bundle not found" });
         res.status(404).json({ success: false, error: `Prekey bundle not found for user '${userId}'` });
@@ -686,39 +738,42 @@ keyRegistryRouter.get("/keys/bundle/:userId", lookupRateLimiterMiddleware, requi
 
 keyRegistryRouter.post(
   "/keys/replenish",
-  rateLimiterMiddleware,
   requireJwtAuth,
+  rateLimiterMiddleware,
   (req: Request, res: Response, next: NextFunction) => {
     const userId = req.authUser!.userId;
-    const { oneTimePrekeys, deviceId } = req.body ?? {};
-
-    if (!Array.isArray(oneTimePrekeys) || oneTimePrekeys.length === 0) {
-      logWarn("keys/replenish validation failed", {
-        userId,
-        reason: "missing non-empty oneTimePrekeys array",
-      });
-      res.status(400).json({
-        success: false,
-        error: "Request must include userId and a non-empty oneTimePrekeys array",
-      });
+    const parsed = keysReplenishSchema.safeParse(req.body);
+    if (!parsed.success) {
+      logWarn("keys/replenish validation failed", { userId, reason: parsed.error.issues[0]?.message });
+      sendKeyValidationError(res, parsed.error.issues[0]);
       return;
     }
+    const { oneTimePrekeys, deviceId } = parsed.data;
+    const resolvedDeviceId = resolveDeviceId(userId, deviceId);
 
-    appendOneTimePrekeys(userId, resolveDeviceId(userId, deviceId), oneTimePrekeys)
+    appendOneTimePrekeys(userId, resolvedDeviceId, oneTimePrekeys)
       .then((totalOneTimePrekeys) => {
         if (totalOneTimePrekeys === undefined) {
           logWarn("keys/replenish failed", { userId, reason: "no existing bundle" });
           res.status(404).json({ success: false, error: `No existing bundle registered for user '${userId}'` });
           return;
         }
+        if (totalOneTimePrekeys === "too_many") {
+          res.status(400).json({
+            success: false,
+            error: `A device can hold at most ${config.maxStoredOneTimePrekeys} one-time prekeys.`,
+          });
+          return;
+        }
 
+        logAudit("one_time_prekeys_added", { actorUserId: userId, deviceId: resolvedDeviceId, added: oneTimePrekeys.length }, true);
         res.json({ success: true, totalOneTimePrekeys });
       })
       .catch(next);
   },
 );
 
-keyRegistryRouter.get("/key/:userId", rateLimiterMiddleware, requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+keyRegistryRouter.get("/key/:userId", requireJwtAuth, rateLimiterMiddleware, (req: Request, res: Response, next: NextFunction) => {
   const { userId } = req.params;
   const deviceId = resolveDeviceId(userId, req.query.deviceId);
 
@@ -739,8 +794,8 @@ keyRegistryRouter.get("/key/:userId", rateLimiterMiddleware, requireJwtAuth, (re
 
 keyRegistryRouter.post(
   "/devices/register",
-  rateLimiterMiddleware,
   requireJwtAuth,
+  rateLimiterMiddleware,
   (req: Request, res: Response, next: NextFunction) => {
     const parsed = deviceRegisterSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -790,6 +845,7 @@ keyRegistryRouter.post(
       // signing identity key.
       await setPublicKey(userId, deviceId, signingIdentityPublicKey);
 
+      await bindDeviceSession(userId, deviceId, sessionKeyOf(req.authUser!.claims));
       await logDeviceAudit(userId, deviceId, "registered", userId, { deviceType, platform });
 
       logInfo("Device registered", { userId, deviceId });
@@ -800,8 +856,8 @@ keyRegistryRouter.post(
 
 keyRegistryRouter.post(
   "/devices/revoke",
-  rateLimiterMiddleware,
   requireJwtAuth,
+  rateLimiterMiddleware,
   (req: Request, res: Response, next: NextFunction) => {
     const parsed = deviceRevokeSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -818,14 +874,21 @@ keyRegistryRouter.post(
     const { deviceId, reason } = parsed.data;
 
     (async () => {
-      const found = await revokeDeviceRow(userId, deviceId);
+      const { found, sessionKey } = await revokeDeviceRow(userId, deviceId);
       if (!found) {
         logWarn("devices/revoke failed", { userId, deviceId, reason: "device not found" });
         res.status(404).json({ success: false, error: `Device '${deviceId}' not found for user '${userId}'` });
         return;
       }
 
-      await logDeviceAudit(userId, deviceId, "revoked", userId, reason ? { reason } : {});
+      // Fix round 4 (TRM-B01): revoking a device used to only change its
+      // label. Now the sign-in it last used stops working and its open
+      // sockets close.
+      if (sessionKey) {
+        await revokeSession(userId, sessionKey, "device_revoked");
+        await closeSessionSockets(userId, sessionKey);
+      }
+      await logDeviceAudit(userId, deviceId, "revoked", userId, { ...(reason ? { reason } : {}), sessionEnded: !!sessionKey });
 
       logInfo("Device revoked", { userId, deviceId });
       res.json({ success: true, message: `Device '${deviceId}' revoked successfully` });
@@ -835,8 +898,8 @@ keyRegistryRouter.post(
 
 keyRegistryRouter.get(
   "/devices",
-  lookupRateLimiterMiddleware,
   requireJwtAuth,
+  lookupRateLimiterMiddleware,
   (req: Request, res: Response, next: NextFunction) => {
     const parsed = devicesListQuerySchema.safeParse(req.query);
     if (!parsed.success) {
@@ -926,14 +989,17 @@ keyRegistryRouter.post("/devices/me/seen", requireJwtAuth, (req: Request, res: R
     const r = await pool.query(
       // A device the stale job retired comes back to life when it's used again
       // (a device YOU revoked stays revoked).
-      `UPDATE devices SET last_seen_at = now(), status = 'active' WHERE device_id = $1 AND user_id = $2 AND status IN ('active', 'deactivated')`,
-      [deviceId, userId],
+      // Fix round 4 (TRM-B01): also remembers which sign-in this device is
+      // using, so revoking the device can end it.
+      `UPDATE devices SET last_seen_at = now(), status = 'active', session_key = COALESCE($3, session_key)
+       WHERE device_id = $1 AND user_id = $2 AND status IN ('active', 'deactivated')`,
+      [deviceId, userId, sessionKeyOf(req.authUser!.claims) ?? null],
     );
     res.status(200).json({ success: true, updated: (r.rowCount ?? 0) > 0 });
   })().catch(next);
 });
 
-keyRegistryRouter.post("/devices/lookup", lookupRateLimiterMiddleware, requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+keyRegistryRouter.post("/devices/lookup", requireJwtAuth, lookupRateLimiterMiddleware, (req: Request, res: Response, next: NextFunction) => {
   const raw = (req.body as { userIds?: unknown })?.userIds;
   const ids = Array.isArray(raw) ? Array.from(new Set(raw)) : [];
   if (ids.length === 0 || ids.length > 256 || !ids.every((id) => userIdSchema.safeParse(id).success)) {
@@ -955,8 +1021,8 @@ keyRegistryRouter.post("/devices/lookup", lookupRateLimiterMiddleware, requireJw
 
 keyRegistryRouter.get(
   "/devices/:userId",
-  lookupRateLimiterMiddleware,
   requireJwtAuth,
+  lookupRateLimiterMiddleware,
   (req: Request, res: Response, next: NextFunction) => {
     const parsed = userIdSchema.safeParse(req.params.userId);
     if (!parsed.success) {
@@ -985,8 +1051,8 @@ keyRegistryRouter.get(
 
 keyRegistryRouter.post(
   "/keys/rotate",
-  rateLimiterMiddleware,
   requireJwtAuth,
+  rateLimiterMiddleware,
   (req: Request, res: Response, next: NextFunction) => {
     const parsed = keysRotateSchema.safeParse(req.body);
     if (!parsed.success) {
