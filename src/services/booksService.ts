@@ -80,16 +80,23 @@ export async function listBooksByAuthor(authorUserId: string): Promise<BookView[
   return r.rows.map(mapBook);
 }
 
-/** A book with its chapters in order (null if it doesn't exist). */
-export async function getBook(id: string): Promise<BookView | null> {
+/**
+ * A book with its chapters in order (null if it doesn't exist). BOK-B06:
+ * someone other than the author doesn't see chapters that are still
+ * scheduled (not unlocked yet).
+ */
+export async function getBook(id: string, viewerId?: string): Promise<BookView | null> {
   const r = await pool.query<BookRow>(`${SELECT_BOOK} WHERE b.id = $1`, [id]);
   if (!r.rows[0]) return null;
   const book = mapBook(r.rows[0]);
   const ch = await pool.query<{ id: string; chapter_number: number; title: string | null; len: number; created_at: Date | string }>(
-    `SELECT id, chapter_number, title, length(caption) AS len, created_at FROM pulse_posts WHERE book_id = $1 ORDER BY chapter_number`,
-    [id],
+    `SELECT id, chapter_number, title, length(caption) AS len, created_at FROM pulse_posts
+      WHERE book_id = $1 AND (author_user_id = $2 OR unlock_at IS NULL OR unlock_at <= now())
+      ORDER BY chapter_number`,
+    [id, viewerId ?? book.authorUserId],
   );
   book.chapters = ch.rows.map((c) => ({ postId: c.id, chapterNumber: c.chapter_number, title: c.title, length: Number(c.len) || 0, createdAt: iso(c.created_at) }));
+  if (viewerId && viewerId !== book.authorUserId) book.chapterCount = book.chapters.length;
   return book;
 }
 

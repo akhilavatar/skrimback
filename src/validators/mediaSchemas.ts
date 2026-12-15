@@ -18,6 +18,8 @@ import { z } from "zod";
 export const presignedUrlRequestSchema = z.object({
   path: z.string().min(1).max(512),
   contentType: z.string().min(1).max(255),
+  /** File size in bytes. Needed for book PDFs (BOK-B02) and signed into the upload link. */
+  contentLength: z.number().int().positive().max(1024 * 1024 * 1024).optional(),
 });
 
 /**

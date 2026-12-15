@@ -23,7 +23,7 @@ import { createMatchConversation } from "./conversationsService.js";
 import { deleteS3ObjectForMediaUrl, extractS3KeyFromUrl } from "./s3Client.js";
 import { moderateImage } from "./loveModeration.js";
 import { getCognitoVerificationStatus } from "./cognitoAdminService.js";
-import { logError } from "../logger.js";
+import { logError, logAudit } from "../logger.js";
 import { findBannedWord, AUTO_HIDE_REPORTS } from "./vyaporaCatalog.js";
 import { validateListingTaxonomy, requireCategory, categoriesMatching, TaxonomyError, type ListingType } from "./vyaporaTaxonomy.js";
 import { canonicalState, canonicalDistrict, key as placeKey } from "./geoService.js";
@@ -51,6 +51,18 @@ const fail = (status: number, message: string, code?: string): never => {
 
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 const clean = (s: unknown, max: number) => String(s ?? "").trim().slice(0, max);
+
+/** Today's date in India (YYYY-MM-DD). Vyapora dates (deadlines, "needed by") follow India time. */
+export function todayIndia(now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+/** A DATE column as plain "YYYY-MM-DD", so phones in any time zone show the same day. */
+const ymd = (v: unknown): string | null => {
+  if (v === null || v === undefined) return null;
+  if (v instanceof Date) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, "0")}-${String(v.getDate()).padStart(2, "0")}`;
+  return String(v).slice(0, 10);
+};
+const audit = (action: string, actorUserId: string, meta: Record<string, unknown> = {}) => logAudit(`vyapora_${action}`, { actorUserId, ...meta }, true);
 
 function assertAllowed(...texts: string[]) {
   const w = findBannedWord(...texts);
@@ -84,6 +96,7 @@ export interface ShopInput {
 interface ShopRow {
   user_id: string; name: string; seller_type: string; about: string; phone: string | null; show_phone: boolean;
   state: string; district: string; village: string; pincode: string; languages: string[]; verified: boolean; status: string; created_at: string;
+  public_id: string;
 }
 
 async function checkVerified(userId: string): Promise<boolean> {
@@ -107,6 +120,7 @@ export async function upsertShop(userId: string, input: ShopInput) {
     [userId, clean(input.name, 80), input.sellerType, clean(input.about, 1000), phone, !!input.showPhone && !!phone,
       st(input.state), dt(input.district, input.state), clean(input.village, 80), clean(input.pincode, 6), (input.languages || []).slice(0, 8), verified],
   );
+  audit("shop_saved", userId);
   return getMyShop(userId);
 }
 
@@ -118,14 +132,15 @@ async function ratingsFor(sellerIds: string[]): Promise<Map<string, { avg: numbe
   const out = new Map<string, { avg: number; count: number }>();
   if (!sellerIds.length) return out;
   const r = await pool.query<{ seller_id: string; avg: string; n: string }>(
-    `SELECT seller_id, avg(rating) avg, count(*) n FROM vyapora_reviews WHERE seller_id = ANY($1) GROUP BY seller_id`, [sellerIds]);
+    `SELECT seller_id, avg(rating) avg, count(*) n FROM vyapora_reviews WHERE seller_id = ANY($1) AND NOT hidden GROUP BY seller_id`, [sellerIds]);
   for (const row of r.rows) out.set(row.seller_id, { avg: Math.round(Number(row.avg) * 10) / 10, count: Number(row.n) });
   return out;
 }
 
 function shopCard(s: ShopRow, user: { username: string | null; avatar_url: string | null } | undefined, rating: { avg: number; count: number } | undefined, viewerIsOwner: boolean) {
   return {
-    userId: s.user_id,
+    // VYA-B03: the shop's own public id, never the owner's account id.
+    shopId: s.public_id,
     name: s.name,
     sellerType: s.seller_type,
     about: s.about,
@@ -160,13 +175,20 @@ export async function getMyShop(userId: string) {
   return shopCard(s, u.get(userId), r.get(userId), true);
 }
 
+/** Turns a shop's public id into its owner (404 when there is no such shop). */
+export async function resolveShop(shopId: string): Promise<string> {
+  const r = await pool.query<{ user_id: string }>(`SELECT user_id FROM vyapora_shops WHERE public_id = $1`, [shopId]);
+  if (!r.rows[0]) fail(404, "Shop not found.");
+  return r.rows[0].user_id;
+}
+
 export async function getShop(viewerId: string, sellerId: string) {
   const s = await loadShop(sellerId);
   if (!s || s.status !== "active") fail(404, "Shop not found.");
   await assertNotBlocked(viewerId, sellerId);
   const [u, r] = await Promise.all([usersById([sellerId]), ratingsFor([sellerId])]);
   const listings = await searchListings(viewerId, { sellerId, limit: 60 });
-  const reviews = await listReviews(sellerId);
+  const reviews = await listReviews(sellerId, viewerId);
   return { shop: shopCard(s!, u.get(sellerId), r.get(sellerId), viewerId === sellerId), listings: listings.items, reviews };
 }
 
@@ -258,6 +280,7 @@ export async function createListing(userId: string, input: ListingInput) {
       st(input.state || shop!.state), dt(input.district || shop!.district, input.state || shop!.state), clean(input.village || shop!.village, 80), clean(input.pincode || shop!.pincode, 6),
       cat.listingType, cat.subcategory, JSON.stringify(cat.attributes)],
   );
+  audit("listing_created", userId, { listingId: r.rows[0].id });
   return getListing(userId, r.rows[0].id);
 }
 
@@ -283,6 +306,7 @@ export async function updateListing(userId: string, id: string, input: ListingIn
       st(input.state), dt(input.district, input.state), clean(input.village, 80), clean(input.pincode, 6),
       cat.listingType, cat.subcategory, JSON.stringify(cat.attributes)],
   );
+  audit("listing_updated", userId, { listingId: id });
   return getListing(userId, id);
 }
 
@@ -290,6 +314,7 @@ export async function setListingStatus(userId: string, id: string, status: "acti
   const row = await ownListing(userId, id);
   if (row.status === "hidden") fail(403, "This listing is hidden while our team reviews reports about it.");
   await pool.query(`UPDATE vyapora_listings SET status=$3, updated_at=now() WHERE id=$1 AND seller_id=$2`, [id, userId, status]);
+  audit("listing_status", userId, { listingId: id, status });
   return getListing(userId, id);
 }
 
@@ -297,13 +322,14 @@ export async function deleteListing(userId: string, id: string) {
   const row = await ownListing(userId, id);
   await pool.query(`UPDATE vyapora_listings SET status='removed', photos='[]'::jsonb, updated_at=now() WHERE id=$1`, [id]);
   for (const p of row.photos) await deleteS3ObjectForMediaUrl(p.url).catch(() => {});
+  audit("listing_deleted", userId, { listingId: id });
 }
 
 function listingView(l: ListingRow, viewerId: string, shop?: ShopCard, saved?: boolean, extra?: { enquiries?: number }) {
   const own = l.seller_id === viewerId;
   return {
     id: l.id,
-    sellerId: l.seller_id,
+    shopId: shop?.shopId ?? null,
     kind: l.kind,
     category: l.category,
     listingType: l.listing_type,
@@ -451,9 +477,13 @@ export async function createEnquiry(buyerId: string, listingId: string, input: {
   if (!l) fail(404, "This listing isn't available any more.");
   if (l!.seller_id === buyerId) fail(400, "This is your own listing.");
   await assertNotBlocked(buyerId, l!.seller_id);
+  // VYA-B16: a second enquiry on the same listing within a day reuses the first
+  // one (no second notice to the seller). The app says so and opens the chat,
+  // where the buyer's new words are sent as an ordinary message.
   const recent = await pool.query<{ id: string; conversation_id: string }>(
     `SELECT id, conversation_id FROM vyapora_enquiries WHERE listing_id=$1 AND buyer_id=$2 AND created_at > now() - interval '24 hours'`, [listingId, buyerId]);
   if (recent.rows[0]) return { id: recent.rows[0].id, conversationId: recent.rows[0].conversation_id, already: true };
+  assertAllowed(input.message);
   if ((await countSince("vyapora_enquiries", "buyer_id", buyerId)) >= LIMITS.enquiriesPerDay) fail(429, "You've sent a lot of enquiries today. Try again tomorrow.");
   const conversationId = await createMatchConversation(buyerId, l!.seller_id);
   const r = await pool.query<{ id: string }>(
@@ -463,6 +493,7 @@ export async function createEnquiry(buyerId: string, listingId: string, input: {
     recipientUserId: l!.seller_id, actorUserId: buyerId, type: "vyapora_enquiry", contentType: "vyapora_listing", contentId: listingId,
     metadata: { listingId, title: l!.title, quantity: input.quantity ?? null, unit: l!.unit, conversationId },
   }).catch(() => {});
+  audit("enquiry_sent", buyerId, { listingId, enquiryId: r.rows[0].id });
   return { id: r.rows[0].id, conversationId, already: false };
 }
 
@@ -475,7 +506,7 @@ export async function listEnquiries(userId: string, role: "seller" | "buyer") {
      ORDER BY e.created_at DESC LIMIT 200`, [userId]);
   const other = r.rows.map((x) => (role === "seller" ? x.buyer_id : x.seller_id));
   const users = await usersById([...new Set(other)]);
-  const shops = role === "buyer" && other.length ? (await pool.query<ShopRow>(`SELECT * FROM vyapora_shops WHERE user_id = ANY($1)`, [other])).rows : [];
+  const shops = other.length ? (await pool.query<ShopRow>(`SELECT * FROM vyapora_shops WHERE user_id = ANY($1)`, [[...new Set(other)]])).rows : [];
   return r.rows.map((x, i) => {
     const u = users.get(other[i]);
     const shop = shops.find((s) => s.user_id === other[i]);
@@ -483,7 +514,7 @@ export async function listEnquiries(userId: string, role: "seller" | "buyer") {
       id: x.id, listingId: x.listing_id, listingTitle: x.title, unit: x.unit,
       photo: x.photos.find((p) => p.status === "approved")?.url ?? null,
       quantity: num(x.quantity), message: x.message, status: x.status, conversationId: x.conversation_id, createdAt: x.created_at,
-      person: { userId: other[i], name: shop?.name || u?.display_name || u?.username || "SkrimChat user", username: u?.username ?? null, avatarUrl: u?.avatar_url ?? null },
+      person: { shopId: shop?.status === "active" ? shop.public_id : null, name: (role === "buyer" ? shop?.name : null) || u?.display_name || u?.username || "SkrimChat user", username: u?.username ?? null, avatarUrl: u?.avatar_url ?? null },
     };
   });
 }
@@ -491,6 +522,7 @@ export async function listEnquiries(userId: string, role: "seller" | "buyer") {
 export async function setEnquiryStatus(sellerId: string, id: string, status: "new" | "replied" | "closed") {
   const r = await pool.query(`UPDATE vyapora_enquiries SET status=$3 WHERE id=$1 AND seller_id=$2`, [id, sellerId, status]);
   if (!r.rowCount) fail(404, "Enquiry not found.");
+  audit("enquiry_status", sellerId, { enquiryId: id, status });
 }
 
 // ---------------------------------------------------------------- requirements (buyer RFQ) & quotes
@@ -512,7 +544,7 @@ interface ReqRow { id: string; buyer_id: string; category: string; title: string
 function reqView(r: ReqRow, viewerId: string, buyer?: { name: string; avatarUrl: string | null; username: string | null }, extra?: { quotes?: number; myQuote?: unknown }) {
   return {
     id: r.id, category: r.category, title: r.title, details: r.details, quantity: Number(r.quantity), unit: r.unit,
-    targetPricePaise: num(r.target_price_paise), state: r.state, district: r.district, neededBy: r.needed_by, status: r.status, createdAt: r.created_at,
+    targetPricePaise: num(r.target_price_paise), state: r.state, district: r.district, neededBy: ymd(r.needed_by), status: r.status, createdAt: r.created_at,
     isMine: r.buyer_id === viewerId, buyer, quoteCount: extra?.quotes ?? 0, myQuote: extra?.myQuote ?? null,
   };
 }
@@ -528,6 +560,7 @@ export async function createRequirement(userId: string, input: RequirementInput)
     [userId, input.category, clean(input.title, 100), clean(input.details, 1000), input.quantity, input.unit, input.targetPricePaise ?? null,
       st(input.state || shop?.state), dt(input.district || shop?.district, input.state || shop?.state), input.neededBy || null]);
   const req = r.rows[0];
+  audit("requirement_created", userId, { requirementId: req.id });
   // Tell up to 50 sellers in the same district who sell this category.
   const sellers = await pool.query<{ seller_id: string }>(
     `SELECT DISTINCT l.seller_id FROM vyapora_listings l JOIN vyapora_shops s ON s.user_id = l.seller_id
@@ -576,6 +609,7 @@ export async function listRequirements(viewerId: string, f: { mine?: boolean; ca
 export async function closeRequirement(userId: string, id: string) {
   const r = await pool.query(`UPDATE vyapora_requirements SET status='closed' WHERE id=$1 AND buyer_id=$2 AND status='open'`, [id, userId]);
   if (!r.rowCount) fail(404, "Requirement not found.");
+  audit("requirement_closed", userId, { requirementId: id });
 }
 
 export async function createQuote(sellerId: string, requirementId: string, input: { pricePaise: number; quantity: number; message?: string; validUntil?: string | null }) {
@@ -588,14 +622,23 @@ export async function createQuote(sellerId: string, requirementId: string, input
   await assertNotBlocked(sellerId, req!.buyer_id);
   assertAllowed(input.message || "");
   if ((await countSince("vyapora_quotes", "seller_id", sellerId)) >= LIMITS.quotesPerDay) fail(429, "You've sent a lot of quotes today. Try again tomorrow.");
+  // VYA-B14 / VYA-B17: a quote the buyer already accepted or declined can't be
+  // re-sent (that used to reset it to "sent" and notify the buyer again).
+  const prev = (await pool.query<{ status: string }>(`SELECT status FROM vyapora_quotes WHERE requirement_id=$1 AND seller_id=$2`, [requirementId, sellerId])).rows[0];
+  if (prev?.status === "accepted") fail(409, "The buyer already accepted your quote.", "QUOTE_ACCEPTED");
+  if (prev?.status === "declined") fail(409, "The buyer declined your quote, so it can't be sent again.", "QUOTE_DECLINED");
   const conversationId = await createMatchConversation(sellerId, req!.buyer_id);
   const r = await pool.query<{ id: string }>(
     `INSERT INTO vyapora_quotes (requirement_id, seller_id, price_paise, quantity, message, valid_until, conversation_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7)
      ON CONFLICT (requirement_id, seller_id) DO UPDATE SET price_paise=$3, quantity=$4, message=$5, valid_until=$6, status='sent'
+       WHERE vyapora_quotes.status IN ('sent','withdrawn')
      RETURNING id`,
     [requirementId, sellerId, input.pricePaise, input.quantity, clean(input.message, 1000), input.validUntil || null, conversationId]);
-  await createNotification({
+  if (!r.rows[0]) fail(409, "This quote can't be changed any more.");
+  audit(prev ? "quote_updated" : "quote_sent", sellerId, { requirementId, quoteId: r.rows[0].id });
+  // An edit to a quote still waiting for an answer doesn't notify the buyer again.
+  if (prev?.status !== "sent") await createNotification({
     recipientUserId: req!.buyer_id, actorUserId: sellerId, type: "vyapora_quote", contentType: "vyapora_requirement", contentId: requirementId,
     metadata: { requirementId, title: req!.title, pricePaise: input.pricePaise, unit: req!.unit, shopName: shop!.name, conversationId },
   }).catch(() => {});
@@ -607,12 +650,12 @@ export async function listQuotes(userId: string, f: { requirementId?: string; mi
   if (f.requirementId) {
     const req = (await pool.query<ReqRow>(`SELECT * FROM vyapora_requirements WHERE id=$1 AND buyer_id=$2`, [f.requirementId, userId])).rows[0];
     if (!req) fail(404, "Requirement not found.");
-    rows = (await pool.query(`SELECT q.*, r.title, r.unit FROM vyapora_quotes q JOIN vyapora_requirements r ON r.id = q.requirement_id
+    rows = (await pool.query(`SELECT q.*, r.title, r.unit, r.status requirement_status FROM vyapora_quotes q JOIN vyapora_requirements r ON r.id = q.requirement_id
       WHERE q.requirement_id=$1 AND q.status <> 'withdrawn'
         AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.blocker_id = $2 AND b.blocked_id = q.seller_id) OR (b.blocker_id = q.seller_id AND b.blocked_id = $2))
       ORDER BY q.price_paise ASC`, [f.requirementId, userId])).rows;
   } else {
-    rows = (await pool.query(`SELECT q.*, r.title, r.unit FROM vyapora_quotes q JOIN vyapora_requirements r ON r.id = q.requirement_id WHERE q.seller_id=$1 ORDER BY q.created_at DESC LIMIT 200`, [userId])).rows;
+    rows = (await pool.query(`SELECT q.*, r.title, r.unit, r.status requirement_status FROM vyapora_quotes q JOIN vyapora_requirements r ON r.id = q.requirement_id WHERE q.seller_id=$1 ORDER BY q.created_at DESC LIMIT 200`, [userId])).rows;
   }
   const sellerIds = [...new Set(rows.map((q: any) => q.seller_id as string))];
   const [shops, users, ratings] = await Promise.all([
@@ -623,82 +666,161 @@ export async function listQuotes(userId: string, f: { requirementId?: string; mi
   const shopBy = new Map(shops.rows.map((s) => [s.user_id, shopCard(s, users.get(s.user_id), ratings.get(s.user_id), s.user_id === userId)]));
   return rows.map((q: any) => ({
     id: q.id, requirementId: q.requirement_id, requirementTitle: q.title, unit: q.unit, pricePaise: Number(q.price_paise), quantity: Number(q.quantity),
-    message: q.message, validUntil: q.valid_until, status: q.status, conversationId: q.conversation_id, createdAt: q.created_at, shop: shopBy.get(q.seller_id),
+    message: q.message, validUntil: ymd(q.valid_until), status: q.status, requirementStatus: q.requirement_status, conversationId: q.conversation_id, createdAt: q.created_at, shop: shopBy.get(q.seller_id),
   }));
 }
 
 export async function respondQuote(buyerId: string, quoteId: string, action: "accepted" | "declined") {
-  const r = await pool.query<{ seller_id: string; requirement_id: string; title: string }>(
-    `UPDATE vyapora_quotes q SET status=$3 FROM vyapora_requirements r
-     WHERE q.id=$1 AND r.id = q.requirement_id AND r.buyer_id=$2 AND q.status='sent'
-     RETURNING q.seller_id, q.requirement_id, r.title`, [quoteId, buyerId, action]);
-  const row = r.rows[0];
-  if (!row) fail(404, "Quote not found.");
+  // VYA-B20: accepting one quote closes the requirement and politely declines
+  // the other open quotes, all in one step.
+  const client = await pool.connect();
+  let row: { seller_id: string; requirement_id: string; title: string } | undefined;
+  let others: { id: string; seller_id: string }[] = [];
+  try {
+    await client.query("BEGIN");
+    const r = await client.query<{ seller_id: string; requirement_id: string; title: string }>(
+      `UPDATE vyapora_quotes q SET status=$3 FROM vyapora_requirements r
+       WHERE q.id=$1 AND r.id = q.requirement_id AND r.buyer_id=$2 AND q.status='sent' AND r.status='open'
+       RETURNING q.seller_id, q.requirement_id, r.title`, [quoteId, buyerId, action]);
+    row = r.rows[0];
+    if (!row) { await client.query("ROLLBACK"); fail(404, "Quote not found."); }
+    if (action === "accepted") {
+      await client.query(`UPDATE vyapora_requirements SET status='closed' WHERE id=$1`, [row!.requirement_id]);
+      others = (await client.query<{ id: string; seller_id: string }>(
+        `UPDATE vyapora_quotes SET status='declined' WHERE requirement_id=$1 AND id <> $2 AND status='sent' RETURNING id, seller_id`,
+        [row!.requirement_id, quoteId])).rows;
+    }
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+  audit(action === "accepted" ? "quote_accepted" : "quote_declined", buyerId, { quoteId, requirementId: row!.requirement_id, othersDeclined: others.length });
   await createNotification({
     recipientUserId: row!.seller_id, actorUserId: buyerId, type: "vyapora_quote_response", contentType: "vyapora_requirement", contentId: row!.requirement_id,
     metadata: { requirementId: row!.requirement_id, title: row!.title, action },
   }).catch(() => {});
+  for (const o of others) {
+    await createNotification({
+      recipientUserId: o.seller_id, actorUserId: buyerId, type: "vyapora_quote_response", contentType: "vyapora_requirement", contentId: row!.requirement_id,
+      metadata: { requirementId: row!.requirement_id, title: row!.title, action: "declined", reason: "another_accepted" },
+    }).catch(() => {});
+  }
 }
 
 export async function withdrawQuote(sellerId: string, quoteId: string) {
   const r = await pool.query(`UPDATE vyapora_quotes SET status='withdrawn' WHERE id=$1 AND seller_id=$2 AND status='sent'`, [quoteId, sellerId]);
   if (!r.rowCount) fail(404, "Quote not found.");
+  audit("quote_withdrawn", sellerId, { quoteId });
 }
 
 // ---------------------------------------------------------------- reviews
 
-export async function listReviews(sellerId: string) {
-  const r = await pool.query<{ reviewer_id: string; rating: number; text: string; created_at: string; username: string | null; display_name: string | null; avatar_url: string | null }>(
+export async function listReviews(sellerId: string, viewerId?: string) {
+  const r = await pool.query<{ id: string; reviewer_id: string; rating: number; text: string; created_at: string; seller_reply: string | null; seller_reply_at: string | null; username: string | null; display_name: string | null; avatar_url: string | null }>(
     `SELECT v.*, u.username, u.display_name, u.avatar_url FROM vyapora_reviews v LEFT JOIN users u ON u.user_id = v.reviewer_id
-     WHERE v.seller_id=$1 ORDER BY v.updated_at DESC LIMIT 50`, [sellerId]);
-  return r.rows.map((x) => ({ reviewerId: x.reviewer_id, name: x.display_name || x.username || "Buyer", avatarUrl: x.avatar_url, rating: x.rating, text: x.text, createdAt: x.created_at }));
+     WHERE v.seller_id=$1 AND NOT v.hidden
+       AND ($2::text IS NULL OR NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.blocker_id = $2 AND b.blocked_id = v.reviewer_id) OR (b.blocker_id = v.reviewer_id AND b.blocked_id = $2)))
+     ORDER BY v.updated_at DESC LIMIT 50`, [sellerId, viewerId ?? null]);
+  // VYA-B03: no reviewer account ids, only the review's own id.
+  return r.rows.map((x) => ({
+    id: x.id, name: x.display_name || x.username || "Buyer", avatarUrl: x.avatar_url, rating: x.rating, text: x.text, createdAt: x.created_at,
+    sellerReply: x.seller_reply, sellerReplyAt: x.seller_reply_at, isMine: !!viewerId && x.reviewer_id === viewerId,
+  }));
 }
 
-/** Only someone who really contacted this seller (an enquiry, or a quote from them) can review. */
+/**
+ * VYA-B19: only someone who really dealt with this seller can review: the
+ * seller answered their enquiry (or marked it done), they accepted the
+ * seller's quote, or their enquiry is at least 2 days old (time to have
+ * bought). A one-line enquiry sent a minute ago is no longer enough.
+ */
 export async function canReview(reviewerId: string, sellerId: string): Promise<boolean> {
   if (reviewerId === sellerId) return false;
   const r = await pool.query(
-    `SELECT 1 FROM vyapora_enquiries WHERE buyer_id=$1 AND seller_id=$2
-     UNION ALL SELECT 1 FROM vyapora_quotes q JOIN vyapora_requirements r ON r.id = q.requirement_id WHERE r.buyer_id=$1 AND q.seller_id=$2
+    `SELECT 1 FROM vyapora_enquiries WHERE buyer_id=$1 AND seller_id=$2 AND (status IN ('replied','closed') OR created_at < now() - interval '2 days')
+     UNION ALL SELECT 1 FROM vyapora_quotes q JOIN vyapora_requirements r ON r.id = q.requirement_id WHERE r.buyer_id=$1 AND q.seller_id=$2 AND q.status='accepted'
      LIMIT 1`, [reviewerId, sellerId]);
   return !!r.rowCount;
 }
 
 export async function upsertReview(reviewerId: string, sellerId: string, rating: number, text: string) {
   await assertNotBlocked(reviewerId, sellerId);
-  if (!(await canReview(reviewerId, sellerId))) fail(403, "You can review a seller after you've sent them an enquiry or got a quote from them.");
+  if (!(await canReview(reviewerId, sellerId))) fail(403, "You can review a seller once they've answered your enquiry, you've accepted their quote, or 2 days after your enquiry.");
+  const w = findBannedWord(text);
+  if (w) fail(400, `Please leave "${w}" out of your review.`, "BANNED_WORD");
   const fresh = await pool.query(
     `INSERT INTO vyapora_reviews (reviewer_id, seller_id, rating, text) VALUES ($1,$2,$3,$4)
      ON CONFLICT (reviewer_id, seller_id) DO UPDATE SET rating=$3, text=$4, updated_at=now() RETURNING (xmax = 0) AS inserted`,
     [reviewerId, sellerId, rating, clean(text, 500)]);
+  audit("review_saved", reviewerId, { rating });
   if ((fresh.rows[0] as { inserted: boolean }).inserted) {
     await createNotification({ recipientUserId: sellerId, actorUserId: reviewerId, type: "vyapora_review", metadata: { rating } }).catch(() => {});
   }
 }
 
+/** VYA-B19: the seller can answer a review once (and edit or clear the answer). */
+export async function replyToReview(sellerId: string, reviewId: string, text: string) {
+  const t = clean(text, 500);
+  const w = findBannedWord(t);
+  if (w) fail(400, `Please leave "${w}" out of your reply.`, "BANNED_WORD");
+  const r = await pool.query(
+    `UPDATE vyapora_reviews SET seller_reply = NULLIF($3, ''), seller_reply_at = CASE WHEN $3 = '' THEN NULL ELSE now() END
+     WHERE id=$1 AND seller_id=$2 AND NOT hidden`, [reviewId, sellerId, t]);
+  if (!r.rowCount) fail(404, "Review not found.");
+  audit("review_reply", sellerId, { reviewId });
+  return listReviews(sellerId, sellerId);
+}
+
 // ---------------------------------------------------------------- reports, block, saved
 
-export async function report(reporterId: string, input: { listingId?: string; requirementId?: string; sellerId?: string; reason: string; details?: string | null; block?: boolean }) {
-  let sellerId = input.sellerId || null;
-  if (input.listingId) sellerId = (await pool.query<{ seller_id: string }>(`SELECT seller_id FROM vyapora_listings WHERE id=$1`, [input.listingId])).rows[0]?.seller_id ?? null;
-  if (input.requirementId) sellerId = (await pool.query<{ buyer_id: string }>(`SELECT buyer_id FROM vyapora_requirements WHERE id=$1`, [input.requirementId])).rows[0]?.buyer_id ?? null;
+export async function report(reporterId: string, input: { listingId?: string; requirementId?: string; reviewId?: string; sellerId?: string; reason: string; details?: string | null; block?: boolean }) {
+  // VYA-B27: one thing per report. The person reported comes from that thing,
+  // never from what the app sends next to it.
+  const given = [input.listingId, input.requirementId, input.reviewId, input.sellerId].filter(Boolean).length;
+  if (given !== 1) fail(400, "Say what you're reporting.");
+  let sellerId: string | null = null;
+  if (input.listingId) sellerId = (await pool.query<{ seller_id: string }>(`SELECT seller_id FROM vyapora_listings WHERE id=$1 AND status <> 'removed'`, [input.listingId])).rows[0]?.seller_id ?? null;
+  else if (input.requirementId) sellerId = (await pool.query<{ buyer_id: string }>(`SELECT buyer_id FROM vyapora_requirements WHERE id=$1`, [input.requirementId])).rows[0]?.buyer_id ?? null;
+  else if (input.reviewId) sellerId = (await pool.query<{ reviewer_id: string }>(`SELECT reviewer_id FROM vyapora_reviews WHERE id=$1 AND NOT hidden`, [input.reviewId])).rows[0]?.reviewer_id ?? null;
+  else if (input.sellerId) sellerId = (await pool.query<{ user_id: string }>(`SELECT user_id FROM vyapora_shops WHERE user_id=$1`, [input.sellerId])).rows[0]?.user_id ?? null;
   if (!sellerId || sellerId === reporterId) fail(404, "Not found.");
-  await pool.query(`INSERT INTO vyapora_reports (reporter_id, seller_id, listing_id, requirement_id, reason, details) VALUES ($1,$2,$3,$4,$5,$6)`,
-    [reporterId, sellerId, input.listingId || null, input.requirementId || null, input.reason, input.details ? clean(input.details, 1000) : null]);
-  if (input.listingId) {
-    const n = await pool.query<{ n: string }>(`SELECT count(DISTINCT reporter_id) n FROM vyapora_reports WHERE listing_id=$1 AND status='open'`, [input.listingId]);
-    if (Number(n.rows[0].n) >= AUTO_HIDE_REPORTS) await pool.query(`UPDATE vyapora_listings SET status='hidden' WHERE id=$1 AND status IN ('active','paused','sold_out')`, [input.listingId]);
-  }
-  if (input.requirementId) {
-    const n = await pool.query<{ n: string }>(`SELECT count(DISTINCT reporter_id) n FROM vyapora_reports WHERE requirement_id=$1 AND status='open'`, [input.requirementId]);
-    if (Number(n.rows[0].n) >= AUTO_HIDE_REPORTS) await pool.query(`UPDATE vyapora_requirements SET status='hidden' WHERE id=$1`, [input.requirementId]);
+  const ins = await pool.query(
+    `INSERT INTO vyapora_reports (reporter_id, seller_id, listing_id, requirement_id, review_id, reason, details) VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT DO NOTHING`,
+    [reporterId, sellerId, input.listingId || null, input.requirementId || null, input.reviewId || null, input.reason, input.details ? clean(input.details, 1000) : null]);
+  const already = !ins.rowCount;
+  if (!already) {
+    audit("report", reporterId, { listingId: input.listingId, requirementId: input.requirementId, reviewId: input.reviewId, reason: input.reason });
+    if (input.listingId) {
+      const n = await pool.query<{ n: string }>(`SELECT count(DISTINCT reporter_id) n FROM vyapora_reports WHERE listing_id=$1 AND status='open'`, [input.listingId]);
+      if (Number(n.rows[0].n) >= AUTO_HIDE_REPORTS) await pool.query(`UPDATE vyapora_listings SET status='hidden' WHERE id=$1 AND status IN ('active','paused','sold_out')`, [input.listingId]);
+    }
+    if (input.requirementId) {
+      const n = await pool.query<{ n: string }>(`SELECT count(DISTINCT reporter_id) n FROM vyapora_reports WHERE requirement_id=$1 AND status='open'`, [input.requirementId]);
+      if (Number(n.rows[0].n) >= AUTO_HIDE_REPORTS) await pool.query(`UPDATE vyapora_requirements SET status='hidden' WHERE id=$1`, [input.requirementId]);
+    }
+    if (input.reviewId) {
+      const n = await pool.query<{ n: string }>(`SELECT count(DISTINCT reporter_id) n FROM vyapora_reports WHERE review_id=$1 AND status='open'`, [input.reviewId]);
+      if (Number(n.rows[0].n) >= AUTO_HIDE_REPORTS) await pool.query(`UPDATE vyapora_reviews SET hidden=true WHERE id=$1`, [input.reviewId]);
+    }
   }
   if (input.block) await block(reporterId, sellerId!);
+  return { already };
+}
+
+export async function otherPartyOfEnquiry(userId: string, enquiryId: string): Promise<string> {
+  const r = await pool.query<{ buyer_id: string; seller_id: string }>(`SELECT buyer_id, seller_id FROM vyapora_enquiries WHERE id=$1 AND (buyer_id=$2 OR seller_id=$2)`, [enquiryId, userId]);
+  if (!r.rows[0]) fail(404, "Not found.");
+  return r.rows[0].buyer_id === userId ? r.rows[0].seller_id : r.rows[0].buyer_id;
 }
 
 export async function block(userId: string, otherId: string) {
   if (userId === otherId) fail(400, "You can't block yourself.");
   await pool.query(`INSERT INTO blocked_users (blocker_id, blocked_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [userId, otherId]);
+  audit("block", userId);
 }
 
 export async function setSaved(userId: string, listingId: string, saved: boolean) {
@@ -734,37 +856,63 @@ async function groupViews(viewerId: string, rows: GroupRow[]) {
     ? (await pool.query<{ group_id: string; user_id: string; quantity: string }>(`SELECT group_id, user_id, quantity FROM vyapora_group_buy_members WHERE group_id = ANY($1)`, [ids])).rows
     : [];
   const users = await usersById([...new Set([...rows.map((g) => g.organizer_id), ...members.map((m) => m.user_id)])]);
+  const today = todayIndia();
   return rows.map((g) => {
     const ms = members.filter((m) => m.group_id === g.id);
     const total = ms.reduce((a, m) => a + Number(m.quantity), 0);
     const mine = ms.find((m) => m.user_id === viewerId);
     const org = users.get(g.organizer_id);
     const isOrganizer = g.organizer_id === viewerId;
+    const deadline = ymd(g.deadline)!;
+    // VYA-B26: an open group buy past its deadline shows as expired.
+    const status = g.status === "open" && deadline < today ? "expired" : g.status;
     return {
       id: g.id, category: g.category, title: g.title, details: g.details, unit: g.unit, targetQty: Number(g.target_qty), totalQty: total,
       memberCount: ms.length, myQty: mine ? Number(mine.quantity) : null, listingId: g.listing_id, state: g.state, district: g.district,
-      deadline: g.deadline, status: g.status, reached: total >= Number(g.target_qty), createdAt: g.created_at, isOrganizer,
-      organizer: { userId: g.organizer_id, name: org?.display_name || org?.username || "Organiser", avatarUrl: org?.avatar_url ?? null },
+      deadline, status, reached: total >= Number(g.target_qty), createdAt: g.created_at, isOrganizer,
+      // VYA-B03: names only, never account ids.
+      organizer: { name: org?.display_name || org?.username || "Organiser", avatarUrl: org?.avatar_url ?? null },
       // Only the organiser sees who joined and how much (to arrange the order).
-      members: isOrganizer ? ms.map((m) => ({ userId: m.user_id, name: users.get(m.user_id)?.display_name || users.get(m.user_id)?.username || "Member", quantity: Number(m.quantity) })) : undefined,
+      members: isOrganizer ? ms.map((m) => ({ name: users.get(m.user_id)?.display_name || users.get(m.user_id)?.username || "Member", quantity: Number(m.quantity), isMe: m.user_id === viewerId })) : undefined,
     };
   });
+}
+
+async function checkGroupListing(userId: string, listingId: string | null | undefined) {
+  if (!listingId) return;
+  const l = (await pool.query<{ seller_id: string }>(`SELECT seller_id FROM vyapora_listings WHERE id=$1 AND status IN ('active','sold_out')`, [listingId])).rows[0];
+  if (!l) fail(400, "That listing isn't available.");
+  await assertNotBlocked(userId, l!.seller_id);
 }
 
 export async function createGroupBuy(userId: string, input: GroupBuyInput) {
   await tax(requireCategory(input.category));
   assertAllowed(input.title, input.details || "");
   if (input.myQty > input.targetQty) fail(400, "Your quantity is more than the group target.");
-  if (new Date(input.deadline) < new Date(new Date().toDateString())) fail(400, "The deadline can't be in the past.");
+  if (input.deadline < todayIndia()) fail(400, "The deadline can't be in the past.");
+  await checkGroupListing(userId, input.listingId);
   if ((await countSince("vyapora_group_buys", "organizer_id", userId)) >= LIMITS.groupBuysPerDay) fail(429, `You can start up to ${LIMITS.groupBuysPerDay} group buys a day.`);
   const shop = await loadShop(userId);
-  const r = await pool.query<GroupRow>(
-    `INSERT INTO vyapora_group_buys (organizer_id, category, title, details, unit, target_qty, listing_id, state, district, deadline)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-    [userId, input.category, clean(input.title, 100), clean(input.details, 1000), input.unit, input.targetQty, input.listingId || null,
-      st(input.state || shop?.state), dt(input.district || shop?.district, input.state || shop?.state), input.deadline]);
-  await pool.query(`INSERT INTO vyapora_group_buy_members (group_id, user_id, quantity) VALUES ($1,$2,$3)`, [r.rows[0].id, userId, input.myQty]);
-  return (await groupViews(userId, r.rows))[0];
+  const client = await pool.connect();
+  let row: GroupRow;
+  try {
+    await client.query("BEGIN");
+    const r = await client.query<GroupRow>(
+      `INSERT INTO vyapora_group_buys (organizer_id, category, title, details, unit, target_qty, listing_id, state, district, deadline)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+      [userId, input.category, clean(input.title, 100), clean(input.details, 1000), input.unit, input.targetQty, input.listingId || null,
+        st(input.state || shop?.state), dt(input.district || shop?.district, input.state || shop?.state), input.deadline]);
+    row = r.rows[0];
+    await client.query(`INSERT INTO vyapora_group_buy_members (group_id, user_id, quantity) VALUES ($1,$2,$3)`, [row.id, userId, input.myQty]);
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+  audit("group_buy_created", userId, { groupId: row!.id });
+  return (await groupViews(userId, [row!]))[0];
 }
 
 export async function listGroupBuys(viewerId: string, f: { mine?: boolean; category?: string; district?: string }) {
@@ -774,30 +922,55 @@ export async function listGroupBuys(viewerId: string, f: { mine?: boolean; categ
   const params: unknown[] = [viewerId];
   const p = (v: unknown) => { params.push(v); return `$${params.length}`; };
   if (f.mine) where.push(`(g.organizer_id = $1 OR EXISTS (SELECT 1 FROM vyapora_group_buy_members m WHERE m.group_id = g.id AND m.user_id = $1))`);
-  else where.push(`g.status = 'open'`, `g.deadline >= current_date`);
+  else where.push(`g.status = 'open'`, `g.deadline >= ${p(todayIndia())}::date`);
   if (f.category) where.push(`g.category = ${p(f.category)}`);
   if (f.district) where.push(`${pk("g.district")} = ${p(placeParam(f.district, "district"))}`);
   const r = await pool.query<GroupRow>(`SELECT g.* FROM vyapora_group_buys g WHERE ${where.join(" AND ")} ORDER BY g.deadline ASC, g.created_at DESC LIMIT 100`, params);
   return groupViews(viewerId, r.rows);
 }
 
+/**
+ * VYA-B26: join / change / leave in one transaction with the group row
+ * locked, so two people joining at once can't push the total past the
+ * target or both miss the "target reached" notice.
+ */
 export async function joinGroupBuy(userId: string, groupId: string, quantity: number | null) {
-  const g = (await pool.query<GroupRow>(`SELECT * FROM vyapora_group_buys WHERE id=$1`, [groupId])).rows[0];
-  if (!g) fail(404, "Group buy not found.");
-  await assertNotBlocked(userId, g!.organizer_id);
-  if (g!.status !== "open" || new Date(g!.deadline) < new Date(new Date().toDateString())) fail(409, "This group buy is closed.");
-  const before = Number((await pool.query<{ t: string }>(`SELECT COALESCE(sum(quantity),0) t FROM vyapora_group_buy_members WHERE group_id=$1`, [groupId])).rows[0].t);
-  if (quantity === null || quantity <= 0) {
-    if (g!.organizer_id === userId) fail(400, "As the organiser, cancel the group buy instead of leaving.");
-    await pool.query(`DELETE FROM vyapora_group_buy_members WHERE group_id=$1 AND user_id=$2`, [groupId, userId]);
-  } else {
-    const isNew = !(await pool.query(`SELECT 1 FROM vyapora_group_buy_members WHERE group_id=$1 AND user_id=$2`, [groupId, userId])).rowCount;
-    await pool.query(`INSERT INTO vyapora_group_buy_members (group_id, user_id, quantity) VALUES ($1,$2,$3) ON CONFLICT (group_id, user_id) DO UPDATE SET quantity=$3`, [groupId, userId, quantity]);
-    if (isNew && g!.organizer_id !== userId) {
-      await createNotification({ recipientUserId: g!.organizer_id, actorUserId: userId, type: "vyapora_group_join", contentType: "vyapora_group_buy", contentId: groupId, metadata: { groupId, title: g!.title, quantity, unit: g!.unit } }).catch(() => {});
+  const client = await pool.connect();
+  let g: GroupRow | undefined;
+  let before = 0, after = 0, isNew = false;
+  try {
+    await client.query("BEGIN");
+    g = (await client.query<GroupRow>(`SELECT * FROM vyapora_group_buys WHERE id=$1 FOR UPDATE`, [groupId])).rows[0];
+    if (!g) fail(404, "Group buy not found.");
+    if (await areBlockedEitherDirection(userId, g!.organizer_id)) fail(404, "Group buy not found.");
+    if (g!.status !== "open" || ymd(g!.deadline)! < todayIndia()) fail(409, "This group buy is closed.");
+    const ms = (await client.query<{ user_id: string; quantity: string }>(`SELECT user_id, quantity FROM vyapora_group_buy_members WHERE group_id=$1`, [groupId])).rows;
+    before = ms.reduce((a, m) => a + Number(m.quantity), 0);
+    const mine = ms.find((m) => m.user_id === userId);
+    const target = Number(g!.target_qty);
+    if (quantity === null || quantity <= 0) {
+      if (g!.organizer_id === userId) fail(400, "As the organiser, cancel the group buy instead of leaving.");
+      if (!mine) fail(404, "You're not in this group buy.");
+      await client.query(`DELETE FROM vyapora_group_buy_members WHERE group_id=$1 AND user_id=$2`, [groupId, userId]);
+      after = before - Number(mine!.quantity);
+    } else {
+      const left = target - (before - (mine ? Number(mine.quantity) : 0));
+      if (quantity > left) fail(409, left > 0 ? `Only ${left} ${g!.unit} left to reach the target.` : "This group buy already has its full quantity.", "GROUP_FULL");
+      isNew = !mine;
+      await client.query(`INSERT INTO vyapora_group_buy_members (group_id, user_id, quantity) VALUES ($1,$2,$3) ON CONFLICT (group_id, user_id) DO UPDATE SET quantity=$3`, [groupId, userId, quantity]);
+      after = before - (mine ? Number(mine.quantity) : 0) + quantity;
     }
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
   }
-  const after = Number((await pool.query<{ t: string }>(`SELECT COALESCE(sum(quantity),0) t FROM vyapora_group_buy_members WHERE group_id=$1`, [groupId])).rows[0].t);
+  audit(quantity ? "group_buy_joined" : "group_buy_left", userId, { groupId, quantity });
+  if (isNew && g!.organizer_id !== userId) {
+    await createNotification({ recipientUserId: g!.organizer_id, actorUserId: userId, type: "vyapora_group_join", contentType: "vyapora_group_buy", contentId: groupId, metadata: { groupId, title: g!.title, quantity, unit: g!.unit } }).catch(() => {});
+  }
   const target = Number(g!.target_qty);
   if (before < target && after >= target) {
     const ms = await pool.query<{ user_id: string }>(`SELECT user_id FROM vyapora_group_buy_members WHERE group_id=$1`, [groupId]);
@@ -811,11 +984,11 @@ export async function joinGroupBuy(userId: string, groupId: string, quantity: nu
 export async function setGroupBuyStatus(userId: string, groupId: string, status: "closed" | "cancelled") {
   const r = await pool.query<GroupRow>(`UPDATE vyapora_group_buys SET status=$3 WHERE id=$1 AND organizer_id=$2 AND status='open' RETURNING *`, [groupId, userId, status]);
   if (!r.rows[0]) fail(404, "Group buy not found.");
-  if (status === "cancelled") {
-    const ms = await pool.query<{ user_id: string }>(`SELECT user_id FROM vyapora_group_buy_members WHERE group_id=$1 AND user_id <> $2`, [groupId, userId]);
-    for (const m of ms.rows) {
-      await createNotification({ recipientUserId: m.user_id, actorUserId: userId, type: "vyapora_group_cancelled", contentType: "vyapora_group_buy", contentId: groupId, metadata: { groupId, title: r.rows[0].title } }).catch(() => {});
-    }
+  audit(`group_buy_${status}`, userId, { groupId });
+  // VYA-B26: members hear about a close as well as a cancel.
+  const ms = await pool.query<{ user_id: string }>(`SELECT user_id FROM vyapora_group_buy_members WHERE group_id=$1 AND user_id <> $2`, [groupId, userId]);
+  for (const m of ms.rows) {
+    await createNotification({ recipientUserId: m.user_id, actorUserId: userId, type: status === "cancelled" ? "vyapora_group_cancelled" : "vyapora_group_closed", contentType: "vyapora_group_buy", contentId: groupId, metadata: { groupId, title: r.rows[0].title } }).catch(() => {});
   }
   return (await groupViews(userId, r.rows))[0];
 }

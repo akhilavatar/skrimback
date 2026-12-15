@@ -12,7 +12,9 @@
  */
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
+import { z } from "zod";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
+import { logAudit } from "./logger.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { config } from "./config.js";
@@ -21,6 +23,9 @@ import { createBook, listBooksByAuthor, listShelfBooks, getBook, updateBook, del
 import { areBlockedEitherDirection } from "./services/privacyService.js";
 
 const booksRouter = Router();
+/** BOK-B06: ?authorId= is checked like every other user id. */
+const authorQuerySchema = z.object({ authorId: z.string().regex(/^[A-Za-z0-9._:@-]{1,128}$/).optional() });
+const audit = (action: string, actorUserId: string, meta: Record<string, unknown>) => logAudit(`skrim_book_${action}`, { actorUserId, ...meta }, true);
 const readLimiter = new TokenBucketRateLimiter("http-books-read");
 const writeLimiter = new TokenBucketRateLimiter("http-books-write");
 const READ_LIMIT = config.contentRateLimits.read;
@@ -44,13 +49,16 @@ booksRouter.post("/skrim-books", requireJwtAuth, (req: Request, res: Response, n
   (async () => {
     if (!(await writeLimiter.consume(userId, WRITE_LIMIT))) { limited(res); return; }
     const book = await createBook(userId, body.data);
+    audit("created", userId, { bookId: book.id });
     res.status(201).json({ success: true, book });
   })().catch(next);
 });
 
 booksRouter.get("/skrim-books", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
   const userId = req.authUser!.userId;
-  const authorId = typeof req.query.authorId === "string" && req.query.authorId ? req.query.authorId : userId;
+  const qp = authorQuerySchema.safeParse(req.query);
+  if (!qp.success) { sendValidationError(res, "Invalid author id"); return; }
+  const authorId = qp.data.authorId || userId;
   (async () => {
     if (!(await readLimiter.consume(userId, READ_LIMIT))) { limited(res); return; }
     if (authorId !== userId && (await areBlockedEitherDirection(userId, authorId))) { res.status(200).json({ success: true, books: [] }); return; }
@@ -73,7 +81,7 @@ booksRouter.get("/skrim-books/:id", requireJwtAuth, (req: Request, res: Response
   const userId = req.authUser!.userId;
   (async () => {
     if (!(await readLimiter.consume(userId, READ_LIMIT))) { limited(res); return; }
-    const book = await getBook(p.data.id);
+    const book = await getBook(p.data.id, userId);
     if (!book || (book.authorUserId !== userId && (await areBlockedEitherDirection(userId, book.authorUserId)))) {
       res.status(404).json({ success: false, error: "Book not found." });
       return;
@@ -90,7 +98,9 @@ booksRouter.patch("/skrim-books/:id", requireJwtAuth, (req: Request, res: Respon
   const userId = req.authUser!.userId;
   (async () => {
     if (!(await writeLimiter.consume(userId, WRITE_LIMIT))) { limited(res); return; }
-    sendOutcome(res, await updateBook(p.data.id, userId, body.data), (book) => ({ book }));
+    const out = await updateBook(p.data.id, userId, body.data);
+    if (out.outcome === "ok") audit("updated", userId, { bookId: p.data.id });
+    sendOutcome(res, out, (book) => ({ book }));
   })().catch(next);
 });
 
@@ -100,7 +110,9 @@ booksRouter.delete("/skrim-books/:id", requireJwtAuth, (req: Request, res: Respo
   const userId = req.authUser!.userId;
   (async () => {
     if (!(await writeLimiter.consume(userId, WRITE_LIMIT))) { limited(res); return; }
-    sendOutcome(res, await deleteBook(p.data.id, userId), () => ({}));
+    const out = await deleteBook(p.data.id, userId);
+    if (out.outcome === "ok") audit("deleted", userId, { bookId: p.data.id });
+    sendOutcome(res, out, () => ({}));
   })().catch(next);
 });
 
@@ -113,8 +125,9 @@ booksRouter.post("/skrim-books/:id/chapters", requireJwtAuth, (req: Request, res
     if (!(await writeLimiter.consume(userId, WRITE_LIMIT))) { limited(res); return; }
     const out = await addChapter(p.data.id, body.data.postId, userId);
     if (out.outcome !== "ok") { sendOutcome(res, out, () => ({})); return; }
+    audit("chapter_added", userId, { bookId: p.data.id, postId: body.data.postId });
     void notifyNewChapter({ authorUserId: userId, bookId: p.data.id, bookTitle: out.book.bookTitle, postId: body.data.postId, chapterNumber: out.book.chapterNumber }).catch(() => {});
-    res.status(200).json({ success: true, chapterNumber: out.book.chapterNumber, book: await getBook(p.data.id) });
+    res.status(200).json({ success: true, chapterNumber: out.book.chapterNumber, book: await getBook(p.data.id, userId) });
   })().catch(next);
 });
 
@@ -124,7 +137,9 @@ booksRouter.delete("/skrim-books/:id/chapters/:postId", requireJwtAuth, (req: Re
   const userId = req.authUser!.userId;
   (async () => {
     if (!(await writeLimiter.consume(userId, WRITE_LIMIT))) { limited(res); return; }
-    sendOutcome(res, await removeChapter(p.data.id, p.data.postId, userId), (book) => ({ book }));
+    const out = await removeChapter(p.data.id, p.data.postId, userId);
+    if (out.outcome === "ok") audit("chapter_removed", userId, { bookId: p.data.id, postId: p.data.postId });
+    sendOutcome(res, out, (book) => ({ book }));
   })().catch(next);
 });
 
