@@ -16,6 +16,7 @@
  * block each other always read as "hidden". "Last active" is remembered
  * for 30 days.
  */
+import { logAudit } from "./logger.js";
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
@@ -99,6 +100,7 @@ router.put("/presence/settings", requireJwtAuth, (req: Request, res: Response, n
     const r = await pool.query(`UPDATE users SET show_activity_status = $2 WHERE user_id = $1 RETURNING show_activity_status`, [me, body.data.showActivityStatus]);
     if (!r.rows[0]) { res.status(409).json({ success: false, error: "Set up your profile first." }); return; }
     if (!body.data.showActivityStatus) await clearPresence(me);
+    logAudit("presence_settings_changed", { actorUserId: me, showActivityStatus: body.data.showActivityStatus }, true);
     res.status(200).json({ success: true, showActivityStatus: r.rows[0].show_activity_status });
   })().catch(next);
 });

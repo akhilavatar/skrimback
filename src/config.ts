@@ -1476,6 +1476,8 @@ const envSchema = z
     // 5" section for the full logging/metrics/tracing strategy.
     LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).optional(),
     METRICS_ENABLED: z.string().optional(),
+    /** SYS-B02: shared secret a scraper sends as "Authorization: Bearer <token>" for /metrics. */
+    METRICS_TOKEN: z.string().min(16).optional(),
     TRACING_ENABLED: z.string().optional(),
     OTEL_EXPORTER_OTLP_ENDPOINT: z.string().optional(),
     OTEL_SERVICE_NAME: z.string().optional(),
@@ -2231,6 +2233,8 @@ export interface AppConfig {
   logLevel: "debug" | "info" | "warn" | "error";
   /** Gates GET /metrics (src/metrics/) — see that section's README notes on why this alone isn't sufficient network-level protection. Default true. */
   metricsEnabled: boolean;
+  /** When set, /metrics needs this bearer token. In production without it, /metrics is off. */
+  metricsToken: string | undefined;
   /** Gates OpenTelemetry SDK initialization (src/telemetry/otel.ts). Default false — tracing has real overhead/infra dependency (an OTLP collector), so it's opt-in rather than on-by-default like metrics. */
   tracingEnabled: boolean;
   /** OTLP collector endpoint (e.g. an ADOT/OTel Collector sidecar, or Jaeger's OTLP receiver). Only meaningful when tracingEnabled is true. */
@@ -2581,6 +2585,7 @@ export const config: AppConfig = {
 
   logLevel: env.LOG_LEVEL ?? "info",
   metricsEnabled: boolFromEnv(env.METRICS_ENABLED, true),
+  metricsToken: env.METRICS_TOKEN,
   tracingEnabled: boolFromEnv(env.TRACING_ENABLED, false),
   otelExporterOtlpEndpoint: env.OTEL_EXPORTER_OTLP_ENDPOINT,
   otelServiceName: env.OTEL_SERVICE_NAME ?? "skrimchat-signaling",

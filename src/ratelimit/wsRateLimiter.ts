@@ -15,6 +15,12 @@
 
 import { config, type WsRateLimitConfig } from "../config.js";
 import { TokenBucketRateLimiter } from "./tokenBucket.js";
+import { redis } from "../redis/client.js";
+
+/** SYS-B01: copies of one send counted as one, for this long. */
+const FANOUT_WINDOW_MS = 30_000;
+/** Ceiling on copies of one send: two people's devices at the 100-device cap each. */
+export const MAX_FANOUT_COPIES = 200;
 import type { KnownMessageType } from "../validators/messageSchemas.js";
 
 const TYPE_TO_RULE_KEY: Partial<Record<KnownMessageType, keyof WsRateLimitConfig>> = {
@@ -97,6 +103,7 @@ const TYPE_TO_RULE_KEY: Partial<Record<KnownMessageType, keyof WsRateLimitConfig
   // than "chat": a poll vote is a single small state change per user per
   // poll, closer in abuse profile to a reaction than to a chat message.
   "raise-hand": "reaction",
+  "media-state": "reaction",
   typing: "reaction",
   "poll-start": "reaction",
   "poll-vote": "reaction",
@@ -160,10 +167,19 @@ export class WsMessageRateLimiter {
   private readonly limiter = new TokenBucketRateLimiter("ws-message");
 
   /** @returns true if allowed, false if this (userId, type) pair is currently rate-limited. */
-  async allow(userId: string, type: KnownMessageType): Promise<boolean> {
+  async allow(userId: string, type: KnownMessageType, fanoutId?: string): Promise<boolean> {
     const ruleKey = TYPE_TO_RULE_KEY[type];
     if (!ruleKey) return true;
     const rule = config.wsRateLimits[ruleKey];
+    if (fanoutId) {
+      // SYS-B01: one send is copied once per device (the other person's
+      // phones plus your own). Only the first copy uses up a token; the
+      // rest of that send ride along, up to MAX_FANOUT_COPIES.
+      const key = `ws-fanout:${userId}:${type}:${fanoutId}`;
+      const n = await redis.incr(key);
+      if (n === 1) await redis.pexpire(key, FANOUT_WINDOW_MS);
+      if (n > 1) return n <= MAX_FANOUT_COPIES;
+    }
     return this.limiter.consume(`${userId}:${type}`, rule);
   }
 

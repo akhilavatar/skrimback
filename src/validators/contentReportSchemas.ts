@@ -15,10 +15,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** Matches content_reports.reason's CHECK constraint (migration 1735700000000_content-reports.cjs) exactly — a small, fixed, actionable set, not free text. */
 export const REPORT_REASONS = ["spam", "harassment", "inappropriate", "other"] as const;
 
+/** SYS-B08: a plain message when the reason is missing or unknown. */
+const reasonField = z.enum(REPORT_REASONS, { errorMap: () => ({ message: "Pick a reason for the report." }) });
+
 const contentItemReportSchema = z.object({
   contentType: z.enum(REACTION_CONTENT_TYPES),
   contentId: z.string().regex(UUID_RE, "contentId must be a valid uuid"),
-  reason: z.enum(REPORT_REASONS),
+  reason: reasonField,
   details: z.string().max(2000).optional(),
 });
 
@@ -26,7 +29,7 @@ const contentItemReportSchema = z.object({
 const userReportSchema = z.object({
   contentType: z.literal("user"),
   contentId: z.string().trim().min(1).max(200),
-  reason: z.enum(REPORT_REASONS),
+  reason: reasonField,
   details: z.string().max(2000).optional(),
 });
 
@@ -41,7 +44,7 @@ const chatMessageReportSchema = z.object({
   contentId: z.string().trim().min(1).max(200),
   reportedUserId: z.string().trim().min(1).max(200),
   conversationId: z.string().trim().min(1).max(200).optional(),
-  reason: z.enum(REPORT_REASONS),
+  reason: reasonField,
   details: z.string().max(2000).optional(),
 });
 

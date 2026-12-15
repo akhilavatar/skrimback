@@ -2,7 +2,7 @@
 // Offline delivery (Part 3) — HTTP routes for the encrypted inbox.
 //   GET  /inbox?deviceId=&roomId=&after=   copies waiting for my device in one chat (oldest first, 100 per page)
 //   GET  /inbox/summary?deviceId=          {roomId: count} waiting for my device
-//   POST /inbox/ack {ids: string[1..500]}  done with these copies (deletes them)
+//   POST /inbox/ack {deviceId, ids: string[1..500]}  done with these copies (deletes them; only this device's own copies, SYS-B04)
 // All only ever touch the caller's own rows (recipient_user_id = JWT sub).
 // -----------------------------------------------------------------------------
 
@@ -60,15 +60,15 @@ router.get("/inbox/summary", requireJwtAuth, rateLimit, (req: Request, res: Resp
     .catch(next);
 });
 
-const ackBody = z.object({ ids: z.array(z.string().regex(/^[0-9]{1,19}$/)).min(1).max(500) });
+const ackBody = z.object({ deviceId: z.string().regex(ID_RE), ids: z.array(z.string().regex(/^[0-9]{1,19}$/)).min(1).max(500) });
 
 router.post("/inbox/ack", requireJwtAuth, rateLimit, (req: Request, res: Response, next: NextFunction) => {
   const b = ackBody.safeParse(req.body);
   if (!b.success) {
-    res.status(400).json({ success: false, error: "ids must be 1-500 inbox ids" });
+    res.status(400).json({ success: false, error: "deviceId and 1-500 inbox ids are required" });
     return;
   }
-  ackInbox(me(req), b.data.ids)
+  ackInbox(me(req), b.data.deviceId, b.data.ids)
     .then((deleted) => res.json({ success: true, deleted }))
     .catch(next);
 });

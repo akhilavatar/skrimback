@@ -105,6 +105,9 @@ const expiresInSecondsSchema = z.number().int().positive().max(MAX_EXPIRES_IN_SE
 const deviceRoutingFieldsSchema = {
   senderDeviceId: z.string().regex(DEVICE_ID_RE).optional(),
   targetDeviceId: z.string().regex(DEVICE_ID_RE).optional(),
+  // SYS-B01: the same random id on every per-device copy of ONE send, so
+  // the server counts the whole send once against the chat rate limit.
+  fanoutId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
 };
 
 /**
@@ -789,6 +792,13 @@ export const raiseHandMessageSchema = z.object({
   raised: z.boolean(),
 });
 
+/** CALL-B09: "my mic is muted / my camera is off", broadcast as "media-state-update" so the other side can show it on their tile. */
+export const mediaStateMessageSchema = z.object({
+  type: z.literal("media-state"),
+  muted: z.boolean(),
+  cameraOff: z.boolean(),
+});
+
 /** Identity/Privacy fix — real "typing…" indicator. Relayed as "typing-update" to everyone else in the chat room (never echoed back to the sender's own connection). The phone only sends it when the person has Typing Indicators turned on. */
 export const typingMessageSchema = z.object({
   type: z.literal("typing"),
@@ -1039,6 +1049,7 @@ const schemasByType = {
   "guest-reject": guestRejectMessageSchema,
   "rejoin-stream": rejoinStreamMessageSchema,
   "raise-hand": raiseHandMessageSchema,
+  "media-state": mediaStateMessageSchema,
   typing: typingMessageSchema,
   "poll-start": pollStartMessageSchema,
   "poll-vote": pollVoteMessageSchema,

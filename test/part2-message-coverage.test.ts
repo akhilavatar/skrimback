@@ -45,7 +45,7 @@ describe("Part 2 — structural cross-reference (real source files, not memory)"
     // "message-reaction-removed" feature; +3 more for Phase 16's
     // "voice-room-approve-speaker"/"voice-room-demote-speaker"/
     // "voice-room-transfer-host"; +1 more for the "content-share" feature.
-    expect(schemaTypes.size).toBe(57); // +1 "group-envelopes" (Part 25), +1 "history-sync" (Part 27), +1 "typing" (Part 38)
+    expect(schemaTypes.size).toBe(58); // +1 "group-envelopes" (Part 25), +1 "history-sync" (Part 27), +1 "typing" (Part 38), +1 "media-state" (Medium round 3, CALL-B09)
   });
 
   it("every case label in server.ts's handleIncomingMessage switch has a corresponding schema (no orphaned handler)", () => {

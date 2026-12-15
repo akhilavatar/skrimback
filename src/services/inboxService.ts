@@ -99,10 +99,14 @@ export async function inboxSummary(userId: string, deviceId: string): Promise<Re
 }
 
 /** Deletes copies the caller's device has processed. Only the caller's own rows. */
-export async function ackInbox(userId: string, ids: string[]): Promise<number> {
+/** Deletes copies meant for THIS device only — another of your devices can't clear them (SYS-B04). */
+export async function ackInbox(userId: string, deviceId: string, ids: string[]): Promise<number> {
   const clean = ids.filter((id) => /^[0-9]{1,19}$/.test(id));
   if (!clean.length) return 0;
-  const r = await pool.query(`DELETE FROM message_inbox WHERE id = ANY($1::bigint[]) AND recipient_user_id = $2`, [clean, userId]);
+  const r = await pool.query(
+    `DELETE FROM message_inbox WHERE id = ANY($1::bigint[]) AND recipient_user_id = $2 AND recipient_device_id = $3`,
+    [clean, userId, deviceId],
+  );
   return r.rowCount ?? 0;
 }
 

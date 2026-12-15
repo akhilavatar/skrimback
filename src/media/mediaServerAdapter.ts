@@ -54,7 +54,7 @@
 // -----------------------------------------------------------------------------
 
 import { AccessToken } from "livekit-server-sdk";
-import type { LiveKitConfig } from "../config.js";
+import { config, type LiveKitConfig } from "../config.js";
 import { logWarn } from "../logger.js";
 import { parseWorldVoiceRoomId } from "../types/room.types.js";
 
@@ -402,4 +402,23 @@ export function selectMediaServerAdapter(
     { participantCount, meshRecommendedMax: MESH_RECOMMENDED_MAX_PARTICIPANTS, persistedTopology },
   );
   return meshMediaServerAdapter;
+}
+
+/**
+ * CALL-B13: removes someone from a call's LiveKit room right away (a host
+ * removing a participant). Without this, a removed person's existing SFU
+ * connection kept receiving media until it dropped by itself. No-op when
+ * LiveKit isn't configured (mesh calls only) or the person isn't in the room.
+ */
+export async function kickFromSfuRoom(roomId: string, userId: string): Promise<void> {
+  const lk = config.livekit;
+  if (!lk) return;
+  try {
+    const { RoomServiceClient } = await import("livekit-server-sdk");
+    const host = lk.url.replace(/^wss:/, "https:").replace(/^ws:/, "http:");
+    await new RoomServiceClient(host, lk.apiKey, lk.apiSecret).removeParticipant(roomId, userId);
+  } catch (err) {
+    // "participant not found" is the normal case for mesh calls or someone already gone.
+    logWarn("Couldn't remove participant from LiveKit room", { roomId, userId, message: err instanceof Error ? err.message : String(err) });
+  }
 }
