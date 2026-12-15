@@ -36,7 +36,8 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logInfo, logWarn, logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { createGameChallengeSchema, conversationIdParamSchema, challengeIdParamSchema } from "./validators/gameChallengeSchemas.js";
-import { createChallenge, respondToChallenge, listChallengesForConversation } from "./services/gameChallengesService.js";
+import { createChallenge, respondToChallenge, listChallengesForConversation, recordChallengeResult } from "./services/gameChallengesService.js";
+import { z } from "zod";
 import { gameChallengesRequestsTotal } from "./metrics/definitions.js";
 
 const createLimiter = new TokenBucketRateLimiter("http-game-challenges-create");
@@ -182,5 +183,28 @@ function respondRoute(action: "accept" | "decline") {
 
 gameChallengesRouter.post("/game-challenges/:challengeId/accept", requireJwtAuth, respondRoute("accept"));
 gameChallengesRouter.post("/game-challenges/:challengeId/decline", requireJwtAuth, respondRoute("decline"));
+
+// Fix round 10 (CON-B38): record how the challenge ended and send the same
+// result card to both players. Body: { forfeit?: true }. Scores come from the
+// server's own records, never from this request.
+const resultBodySchema = z.object({ forfeit: z.boolean().optional() }).strict();
+gameChallengesRouter.post("/game-challenges/:challengeId/result", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const paramsParsed = challengeIdParamSchema.safeParse(req.params);
+  if (!paramsParsed.success) { sendValidationError(res, "Invalid challengeId"); return; }
+  const bodyParsed = resultBodySchema.safeParse(req.body ?? {});
+  if (!bodyParsed.success) { sendValidationError(res, "Invalid result"); return; }
+  const { challengeId } = paramsParsed.data;
+  const callerUserId = req.authUser!.userId;
+  (async () => {
+    if (!(await manageLimiter.consume(callerUserId, MANAGE_RATE_LIMIT))) { rateLimited(res, "result"); return; }
+    const r = await recordChallengeResult(challengeId, callerUserId, bodyParsed.data);
+    if (r.outcome === "not_found") { gameChallengesRequestsTotal.inc({ action: "result", outcome: "not_found" }); res.status(404).json({ success: false, error: "Game challenge not found." }); return; }
+    if (r.outcome === "forbidden") { gameChallengesRequestsTotal.inc({ action: "result", outcome: "forbidden" }); res.status(403).json({ success: false, error: "Only the player who took the challenge can report this result." }); return; }
+    if (r.outcome === "conflict") { gameChallengesRequestsTotal.inc({ action: "result", outcome: "conflict" }); res.status(409).json({ success: false, error: r.reason }); return; }
+    if (r.outcome === "recorded") logAudit("game_challenge_result_recorded", { actorUserId: callerUserId, challengeId, winnerUserId: r.challenge.winnerUserId, forfeit: !!bodyParsed.data.forfeit }, true);
+    gameChallengesRequestsTotal.inc({ action: "result", outcome: "success" });
+    res.status(200).json({ success: true, challenge: r.challenge });
+  })().catch(next);
+});
 
 export { gameChallengesRouter };

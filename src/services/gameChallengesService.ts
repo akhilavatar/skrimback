@@ -67,8 +67,13 @@ export interface GameChallenge {
   expiresAt: string;
   createdAt: string;
   respondedAt: string | null;
-  /** New in the real score-persistence pass (migration 1736200000000) — null until gamesService.ts's submitScore marks it, never set by anything in this file. See this file's module doc comment. */
+  /** Who won: set by a real score that beat score_to_beat, a finished multiplayer room, or recordChallengeResult below. */
   winnerUserId: string | null;
+  /** When the result was recorded and shared with both players (null: not finished yet). */
+  completedAt: string | null;
+  challengerScore: number | null;
+  opponentScore: number | null;
+  forfeitedBy: string | null;
 }
 
 interface GameChallengeDbRow {
@@ -83,10 +88,14 @@ interface GameChallengeDbRow {
   created_at: string;
   responded_at: string | null;
   winner_user_id: string | null;
+  completed_at: string | null;
+  challenger_score: number | null;
+  opponent_score: number | null;
+  forfeited_by: string | null;
 }
 
 const GAME_CHALLENGE_COLUMNS =
-  "id, conversation_id, challenger_user_id, game_type, challenge_message, score_to_beat, status, expires_at, created_at, responded_at, winner_user_id";
+  "id, conversation_id, challenger_user_id, game_type, challenge_message, score_to_beat, status, expires_at, created_at, responded_at, winner_user_id, completed_at, challenger_score, opponent_score, forfeited_by";
 
 function mapChallenge(row: GameChallengeDbRow): GameChallenge {
   return {
@@ -101,6 +110,10 @@ function mapChallenge(row: GameChallengeDbRow): GameChallenge {
     createdAt: row.created_at,
     respondedAt: row.responded_at,
     winnerUserId: row.winner_user_id,
+    completedAt: row.completed_at,
+    challengerScore: row.challenger_score,
+    opponentScore: row.opponent_score,
+    forfeitedBy: row.forfeited_by,
   };
 }
 
@@ -268,4 +281,90 @@ export async function listChallengesForConversation(conversationId: string, call
     [conversationId],
   );
   return { outcome: "success", challenges: result.rows.map(mapChallenge) };
+}
+
+
+// -----------------------------------------------------------------------------
+// POST /game-challenges/:challengeId/result — fix round 10 (CON-B38)
+// -----------------------------------------------------------------------------
+
+const MULTIPLAYER_CHALLENGE_TYPES = new Set<GameType>(["tic_tac_toe", "snakes_ladders", "quiz_battle"] as GameType[]);
+
+export type RecordResultOutcome =
+  | { outcome: "recorded" | "already_recorded"; challenge: GameChallenge }
+  | { outcome: "not_found" }
+  | { outcome: "forbidden" }
+  | { outcome: "conflict"; reason: string };
+
+/**
+ * Records how an accepted challenge ended and sends the same result to both
+ * players ("game-challenge-completed"). The result comes from the server's
+ * own records, never from the caller's numbers:
+ * - multiplayer games: the finished room's winner;
+ * - score games (snake, emoji_guess): the opponent's best real score since
+ *   accepting, against score_to_beat;
+ * - forfeit: the other player wins.
+ * Recording twice returns the first result unchanged.
+ */
+export async function recordChallengeResult(challengeId: string, callerId: string, input: { forfeit?: boolean }): Promise<RecordResultOutcome> {
+  const existing = await pool.query<GameChallengeDbRow>(`SELECT ${GAME_CHALLENGE_COLUMNS} FROM game_challenges WHERE id = $1`, [challengeId]);
+  const row = existing.rows[0];
+  if (!row) return { outcome: "not_found" };
+  const member = await pool.query("SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2", [row.conversation_id, callerId]);
+  if ((member.rowCount ?? 0) === 0) return { outcome: "not_found" };
+  if (row.completed_at) return { outcome: "already_recorded", challenge: mapChallenge(row) };
+  if (row.status !== "accepted") return { outcome: "conflict", reason: `This challenge is ${row.status}.` };
+
+  const challenger = row.challenger_user_id;
+  const opponent = await findOtherMember(row.conversation_id, challenger);
+  if (!opponent) return { outcome: "conflict", reason: "The other player isn't in this chat any more." };
+
+  let winner: string | null = null;
+  let challengerScore: number | null = null;
+  let opponentScore: number | null = null;
+  let forfeitedBy: string | null = null;
+
+  if (input.forfeit) {
+    forfeitedBy = callerId;
+    winner = callerId === challenger ? opponent : challenger;
+  } else if (MULTIPLAYER_CHALLENGE_TYPES.has(row.game_type)) {
+    const room = await pool.query<{ status: string; winner_user_id: string | null }>(
+      `SELECT status, winner_user_id FROM multiplayer_rooms WHERE source_challenge_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [challengeId],
+    );
+    const r = room.rows[0];
+    if (!r || r.status !== "completed") return { outcome: "conflict", reason: "The game hasn't finished yet." };
+    winner = r.winner_user_id; // null = draw
+  } else {
+    // Score games: only the opponent plays to beat the challenger's score.
+    if (callerId !== opponent) return { outcome: "forbidden" };
+    const best = await pool.query<{ best: number | null }>(
+      `SELECT MAX(score)::int AS best FROM game_scores WHERE user_id = $1 AND game_type = $2 AND created_at >= COALESCE($3::timestamptz, $4::timestamptz)`,
+      [opponent, row.game_type, row.responded_at, row.created_at],
+    );
+    const score = best.rows[0]?.best ?? null;
+    if (score === null) return { outcome: "conflict", reason: "Play a round first." };
+    opponentScore = score;
+    challengerScore = row.score_to_beat;
+    winner = row.winner_user_id ?? (row.score_to_beat !== null && score > row.score_to_beat ? opponent : challenger);
+  }
+
+  const updated = await pool.query<GameChallengeDbRow>(
+    `UPDATE game_challenges
+     SET completed_at = now(), winner_user_id = COALESCE(winner_user_id, $2), challenger_score = $3, opponent_score = $4, forfeited_by = $5
+     WHERE id = $1 AND completed_at IS NULL
+     RETURNING ${GAME_CHALLENGE_COLUMNS}`,
+    [challengeId, winner, challengerScore, opponentScore, forfeitedBy],
+  );
+  if ((updated.rowCount ?? 0) === 0) {
+    const again = await pool.query<GameChallengeDbRow>(`SELECT ${GAME_CHALLENGE_COLUMNS} FROM game_challenges WHERE id = $1`, [challengeId]);
+    return { outcome: "already_recorded", challenge: mapChallenge(again.rows[0]) };
+  }
+  const challenge = mapChallenge(updated.rows[0]);
+  for (const userId of [challenger, opponent]) {
+    void pushToUser(userId, { type: "game-challenge-completed", challenge }).catch((err: unknown) => {
+      logError("Failed to push game-challenge-completed", { userId, challengeId, message: err instanceof Error ? err.message : String(err) });
+    });
+  }
+  return { outcome: "recorded", challenge };
 }
