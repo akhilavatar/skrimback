@@ -655,6 +655,8 @@ export async function deletePulsePost(id: string, requesterId: string): Promise<
   // A deleted chapter leaves its book first, so the later chapters move up (no gaps).
   if (row.book_id) await removeChapter(row.book_id, id, requesterId);
   await pool.query(`DELETE FROM pulse_posts WHERE id = $1`, [id]);
+  // Medium round 5 (VIB-B15): notifications about a deleted item go too.
+  await pool.query(`DELETE FROM notifications WHERE content_type = $1 AND content_id = $2`, ["pulse_post", id]);
   await deleteS3ObjectForMediaUrl(row.media_url);
   return { outcome: "deleted" };
 }

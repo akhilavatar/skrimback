@@ -110,7 +110,9 @@ import type { AdPlacement } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logInfo, logWarn, logAudit } from "./logger.js";
-import { resolveVisibleContentAuthor } from "./services/contentAccessService.js";
+import { resolveVisibleContentAuthor, checkReshareSource } from "./services/contentAccessService.js";
+import { isAppMediaUrl } from "./services/mediaUrl.js";
+import { areBlockedEitherDirection } from "./services/privacyService.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import {
   contentIdParamSchema,
@@ -156,6 +158,38 @@ import { getBook, addChapter, notifyNewChapter } from "./services/booksService.j
 const readLimiter = new TokenBucketRateLimiter("http-content-read");
 const writeLimiter = new TokenBucketRateLimiter("http-content-write");
 const viewLimiter = new TokenBucketRateLimiter("http-content-view");
+// Medium round 5 (SPK-B23): at most 3 re-shares of the same item per person per hour.
+const reshareSourceLimiter = new TokenBucketRateLimiter("http-content-reshare-source");
+const RESHARE_SOURCE_LIMIT = { max: 3, windowMs: 60 * 60 * 1000 };
+
+/**
+ * Medium round 5 (SPK-B23): shared re-share checks for POST /sparks and
+ * POST /vibes. Sends the error response itself and returns false when the
+ * re-share isn't allowed.
+ */
+async function guardReshareSource(
+  res: Response,
+  userId: string,
+  type: ReshareContentType | undefined,
+  id: string | undefined,
+): Promise<boolean> {
+  if (!type || !id) return true;
+  const check = await checkReshareSource(type, id, userId);
+  if (!check.ok) {
+    if (check.reason === "not_found") {
+      res.status(404).json({ success: false, error: "That content isn't available to re-share." });
+    } else {
+      res.status(403).json({ success: false, error: "Only public content can be re-shared." });
+    }
+    return false;
+  }
+  const allowed = await reshareSourceLimiter.consume(`${userId}:${type}:${id}`, RESHARE_SOURCE_LIMIT);
+  if (!allowed) {
+    res.status(429).json({ success: false, error: "You've re-shared this a few times already. Try again later." });
+    return false;
+  }
+  return true;
+}
 const READ_RATE_LIMIT = config.contentRateLimits.read;
 const WRITE_RATE_LIMIT = config.contentRateLimits.write;
 const VIEW_RATE_LIMIT = config.contentRateLimits.view;
@@ -287,7 +321,9 @@ contentRouter.post(
         return;
       }
 
-      const authorUserId = await resolveContentAuthor(contentType, contentId);
+      // Medium round 5 (SPK-B15): only someone who can see the item can
+      // count a view, so a hidden Spark answers the same as a missing one.
+      const authorUserId = await resolveVisibleContentAuthor(contentType, contentId, viewerUserId);
       if (authorUserId === null) {
         contentRequestsTotal.inc({ contentType, action: "view", outcome: "not_found" });
         res.status(404).json({ success: false, error: "Content not found." });
@@ -634,8 +670,47 @@ contentRouter.post("/sparks", requireJwtAuth, (req: Request, res: Response, next
       rateLimited(res, "spark", "create");
       return;
     }
+    const input = bodyParsed.data;
 
-    const spark = await createSpark(authorUserId, bodyParsed.data);
+    // Medium round 5 (SPK-B05): media must come from SkrimChat's own storage.
+    if (input.mediaUrl && !isAppMediaUrl(input.mediaUrl)) {
+      sendValidationError(res, "That photo or video isn't from SkrimChat's storage. Upload it again.");
+      return;
+    }
+
+    // Medium round 5 (SPK-B06): the collab partner must be a real, other
+    // person who hasn't blocked (or been blocked by) the author, and must
+    // be allowed to see the Spark.
+    if (input.collabPartnerUserId) {
+      const partner = input.collabPartnerUserId;
+      if (partner === authorUserId) {
+        sendValidationError(res, "You can't invite yourself to a collab.");
+        return;
+      }
+      const exists = await pool.query(`SELECT 1 FROM users WHERE user_id = $1`, [partner]);
+      if (exists.rowCount === 0 || (await areBlockedEitherDirection(authorUserId, partner))) {
+        res.status(404).json({ success: false, error: "We couldn't find that person." });
+        return;
+      }
+      if (input.visibility === "close_friends") {
+        const cf = await pool.query(`SELECT 1 FROM close_friends WHERE user_id = $1 AND friend_user_id = $2`, [authorUserId, partner]);
+        if (cf.rowCount === 0) {
+          sendValidationError(res, "Your collab partner needs to be on your Close Friends list for a Close Friends Spark.");
+          return;
+        }
+      }
+      if (input.visibility === "followers") {
+        const fol = await pool.query(`SELECT 1 FROM follows WHERE follower_id = $1 AND followee_id = $2`, [partner, authorUserId]);
+        if (fol.rowCount === 0) {
+          sendValidationError(res, "Your collab partner needs to follow you for a Followers-only Spark.");
+          return;
+        }
+      }
+    }
+
+    if (!(await guardReshareSource(res, authorUserId, input.resharedFromContentType, input.resharedFromContentId))) return;
+
+    const spark = await createSpark(authorUserId, input);
     logInfo("Spark created", { sparkId: spark.id, authorUserId, isCollab: spark.collabStatus !== null });
     logAudit("spark_created", { sparkId: spark.id, actorUserId: authorUserId }, true);
     contentRequestsTotal.inc({ contentType: "spark", action: "create", outcome: "success" });
@@ -1059,6 +1134,8 @@ contentRouter.post("/vibes", requireJwtAuth, (req: Request, res: Response, next:
       rateLimited(res, "vibe", "create");
       return;
     }
+
+    if (!(await guardReshareSource(res, authorUserId, bodyParsed.data.resharedFromContentType, bodyParsed.data.resharedFromContentId))) return;
 
     const vibe = await createVibe(authorUserId, bodyParsed.data);
     logInfo("Vibe created", { vibeId: vibe.id, authorUserId });

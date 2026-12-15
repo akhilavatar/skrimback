@@ -53,3 +53,33 @@ export async function resolveVisibleContentAuthor(
     }
   }
 }
+
+// -----------------------------------------------------------------------------
+// Medium round 5 (SPK-B23): re-sharing someone else's content as a new
+// Spark or Vibe. The source must be visible to the person re-sharing, and,
+// unless it's their own, open to everyone (a public account and, for a
+// Spark, "Everyone"), because a re-share is shown to the re-sharer's whole
+// audience. Otherwise a followers-only or close-friends item would leak to
+// people its author never chose.
+// -----------------------------------------------------------------------------
+
+export type ReshareSourceCheck =
+  | { ok: true; authorUserId: string }
+  | { ok: false; reason: "not_found" | "not_public" };
+
+export async function checkReshareSource(
+  contentType: InteractiveContentType,
+  contentId: string,
+  resharerUserId: string,
+): Promise<ReshareSourceCheck> {
+  const authorUserId = await resolveVisibleContentAuthor(contentType, contentId, resharerUserId);
+  if (!authorUserId) return { ok: false, reason: "not_found" };
+  if (authorUserId === resharerUserId) return { ok: true, authorUserId };
+  const priv = await pool.query<{ is_private: boolean }>(`SELECT is_private FROM users WHERE user_id = $1`, [authorUserId]);
+  if (priv.rows[0]?.is_private === true) return { ok: false, reason: "not_public" };
+  if (contentType === "spark") {
+    const vis = await pool.query<{ visibility: string }>(`SELECT visibility FROM sparks WHERE id = $1`, [contentId]);
+    if ((vis.rows[0]?.visibility ?? "everyone") !== "everyone") return { ok: false, reason: "not_public" };
+  }
+  return { ok: true, authorUserId };
+}
