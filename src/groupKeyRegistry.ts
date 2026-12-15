@@ -58,15 +58,10 @@ import {
 
 const httpRateLimiter = new TokenBucketRateLimiter("http-groupkeyregistry");
 
+/** Fix round 4 (SYS-B03): keyed on the signed-in user (auth runs first), never on X-Forwarded-For. */
 function getClientKey(req: Request): string {
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.length > 0) {
-    return forwarded.split(",")[0].trim();
-  }
-  if (Array.isArray(forwarded) && forwarded.length > 0) {
-    return forwarded[0];
-  }
-  return req.socket.remoteAddress || "anonymous";
+  if (req.authUser) return `user:${req.authUser.userId}`;
+  return `ip:${req.socket.remoteAddress || "anonymous"}`;
 }
 
 function rateLimiterMiddleware(req: Request, res: Response, next: NextFunction): void {
@@ -231,8 +226,8 @@ const groupKeyRegistryRouter = Router();
 
 groupKeyRegistryRouter.post(
   "/groups/:groupId/sender-keys",
-  rateLimiterMiddleware,
   requireJwtAuth,
+  rateLimiterMiddleware,
   (req: Request, res: Response, next: NextFunction) => {
     const groupIdResult = groupIdParamSchema.safeParse(req.params.groupId);
     if (!groupIdResult.success) {
@@ -277,8 +272,8 @@ groupKeyRegistryRouter.post(
 
 groupKeyRegistryRouter.get(
   "/groups/:groupId/sender-keys",
-  rateLimiterMiddleware,
   requireJwtAuth,
+  rateLimiterMiddleware,
   (req: Request, res: Response, next: NextFunction) => {
     const groupIdResult = groupIdParamSchema.safeParse(req.params.groupId);
     if (!groupIdResult.success) {
@@ -319,8 +314,8 @@ groupKeyRegistryRouter.get(
 
 groupKeyRegistryRouter.post(
   "/groups/:groupId/rekey",
-  rateLimiterMiddleware,
   requireJwtAuth,
+  rateLimiterMiddleware,
   (req: Request, res: Response, next: NextFunction) => {
     const groupIdResult = groupIdParamSchema.safeParse(req.params.groupId);
     if (!groupIdResult.success) {

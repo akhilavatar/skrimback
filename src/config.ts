@@ -1371,6 +1371,12 @@ const envSchema = z
     RATE_LIMIT_INBOX_WINDOW_MS: z.string().optional(),
     GROUP_MESSAGE_NOTIFY_COOLDOWN_SECONDS: z.string().optional(),
     RATE_LIMIT_KEY_LOOKUP_WINDOW_MS: z.string().optional(),
+    // Fix round 4 (SYS-B03, TRM-B01)
+    RATE_LIMIT_KEY_BUNDLE_PER_TARGET_MAX: z.string().optional(),
+    RATE_LIMIT_KEY_BUNDLE_PER_TARGET_WINDOW_MS: z.string().optional(),
+    MAX_STORED_ONE_TIME_PREKEYS: z.string().optional(),
+    RATE_LIMIT_SIGN_OUT_MAX: z.string().optional(),
+    RATE_LIMIT_SIGN_OUT_WINDOW_MS: z.string().optional(),
 
     // JWT / AWS Cognito
     COGNITO_REGION: z.string().min(1, "COGNITO_REGION is required"),
@@ -2154,6 +2160,12 @@ export interface AppConfig {
   rateLimitWindowMs: number;
   /** Group messages Part 2: GET /keys/bundle, GET /devices/:userId, POST /devices/lookup. */
   keyLookupRateLimit: RateLimitRule;
+  /** Fix round 4 (SYS-B03): GET /keys/bundle/:userId per (caller, target) pair, so one caller can't drain someone's one-time prekeys. */
+  keyBundlePerTargetRateLimit: RateLimitRule;
+  /** Fix round 4 (SYS-B03): most one-time prekeys a device may have stored at once. */
+  maxStoredOneTimePrekeys: number;
+  /** Fix round 4 (TRM-B01): POST /auth/sign-out. */
+  signOutRateLimit: RateLimitRule;
   /** Offline delivery (Part 3): the encrypted inbox. */
   inbox: { enabled: boolean; ttlDays: number; maxPerDevice: number; rateLimit: RateLimitRule; groupNotifyCooldownSeconds: number };
 
@@ -2497,6 +2509,9 @@ export const config: AppConfig = {
   rateLimitMaxRequests: parsePositiveInt(env.RATE_LIMIT_MAX_REQUESTS, 10),
   rateLimitWindowMs: parsePositiveInt(env.RATE_LIMIT_WINDOW_MS, 60_000),
   keyLookupRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_KEY_LOOKUP", 300, 60_000),
+  keyBundlePerTargetRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_KEY_BUNDLE_PER_TARGET", 30, 60_000),
+  maxStoredOneTimePrekeys: parsePositiveInt(env.MAX_STORED_ONE_TIME_PREKEYS, 500),
+  signOutRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_SIGN_OUT", 10, 60_000),
   inbox: {
     enabled: boolFromEnv(env.INBOX_ENABLED, true),
     ttlDays: parsePositiveInt(env.INBOX_TTL_DAYS, 30),

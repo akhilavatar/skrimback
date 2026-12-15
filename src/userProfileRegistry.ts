@@ -96,6 +96,7 @@ import {
 } from "./validators/userProfileSchemas.js";
 import {
   getOwnProfile,
+  getOwnAgeStatus,
   getProfileByUsername,
   upsertProfile,
   removeFollow,
@@ -160,10 +161,19 @@ userProfileRouter.get("/users/me", requireJwtAuth, (req: Request, res: Response,
       return;
     }
 
-    const [profile, counts] = await Promise.all([getOwnProfile(callerUserId), getFollowCounts(callerUserId)]);
+    const [profile, counts, ageStatus] = await Promise.all([
+      getOwnProfile(callerUserId),
+      getFollowCounts(callerUserId),
+      getOwnAgeStatus(callerUserId),
+    ]);
     userProfileRequestsTotal.inc({ action: "get_me", outcome: "success" });
     // Real follower/following counts, so the Identity screen never has to guess.
-    res.status(200).json({ success: true, profile: { ...profile, followerCount: counts.followerCount, followingCount: counts.followingCount } });
+    // Fix round 4 (JRN-B48): hasDateOfBirth / isMinor let every device show
+    // the right age notice without the date itself ever being sent back.
+    res.status(200).json({
+      success: true,
+      profile: { ...profile, followerCount: counts.followerCount, followingCount: counts.followingCount, ...ageStatus },
+    });
   })().catch(next);
 });
 
@@ -205,6 +215,16 @@ userProfileRouter.patch("/users/me", requireJwtAuth, (req: Request, res: Respons
     }
 
     const result = await upsertProfile(callerUserId, bodyParsed.data);
+    if (result.outcome === "dob_locked") {
+      userProfileRequestsTotal.inc({ action: "update_me", outcome: "dob_locked" });
+      logAudit("date_of_birth_change_refused", { actorUserId: callerUserId }, false);
+      res.status(409).json({
+        success: false,
+        code: "DOB_LOCKED",
+        error: "Your date of birth is already saved and can't be changed here. Contact support if it's wrong.",
+      });
+      return;
+    }
     if (result.outcome === "conflict") {
       userProfileRequestsTotal.inc({ action: "update_me", outcome: "conflict" });
       res.status(409).json({ success: false, error: `Username '${bodyParsed.data.username}' is already taken.` });
