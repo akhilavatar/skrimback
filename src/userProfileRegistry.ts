@@ -116,7 +116,7 @@ import { recordProfileView } from "./services/userStatsService.js";
 import { areBlockedEitherDirection, isPrivateAndLockedForViewer } from "./services/privacyService.js";
 import { getCognitoVerificationStatus } from "./services/cognitoAdminService.js";
 import { updateOrbitVerifiedFlag } from "./services/orbitService.js";
-import { listConversationPartnerUserIds } from "./services/conversationsService.js";
+import { listConversationPartnerUserIds, shareAnyConversation } from "./services/conversationsService.js";
 import { pushToUser } from "./redis/userNotify.js";
 import { userProfileRequestsTotal, followsRequestsTotal, profileViewsRecordedTotal } from "./metrics/definitions.js";
 
@@ -320,6 +320,14 @@ userProfileRouter.get("/users/:userId/mood", requireJwtAuth, (req: Request, res:
     if (userId !== callerUserId && (await areBlockedEitherDirection(callerUserId, userId))) {
       userProfileRequestsTotal.inc({ action: "get_mood", outcome: "forbidden" });
       res.status(403).json({ success: false, code: "USER_BLOCKED", error: "You cannot view this user's mood." });
+      return;
+    }
+
+    // Mood is only for people you chat with (the same people who get the
+    // live mood push), not for anyone who knows a userId.
+    if (userId !== callerUserId && !(await shareAnyConversation(callerUserId, userId))) {
+      userProfileRequestsTotal.inc({ action: "get_mood", outcome: "forbidden" });
+      res.status(403).json({ success: false, code: "NOT_A_CONTACT", error: "You can only see the mood of people you chat with." });
       return;
     }
 
