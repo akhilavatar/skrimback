@@ -36,6 +36,7 @@ import { z } from "zod";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
+import { logAudit } from "./logger.js";
 import { isAllowedMediaUrl, moderationMode } from "./services/loveModeration.js";
 import {
   COMPAT_QUESTIONS, VIBE_PICKS, LOVE_PROMPTS, INTENTS, INTENT_IDS,
@@ -141,6 +142,8 @@ loveRouter.get("/love/me", requireJwtAuth, route("read", async (_req, res, me) =
 loveRouter.post("/love/enable", requireJwtAuth, route("write", async (req, res, me) => {
   if (req.body?.consent !== true) return res.status(400).json({ success: false, error: "Please agree to the Love mode terms first." });
   await love.enableLove(me);
+  // Medium round 6 (ORB-B08): Love's important actions are audited like Orbit's.
+  logAudit("love_enabled", { actorUserId: me, consent: true }, true);
   res.json({ success: true, profile: await love.getMyProfile(me) });
 }));
 
@@ -154,6 +157,7 @@ loveRouter.put("/love/me", requireJwtAuth, route("write", async (req, res, me) =
 // Deleting your data is always allowed, even if you're no longer eligible.
 loveRouter.delete("/love/me", requireJwtAuth, route("write", async (_req, res, me) => {
   await love.deleteMyLoveData(me);
+  logAudit("love_data_deleted", { actorUserId: me }, true);
   res.json({ success: true });
 }, { adultsOnly: false }));
 
@@ -231,7 +235,9 @@ loveRouter.post("/love/likes", requireJwtAuth, route("write", async (req, res, m
     case "incomplete": return res.status(400).json({ success: false, error: "Finish your dating profile first.", missing: r.missing });
     case "limit": return res.status(429).json({ success: false, error: `You've used today's ${love.LIKES_PER_DAY} likes. Try again tomorrow.` });
     case "already": return res.json({ success: true, matched: false, already: true });
-    default: return res.json({ success: true, ...r });
+    default:
+      logAudit("love_like_sent", { actorUserId: me, toPublicId: parsed.data.publicId, matched: !!(r as { matched?: boolean }).matched }, true);
+      return res.json({ success: true, ...r });
   }
 }));
 
@@ -244,6 +250,7 @@ loveRouter.post("/love/passes", requireJwtAuth, route("write", async (req, res, 
   const parsed = z.object({ publicId }).safeParse(req.body);
   if (!parsed.success) return sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid request");
   if (!(await love.pass(me, parsed.data.publicId))) return notFound(res);
+  logAudit("love_pass", { actorUserId: me, publicId: parsed.data.publicId }, true);
   res.json({ success: true });
 }));
 
@@ -253,6 +260,7 @@ loveRouter.get("/love/matches", requireJwtAuth, route("read", async (_req, res, 
 
 loveRouter.delete("/love/matches/:id", requireJwtAuth, route("write", async (req, res, me) => {
   if (!UUID_RE.test(String(req.params.id)) || !(await love.unmatch(me, String(req.params.id)))) return notFound(res);
+  logAudit("love_unmatched", { actorUserId: me, matchId: String(req.params.id) }, true);
   res.json({ success: true });
 }, { adultsOnly: false }));
 
@@ -260,6 +268,7 @@ loveRouter.post("/love/report", requireJwtAuth, route("write", async (req, res, 
   const parsed = reportSchema.safeParse(req.body);
   if (!parsed.success) return sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid request");
   if (!(await love.reportFromLove(me, parsed.data.publicId, parsed.data.reason, parsed.data.details ?? null, !!parsed.data.block))) return notFound(res);
+  logAudit("love_report_created", { actorUserId: me, publicId: parsed.data.publicId, reason: parsed.data.reason, alsoBlocked: !!parsed.data.block }, true);
   res.json({ success: true });
 }, { adultsOnly: false }));
 
@@ -267,6 +276,7 @@ loveRouter.post("/love/block", requireJwtAuth, route("write", async (req, res, m
   const parsed = z.object({ publicId }).safeParse(req.body);
   if (!parsed.success) return sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid request");
   if (!(await love.blockFromLove(me, parsed.data.publicId))) return notFound(res);
+  logAudit("love_block_created", { actorUserId: me, publicId: parsed.data.publicId }, true);
   res.json({ success: true });
 }, { adultsOnly: false }));
 
@@ -277,6 +287,7 @@ loveRouter.post("/love/matches/:id/experiment", requireJwtAuth, route("write", a
   const r = await love.inviteExperiment(me, String(req.params.id));
   if (r === "not_found") return notFound(res);
   if (r === "exists") return res.status(409).json({ success: false, error: "You already have an Experiment going with this match." });
+  logAudit("love_experiment_invited", { actorUserId: me, matchId: String(req.params.id) }, true);
   res.status(201).json({ success: true, experiment: r });
 }));
 

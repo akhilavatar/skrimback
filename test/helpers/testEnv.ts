@@ -59,6 +59,7 @@ process.env.RATE_LIMIT_WS_HEARTBEAT_MAX = "300";
 process.env.RATE_LIMIT_WS_TASK_MAX = "300";
 process.env.RATE_LIMIT_WS_PRESENCE_MAX = "300";
 process.env.RATE_LIMIT_WS_CONNECT_MAX = "100000";
+process.env.RATE_LIMIT_WS_CONNECT_IP_MAX = "100000";
 process.env.WS_MAX_CONNECTIONS_PER_USER = "50";
 // The abuse-protection auto-disconnect (server.ts's registerRateLimitViolation)
 // terminates a connection after this many rate-limit violations — Part 2's

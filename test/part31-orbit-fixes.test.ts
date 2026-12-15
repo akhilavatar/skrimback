@@ -20,6 +20,12 @@ describe("Part 31 — Orbit fixes", () => {
   // Spread across a far-away area so no other test's Orbit users show up.
   const LAT = -33.9 + Math.random() * 0.01, LON = 151.2;
   const setup = async (u: string, nickname: string, gender: string) => {
+    // Medium round 6 (ORB-B23): Orbit needs a real 18+ date of birth on file.
+    await pool.query(
+      `INSERT INTO users (user_id, date_of_birth) VALUES ($1, current_date - interval '25 years')
+       ON CONFLICT (user_id) DO UPDATE SET date_of_birth = excluded.date_of_birth`,
+      [u],
+    );
     const p = await http("POST", "/presence/orbit/profile", u, { nickname, age: 25, gender, interests: ["Music"] });
     expect(p.status).toBeLessThan(300);
     pubIds[u] = p.j.profile.publicId;

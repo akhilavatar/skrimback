@@ -137,6 +137,7 @@ import {
   setSafetyMode,
   createBlock,
   removeBlock,
+  listOrbitBlocks,
   createReport,
   createRequest,
   listRequestsForClient,
@@ -252,6 +253,12 @@ orbitRouter.post("/presence/orbit/update", requireJwtAuth, (req: Request, res: R
       logAudit("orbit_presence_blocked_underage", { actorUserId: userId }, false);
       orbitRequestsTotal.inc({ action: "presence_update", outcome: "forbidden" });
       res.status(403).json({ success: false, error: "Orbit requires users to be 18 or older.", code: "UNDERAGE" });
+      return;
+    }
+    if (result.outcome === "needs_dob") {
+      // Medium round 6 (ORB-B23): Orbit needs a real date of birth on file.
+      orbitRequestsTotal.inc({ action: "presence_update", outcome: "forbidden" });
+      res.status(403).json({ success: false, error: "Add your date of birth to use Orbit.", code: "DOB_REQUIRED" });
       return;
     }
 
@@ -445,6 +452,22 @@ orbitRouter.post("/presence/orbit/block", requireJwtAuth, (req: Request, res: Re
   })().catch(next);
 });
 
+// Medium round 6 (ORB-B06): the blocked list lives on the server, so a new
+// device (or another account on the same phone) shows the right list.
+orbitRouter.get("/presence/orbit/blocks", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  (async () => {
+    const allowed = await blockLimiter.consume(userId, RL.block);
+    if (!allowed) {
+      rateLimited(res, "block_list");
+      return;
+    }
+    const blocks = await listOrbitBlocks(userId);
+    orbitRequestsTotal.inc({ action: "block_list", outcome: "success" });
+    res.status(200).json({ success: true, blocks });
+  })().catch(next);
+});
+
 orbitRouter.delete("/presence/orbit/block/:publicId", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
   const paramsParsed = publicIdParamSchema.safeParse(req.params);
   if (!paramsParsed.success) {
@@ -628,6 +651,18 @@ orbitRouter.post("/orbit/requests", requireJwtAuth, (req: Request, res: Response
       return;
     }
 
+    if (result.outcome === "underage" || result.outcome === "needs_dob") {
+      // Medium round 6 (ORB-B07/B23): the 18+ check covers icebreakers too.
+      orbitRequestsTotal.inc({ action: "request_create", outcome: "forbidden" });
+      if (result.outcome === "underage") {
+        logAudit("orbit_request_blocked_underage", { actorUserId: userId }, false);
+        res.status(403).json({ success: false, error: "Orbit requires users to be 18 or older.", code: "UNDERAGE" });
+      } else {
+        res.status(403).json({ success: false, error: "Add your date of birth to use Orbit.", code: "DOB_REQUIRED" });
+      }
+      return;
+    }
+
     if (result.outcome === "daily_limit") {
       orbitRequestsTotal.inc({ action: "request_create", outcome: "rate_limited" });
       res.status(429).json({
@@ -701,6 +736,12 @@ function handleRespondToRequest(newStatus: "accepted" | "declined") {
       if (result.outcome === "forbidden") {
         orbitRequestsTotal.inc({ action, outcome: "forbidden" });
         res.status(403).json({ success: false, error: "Only the recipient can respond to this request." });
+        return;
+      }
+      if (result.outcome === "underage") {
+        orbitRequestsTotal.inc({ action, outcome: "forbidden" });
+        logAudit("orbit_request_blocked_underage", { actorUserId: userId, requestId: id }, false);
+        res.status(403).json({ success: false, error: "Orbit requires users to be 18 or older.", code: "UNDERAGE" });
         return;
       }
       if (result.outcome === "conflict") {

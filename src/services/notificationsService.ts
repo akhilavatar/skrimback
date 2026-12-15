@@ -266,6 +266,7 @@ const TYPE_TO_PREFERENCE_FIELD: Partial<Record<string, keyof Omit<NotificationPr
   reaction: "reactionsEnabled",
   comment: "commentsEnabled",
   new_follower: "newFollowersEnabled",
+  follow_request_accepted: "newFollowersEnabled",
   new_message: "newMessagesEnabled",
   world_event: "worldEventsEnabled",
   world_announcement: "worldEventsEnabled",
@@ -320,6 +321,24 @@ export async function createNotification(input: CreateNotificationInput): Promis
     if (!preferences[preferenceField]) {
       return null;
     }
+  }
+
+  // Medium round 6 (SIG-B02): following and unfollowing over and over
+  // doesn't stack up "new follower" notices. One a day per person, and an
+  // older one is replaced rather than kept alongside.
+  if (input.type === "new_follower" && input.actorUserId != null) {
+    const recent = await pool.query(
+      `SELECT 1 FROM notifications
+        WHERE recipient_user_id = $1 AND actor_user_id = $2 AND type = 'new_follower'
+          AND created_at > now() - interval '24 hours'
+        LIMIT 1`,
+      [input.recipientUserId, input.actorUserId],
+    );
+    if ((recent.rowCount ?? 0) > 0) return null;
+    await pool.query(
+      `DELETE FROM notifications WHERE recipient_user_id = $1 AND actor_user_id = $2 AND type = 'new_follower'`,
+      [input.recipientUserId, input.actorUserId],
+    );
   }
 
   const result = await pool.query<NotificationDbRow>(

@@ -79,6 +79,7 @@
 // -----------------------------------------------------------------------------
 
 import { Router } from "express";
+import { pool } from "./db/pool.js";
 import type { NextFunction, Request, Response } from "express";
 import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
@@ -803,6 +804,21 @@ function respondToFollowRequestRoute(action: "approve" | "deny") {
           actorUserId: result.requesterId,
           type: "new_follower",
         });
+        // Medium round 6 (SIG-B10): the requester hears that they were accepted.
+        await createNotification({
+          recipientUserId: result.requesterId,
+          actorUserId: callerUserId,
+          type: "follow_request_accepted",
+        });
+      }
+      // Medium round 6 (SIG-B10): the request notice remembers how it was
+      // answered, so reloading doesn't bring the buttons back.
+      if (result.outcome === "approved" || result.outcome === "denied") {
+        await pool.query(
+          `UPDATE notifications SET metadata = metadata || jsonb_build_object('status', $3::text), read_at = COALESCE(read_at, now())
+            WHERE recipient_user_id = $1 AND type = 'follow_request' AND content_id = $2`,
+          [callerUserId, requestId, result.outcome],
+        );
       }
 
       logInfo(`Follow request ${action}d`, { requestId, callerUserId });

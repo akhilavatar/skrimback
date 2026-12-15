@@ -276,7 +276,8 @@ export async function mapUserIdsToPublicIds(userIds: string[]): Promise<Map<stri
 export type UpdatePresenceOutcome =
   | { outcome: "updated"; presence: OrbitPresenceSummary }
   | { outcome: "no_profile" }
-  | { outcome: "underage" };
+  | { outcome: "underage" }
+  | { outcome: "needs_dob" };
 
 export interface OrbitPresenceSummary {
   userId: string;
@@ -299,6 +300,22 @@ export interface OrbitPresenceSummary {
  * `updatePresence`, for why that's the correct, documented fallback rather
  * than a block.
  */
+/**
+ * Medium round 6 (ORB-B07/B23): Orbit's age status from the real date of
+ * birth on file. "no_dob" means nothing is on file, so the app must ask for
+ * it before Orbit can be used.
+ */
+export async function orbitAgeStatus(userId: string): Promise<"ok" | "underage" | "no_dob"> {
+  const result = await pool.query<{ computed_age: number | null }>(
+    `SELECT EXTRACT(YEAR FROM age(current_date, date_of_birth))::int AS computed_age
+     FROM users WHERE user_id = $1`,
+    [userId],
+  );
+  const age = result.rows[0]?.computed_age;
+  if (age === null || age === undefined) return "no_dob";
+  return age < MIN_ORBIT_AGE ? "underage" : "ok";
+}
+
 async function isCallerUnderage(userId: string): Promise<boolean> {
   const result = await pool.query<{ computed_age: number }>(
     `SELECT EXTRACT(YEAR FROM age(current_date, date_of_birth))::int AS computed_age
@@ -358,9 +375,10 @@ export async function updatePresence(
     ageMax?: number | null;
   },
 ): Promise<UpdatePresenceOutcome> {
-  if (await isCallerUnderage(userId)) {
-    return { outcome: "underage" };
-  }
+  const ageStatus = await orbitAgeStatus(userId);
+  if (ageStatus === "underage") return { outcome: "underage" };
+  // Medium round 6 (ORB-B23): Orbit needs a real date of birth on file.
+  if (ageStatus === "no_dob") return { outcome: "needs_dob" };
 
   const geohashCell = encodeGeohash(input.lat, input.lon, DEFAULT_GEOHASH_PRECISION);
   const durationMs = DURATION_MS[input.duration];
@@ -414,17 +432,20 @@ export interface OrbitPreferences {
   radiusKm: number;
   ageMin: number | null;
   ageMax: number | null;
+  /** Medium round 6 (ORB-B19): read back so a new device doesn't reset them. Only on GET. */
+  mood?: OrbitMood | null;
+  expiresAt?: string | null;
 }
 
 /** Returns the caller's stored preferences, or the documented defaults (radiusKm: DEFAULT_DISCOVERY_RADIUS_KM, no age filter) if they have no presence row yet — mirrors this file's `defaultProfile`-style "sensible default, nothing persisted" convention. */
 export async function getPreferences(userId: string): Promise<OrbitPreferences> {
-  const result = await pool.query<{ discovery_radius_km: number; age_filter_min: number | null; age_filter_max: number | null }>(
-    "SELECT discovery_radius_km, age_filter_min, age_filter_max FROM orbit_presence WHERE user_id = $1",
+  const result = await pool.query<{ discovery_radius_km: number; age_filter_min: number | null; age_filter_max: number | null; mood: OrbitMood; expires_at: string | null }>(
+    "SELECT discovery_radius_km, age_filter_min, age_filter_max, mood, expires_at FROM orbit_presence WHERE user_id = $1",
     [userId],
   );
   const row = result.rows[0];
-  if (!row) return { radiusKm: DEFAULT_DISCOVERY_RADIUS_KM, ageMin: null, ageMax: null };
-  return { radiusKm: row.discovery_radius_km, ageMin: row.age_filter_min, ageMax: row.age_filter_max };
+  if (!row) return { radiusKm: DEFAULT_DISCOVERY_RADIUS_KM, ageMin: null, ageMax: null, mood: null, expiresAt: null };
+  return { radiusKm: row.discovery_radius_km, ageMin: row.age_filter_min, ageMax: row.age_filter_max, mood: row.mood, expiresAt: row.expires_at };
 }
 
 export type UpdatePreferencesOutcome = { outcome: "updated"; preferences: OrbitPreferences } | { outcome: "no_presence" };
@@ -506,6 +527,18 @@ export async function createBlock(blockerUserId: string, blockedUserId: string):
         AND ((from_user_id = $1 AND to_user_id = $2) OR (from_user_id = $2 AND to_user_id = $1))`,
     [blockerUserId, blockedUserId],
   );
+}
+
+/** Medium round 6 (ORB-B06): the people this user blocked in Orbit, by their Orbit identity only. */
+export async function listOrbitBlocks(blockerUserId: string): Promise<Array<{ publicId: string; nickname: string; avatar: string | null }>> {
+  const result = await pool.query<{ public_id: string; nickname: string; avatar: string | null }>(
+    `SELECT p.public_id, p.nickname, p.avatar
+       FROM orbit_blocks b JOIN orbit_profiles p ON p.user_id = b.blocked_user_id
+      WHERE b.blocker_user_id = $1
+      ORDER BY b.created_at DESC NULLS LAST`,
+    [blockerUserId],
+  );
+  return result.rows.map((r) => ({ publicId: r.public_id, nickname: r.nickname, avatar: r.avatar }));
 }
 
 export async function removeBlock(blockerUserId: string, blockedUserId: string): Promise<boolean> {
@@ -691,6 +724,8 @@ export type CreateRequestOutcome =
   | { outcome: "blocked" }
   | { outcome: "nobody_first_blocked" }
   | { outcome: "daily_limit" }
+  | { outcome: "underage" }
+  | { outcome: "needs_dob" }
   | { outcome: "created"; request: PublicOrbitRequestView };
 
 /**
@@ -749,6 +784,10 @@ export async function createRequest(
 ): Promise<CreateRequestOutcome> {
   const senderProfile = await getProfile(fromUserId);
   if (!senderProfile) return { outcome: "sender_no_profile" };
+  // Medium round 6 (ORB-B07/B23): the 18+ check applies to icebreakers too.
+  const senderAge = await orbitAgeStatus(fromUserId);
+  if (senderAge === "underage") return { outcome: "underage" };
+  if (senderAge === "no_dob") return { outcome: "needs_dob" };
 
   const toUserId = await resolvePublicId(toPublicId);
   if (!toUserId) return { outcome: "invalid_target" };
@@ -910,6 +949,7 @@ export type RespondToRequestOutcome =
   | { outcome: "not_found" }
   | { outcome: "forbidden" }
   | { outcome: "conflict"; status: OrbitRequestStatus }
+  | { outcome: "underage" }
   | { outcome: "success"; request: PublicOrbitRequestView };
 
 /**
@@ -936,6 +976,8 @@ export async function respondToRequest(
   const row = existing.rows[0];
   if (!row) return { outcome: "not_found" };
   if (row.to_user_id !== userId) return { outcome: "forbidden" };
+  // Medium round 6 (ORB-B07): an underage account can't accept.
+  if (newStatus === "accepted" && (await isCallerUnderage(userId))) return { outcome: "underage" };
   // Fix round 2 (ORB-B04): no accepting a request from someone you're blocked with.
   if (newStatus === "accepted") {
     const from = (await pool.query<{ from_user_id: string }>("SELECT from_user_id FROM orbit_requests WHERE id = $1", [requestId])).rows[0];
@@ -989,6 +1031,8 @@ export async function revealRequest(userId: string, requestId: string): Promise<
   if (!isParty || row.status !== "accepted") {
     return { outcome: "forbidden" };
   }
+  // Medium round 6 (ORB-B07): no reveal for (or to) an underage account.
+  if ((await isCallerUnderage(row.fromUserId)) || (await isCallerUnderage(row.toUserId))) return { outcome: "forbidden" };
   // Fix round 2 (ORB-B04): a block after matching hides the real identity again.
   if (await arePairBlocked(row.fromUserId, row.toUserId)) return { outcome: "forbidden" };
 
@@ -1186,6 +1230,10 @@ export async function findNearby(requesterId: string): Promise<FindNearbyOutcome
        -- hidden from everyone who isn't a woman.
        AND (COALESCE(sf.safety_mode, 'off') != 'women_only' OR $7 = 'female')
        AND ($3 != 'verified_only' OR pr.verified = true)
+       -- Medium round 6 (ORB-B07): only people with a real 18+ date of
+       -- birth on file are ever shown, filter or no filter.
+       AND u.date_of_birth IS NOT NULL
+       AND EXTRACT(YEAR FROM age(current_date, u.date_of_birth))::int >= 18
        AND (
          ($5::smallint IS NULL AND $6::smallint IS NULL)
          OR (

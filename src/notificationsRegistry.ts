@@ -47,7 +47,7 @@ import type { NextFunction, Request, Response } from "express";
 import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
-import { logInfo, logWarn } from "./logger.js";
+import { logInfo, logWarn, logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import {
   notificationIdParamSchema,
@@ -172,14 +172,18 @@ notificationsRouter.post("/notifications/read-all", requireJwtAuth, (req: Reques
   })().catch(next);
 });
 
+// Medium round 6 (SIG-B09): deletes use the write limit, a checked id and
+// an audit record (clearing everything can't be undone).
 notificationsRouter.delete("/notifications/:id", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
-  const id = String(req.params.id ?? "");
-  if (!/^[0-9a-f-]{36}$/i.test(id)) { sendValidationError(res, "Invalid notification id"); return; }
+  const paramsParsed = notificationIdParamSchema.safeParse({ notificationId: req.params.id });
+  if (!paramsParsed.success) { sendValidationError(res, "Invalid notification id"); return; }
+  const id = paramsParsed.data.notificationId;
   const callerUserId = req.authUser!.userId;
   (async () => {
-    if (!(await readLimiter.consume(callerUserId, READ_RATE_LIMIT))) { rateLimited(res, "delete"); return; }
+    if (!(await writeLimiter.consume(callerUserId, WRITE_RATE_LIMIT))) { rateLimited(res, "delete"); return; }
     const ok = await deleteNotification(callerUserId, id);
     if (!ok) { res.status(404).json({ success: false, error: "Notification not found." }); return; }
+    logAudit("notification_deleted", { actorUserId: callerUserId, notificationId: id }, true);
     res.status(200).json({ success: true });
   })().catch(next);
 });
@@ -187,8 +191,10 @@ notificationsRouter.delete("/notifications/:id", requireJwtAuth, (req: Request, 
 notificationsRouter.delete("/notifications", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
   const callerUserId = req.authUser!.userId;
   (async () => {
-    if (!(await readLimiter.consume(callerUserId, READ_RATE_LIMIT))) { rateLimited(res, "clear"); return; }
-    res.status(200).json({ success: true, deleted: await clearNotifications(callerUserId) });
+    if (!(await writeLimiter.consume(callerUserId, WRITE_RATE_LIMIT))) { rateLimited(res, "clear"); return; }
+    const deleted = await clearNotifications(callerUserId);
+    logAudit("notifications_cleared", { actorUserId: callerUserId, deleted }, true);
+    res.status(200).json({ success: true, deleted });
   })().catch(next);
 });
 

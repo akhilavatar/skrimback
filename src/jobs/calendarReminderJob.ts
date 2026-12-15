@@ -97,6 +97,11 @@ export async function runDailyReminderCheck(now: Date = new Date(), opts: { igno
       });
       remindersFired += 1;
     } catch (err: unknown) {
+      // Medium round 6 (CAL-B03): if sending failed, give the claim back so
+      // the next hourly run tries again instead of losing the reminder.
+      await pool
+        .query(`DELETE FROM calendar_reminders_sent WHERE event_id = $1 AND occurrence_date = $2 AND kind = $3`, [row.id, occurrence, kind])
+        .catch(() => {});
       logError("Failed to fire calendar reminder notification", {
         calendarEventId: row.id,
         ownerUserId: row.owner_user_id,
