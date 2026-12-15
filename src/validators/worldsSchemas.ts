@@ -35,7 +35,12 @@ export const createWorldSchema = z.object({
   memberRules: z.array(z.string().regex(RULE_RE)).max(MAX_RULES).optional(),
   adminRules: z.array(z.string().regex(RULE_RE)).max(MAX_RULES).optional(),
   channelMode: z.enum(["open", "announcement"]).optional(),
-});
+})
+  // Medium round 7 (WLD-B17): a paid World needs a price, or nobody could join it.
+  .refine((w) => !w.isPaid || (w.pricePaise ?? 0) > 0, {
+    message: "Set a price for a paid World.",
+    path: ["pricePaise"],
+  });
 
 export const joinWorldSchema = z.object({
   worldId: z.string().regex(WORLD_ID_RE, "worldId contains invalid characters or is too long"),

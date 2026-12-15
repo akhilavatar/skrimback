@@ -112,6 +112,10 @@ worldVoiceRouter.post("/worlds/:worldId/voice-rooms", requireJwtAuth, (req: Requ
         worldVoiceRequestsTotal.inc({ action: "start", outcome: "conflict" });
         res.status(409).json({ success: false, error: "This world's voice room is currently locked." });
         return;
+      case "removed":
+        worldVoiceRequestsTotal.inc({ action: "start", outcome: "forbidden" });
+        res.status(403).json({ success: false, code: "REMOVED_FROM_ROOM", error: "The host removed you from this voice room." });
+        return;
       case "unavailable":
         worldVoiceRequestsTotal.inc({ action: "start", outcome: "unavailable" });
         res.status(503).json({ success: false, error: "Voice rooms are not available in this environment." });
@@ -173,6 +177,7 @@ worldVoiceRouter.get(
             session: result.session,
             participantCount: result.participantCount,
             myRole: result.myRole,
+            participants: result.participants,
           });
           return;
       }
@@ -210,6 +215,10 @@ worldVoiceRouter.post("/voice-rooms/:sessionId/join", requireJwtAuth, (req: Requ
       case "locked":
         worldVoiceRequestsTotal.inc({ action: "join", outcome: "conflict" });
         res.status(409).json({ success: false, error: "This voice room is currently locked." });
+        return;
+      case "removed":
+        worldVoiceRequestsTotal.inc({ action: "join", outcome: "forbidden" });
+        res.status(403).json({ success: false, code: "REMOVED_FROM_ROOM", error: "The host removed you from this voice room." });
         return;
       case "unavailable":
         worldVoiceRequestsTotal.inc({ action: "join", outcome: "unavailable" });

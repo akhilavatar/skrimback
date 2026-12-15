@@ -151,6 +151,7 @@ import { areBlockedEitherDirection } from "./privacyService.js";
 import { isAcceptedStreamHost } from "./streamAuthorizationService.js";
 import { isWorldManager } from "./worldsService.js";
 import { isLocked as isVoiceRoomLocked } from "../redis/voiceRoomState.js";
+import { wasRemovedFromRoom } from "../redis/roomModeration.js";
 import { config } from "../config.js";
 import { isGroupMember } from "./groupsService.js";
 
@@ -551,9 +552,11 @@ export class PostgresRoomAuthorizationService implements RoomAuthorizationServic
    * so that REST layer reuses this exact logic rather than re-deriving its
    * own membership/lock/provisioning check.
    */
-  private async checkWorldVoiceRoomAccess(roomId: string, worldId: string, userId: string): Promise<"ok" | "not_member" | "locked"> {
+  private async checkWorldVoiceRoomAccess(roomId: string, worldId: string, userId: string): Promise<"ok" | "not_member" | "locked" | "removed"> {
     const isMember = await pool.query("SELECT 1 FROM world_members WHERE world_id = $1 AND user_id = $2", [worldId, userId]);
     if ((isMember.rowCount ?? 0) === 0) return "not_member";
+    // Medium round 7 (WLD-B33): someone the host removed can't rejoin right away.
+    if (await wasRemovedFromRoom(roomId, userId)) return "removed";
 
     if (await isVoiceRoomLocked(roomId)) return "locked";
 
@@ -568,7 +571,7 @@ export class PostgresRoomAuthorizationService implements RoomAuthorizationServic
    * never need to import/re-derive that convention independently. See
    * `checkWorldVoiceRoomAccess` above for what this actually checks.
    */
-  async checkWorldVoiceRoomAccessForRest(worldId: string, userId: string): Promise<"ok" | "not_member" | "locked"> {
+  async checkWorldVoiceRoomAccessForRest(worldId: string, userId: string): Promise<"ok" | "not_member" | "locked" | "removed"> {
     return this.checkWorldVoiceRoomAccess(worldVoiceRoomId(worldId), worldId, userId);
   }
 
