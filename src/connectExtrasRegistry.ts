@@ -7,6 +7,8 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { conversationIdParamSchema } from "./validators/conversationSchemas.js";
+import { isAppMediaUrl } from "./services/mediaUrl.js";
+import { logAudit } from "./logger.js";
 import {
   getOnlineStatus, getShowOnlineStatus, setShowOnlineStatus, setChatPrefs, getChatPrefs,
   getInviteLink, previewInvite, joinByInvite, createVibeStory, deleteMyVibeStory, listVibeStories,
@@ -109,7 +111,7 @@ const storySchema = z.object({
   mood: z.string().max(40).optional(),
   emoji: z.string().max(16).optional(),
   color: z.string().max(40).optional(),
-  imageUrl: z.string().max(2048).regex(/^https:\/\//).optional(),
+  imageUrl: z.string().max(2048).refine(isAppMediaUrl, { message: "Photo must be uploaded through the app" }).optional(),
 }).strict();
 connectExtrasRouter.get("/vibe-stories", requireJwtAuth, route(false, async (_req, res, userId) => {
   res.json({ success: true, stories: await listVibeStories(userId) });
@@ -117,10 +119,13 @@ connectExtrasRouter.get("/vibe-stories", requireJwtAuth, route(false, async (_re
 connectExtrasRouter.post("/vibe-stories", requireJwtAuth, route(true, async (req, res, userId) => {
   const b = storySchema.safeParse(req.body);
   if (!b.success || (!b.data.text && !b.data.imageUrl && !b.data.emoji)) { sendValidationError(res, "Add some text, an emoji or a photo."); return; }
-  res.status(201).json({ success: true, story: await createVibeStory(userId, b.data) });
+  const story = await createVibeStory(userId, b.data);
+  logAudit("vibe_story_created", { actorUserId: userId, hasImage: Boolean(b.data.imageUrl) }, true);
+  res.status(201).json({ success: true, story });
 }));
 connectExtrasRouter.delete("/vibe-stories/me", requireJwtAuth, route(true, async (_req, res, userId) => {
   await deleteMyVibeStory(userId);
+  logAudit("vibe_story_deleted", { actorUserId: userId }, true);
   res.json({ success: true });
 }));
 

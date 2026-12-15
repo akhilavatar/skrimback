@@ -101,6 +101,13 @@ export interface ConversationSummary {
   /** The caller's own chat settings. */
   muted: boolean;
   pinned: boolean;
+  /**
+   * Fix (CON-B04): for a 1:1 that started from an accepted message request,
+   * the short hello that came with it (sent in plain text before the chat
+   * existed) and who sent it, so both sides see it at the top of the chat
+   * instead of an empty thread. Null otherwise.
+   */
+  requestIntro?: { fromUserId: string; text: string } | null;
 }
 
 interface ParticipantDbRow {
@@ -149,7 +156,32 @@ async function fetchParticipants(conversationIds: string[], excludeUserId: strin
   return byConversation;
 }
 
-function mapConversationRow(row: ConversationDbRow, participants: ConversationParticipant[]): ConversationSummary {
+/** Fix (CON-B04): the accepted request's hello for each 1:1 conversation, keyed by conversation id. */
+async function fetchRequestIntros(rows: ConversationDbRow[], participants: Map<string, ConversationParticipant[]>, userId: string): Promise<Map<string, { fromUserId: string; text: string }>> {
+  const out = new Map<string, { fromUserId: string; text: string }>();
+  const peerToConversation = new Map<string, string>();
+  for (const row of rows) {
+    if (row.is_group) continue;
+    const peer = participants.get(row.conversation_id)?.[0]?.userId;
+    if (peer) peerToConversation.set(peer, row.conversation_id);
+  }
+  if (peerToConversation.size === 0) return out;
+  const peers = Array.from(peerToConversation.keys());
+  const result = await pool.query<{ requester_id: string; recipient_id: string; intro_text: string }>(
+    `SELECT requester_id, recipient_id, intro_text FROM message_requests
+      WHERE status = 'accepted' AND intro_text IS NOT NULL AND intro_text <> ''
+        AND ((requester_id = $1 AND recipient_id = ANY($2::text[])) OR (recipient_id = $1 AND requester_id = ANY($2::text[])))`,
+    [userId, peers],
+  );
+  for (const r of result.rows) {
+    const peer = r.requester_id === userId ? r.recipient_id : r.requester_id;
+    const conversationId = peerToConversation.get(peer);
+    if (conversationId) out.set(conversationId, { fromUserId: r.requester_id, text: r.intro_text });
+  }
+  return out;
+}
+
+function mapConversationRow(row: ConversationDbRow, participants: ConversationParticipant[], requestIntro?: { fromUserId: string; text: string } | null): ConversationSummary {
   return {
     conversationId: row.conversation_id,
     isGroup: row.is_group,
@@ -161,6 +193,7 @@ function mapConversationRow(row: ConversationDbRow, participants: ConversationPa
     participants,
     muted: !!row.muted,
     pinned: !!row.pinned,
+    requestIntro: requestIntro ?? null,
   };
 }
 
@@ -183,7 +216,8 @@ export async function listConversationsForUser(userId: string): Promise<Conversa
     result.rows.map((row) => row.conversation_id),
     userId,
   );
-  return result.rows.map((row) => mapConversationRow(row, participantsByConversation.get(row.conversation_id) ?? []));
+  const intros = await fetchRequestIntros(result.rows, participantsByConversation, userId);
+  return result.rows.map((row) => mapConversationRow(row, participantsByConversation.get(row.conversation_id) ?? [], intros.get(row.conversation_id)));
 }
 
 /** Single-conversation read, membership-gated (the INNER JOIN on conversation_members means a caller who isn't a member gets `undefined`, same "can't see what you're not part of" posture as every other room/world/group read in this repo) — used to build the response after create/accept, and could back a future GET /conversations/:id. */
@@ -198,7 +232,8 @@ export async function getConversationSummary(conversationId: string, callerId: s
   const row = result.rows[0];
   if (!row) return undefined;
   const participantsByConversation = await fetchParticipants([conversationId], callerId);
-  return mapConversationRow(row, participantsByConversation.get(conversationId) ?? []);
+  const intros = await fetchRequestIntros([row], participantsByConversation, callerId);
+  return mapConversationRow(row, participantsByConversation.get(conversationId) ?? [], intros.get(conversationId));
 }
 
 // -----------------------------------------------------------------------------
@@ -217,7 +252,9 @@ async function insertConversationWithMembers(conversationId: string, isGroup: bo
     ]);
     for (const userId of memberUserIds) {
       await client.query(
-        `INSERT INTO conversation_members (conversation_id, user_id) VALUES ($1, $2) ON CONFLICT (conversation_id, user_id) DO NOTHING`,
+        // Fix (CON-B05): a member joins having read everything so far — a
+        // brand-new chat or group has nothing unread yet.
+        `INSERT INTO conversation_members (conversation_id, user_id, last_read_at) VALUES ($1, $2, now()) ON CONFLICT (conversation_id, user_id) DO NOTHING`,
         [conversationId, userId],
       );
     }
@@ -354,6 +391,9 @@ function mapMessageRequest(row: MessageRequestDbRow): MessageRequestRow {
   };
 }
 
+/** Fix (CON-B09): how long a declined sender must wait before a new request reaches the same person. */
+export const MESSAGE_REQUEST_DECLINE_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
+
 export type CreateMessageRequestOutcome =
   | { outcome: "pending"; request: MessageRequestRow }
   | { outcome: "already_accepted"; request: MessageRequestRow }
@@ -387,6 +427,19 @@ export async function createMessageRequest(requesterId: string, recipientId: str
   const followStatus = await getFollowStatus(requesterId, recipientId);
   if (followStatus.isFollowing && followStatus.isFollowedBy) {
     return { outcome: "already_mutual_follow" };
+  }
+
+  // Fix (CON-B09): after a decline, the same sender can't re-open the
+  // request (or notify the recipient again) until the cooldown ends. The
+  // sender is told nothing new — same as before — so a decline stays private.
+  const prior = await pool.query<MessageRequestDbRow>(
+    `SELECT * FROM message_requests WHERE requester_id = $1 AND recipient_id = $2`,
+    [requesterId, recipientId],
+  );
+  const priorRow = prior.rows[0];
+  if (priorRow && priorRow.status === "declined" && priorRow.responded_at
+      && Date.now() - new Date(priorRow.responded_at).getTime() < MESSAGE_REQUEST_DECLINE_COOLDOWN_MS) {
+    return { outcome: "pending", request: { ...mapMessageRequest(priorRow), status: "pending" } };
   }
 
   const result = await pool.query<MessageRequestDbRow>(
@@ -439,6 +492,12 @@ export async function listIncomingMessageRequests(recipientId: string): Promise<
      FROM message_requests mr
      LEFT JOIN users u ON u.user_id = mr.requester_id
      WHERE mr.recipient_id = $1 AND mr.status = 'pending'
+       -- Fix (CON-B09): requests from someone you blocked (or who blocked you) are not listed.
+       AND NOT EXISTS (
+         SELECT 1 FROM blocked_users b
+          WHERE (b.blocker_id = mr.recipient_id AND b.blocked_id = mr.requester_id)
+             OR (b.blocker_id = mr.requester_id AND b.blocked_id = mr.recipient_id)
+       )
      ORDER BY mr.created_at DESC`,
     [recipientId],
   );
@@ -523,10 +582,26 @@ export async function listConversationPartnerUserIds(userId: string): Promise<st
      FROM conversation_members cm1
      JOIN conversation_members cm2 ON cm2.conversation_id = cm1.conversation_id AND cm2.user_id <> cm1.user_id
      WHERE cm1.user_id = $1
+       AND NOT EXISTS (
+         SELECT 1 FROM blocked_users b
+         WHERE (b.blocker_id = $1 AND b.blocked_id = cm2.user_id)
+            OR (b.blocker_id = cm2.user_id AND b.blocked_id = $1)
+       )
      LIMIT $2`,
     [userId, MAX_MOOD_BROADCAST_RECIPIENTS],
   );
   return result.rows.map((r) => r.user_id);
+}
+
+/** True when the two users are both members of at least one conversation (1:1 or group). */
+export async function shareAnyConversation(userA: string, userB: string): Promise<boolean> {
+  const result = await pool.query(
+    `SELECT 1 FROM conversation_members cm1
+     JOIN conversation_members cm2 ON cm2.conversation_id = cm1.conversation_id
+     WHERE cm1.user_id = $1 AND cm2.user_id = $2 LIMIT 1`,
+    [userA, userB],
+  );
+  return (result.rowCount ?? 0) > 0;
 }
 
 export type ConversationMembershipCheck = "member" | "not_found" | "forbidden";
