@@ -1016,7 +1016,7 @@ export async function respondToRequest(
 export type RevealRequestOutcome =
   | { outcome: "not_found" }
   | { outcome: "forbidden" }
-  | { outcome: "success"; revealedUserId: string; request: PublicOrbitRequestView };
+  | { outcome: "success"; revealedUserId: string; revealedUsername: string | null; request: PublicOrbitRequestView };
 
 export async function revealRequest(userId: string, requestId: string): Promise<RevealRequestOutcome> {
   const result = await pool.query<OrbitRequestDbRow>(
@@ -1039,7 +1039,10 @@ export async function revealRequest(userId: string, requestId: string): Promise<
   const revealedUserId = row.fromUserId === userId ? row.toUserId : row.fromUserId;
   const view = await toPublicRequestView(row, userId);
   if (!view) return { outcome: "not_found" };
-  return { outcome: "success", revealedUserId, request: view };
+  // Medium round 12 (JRN-B25): both people agreed to reveal, so the username
+  // comes too; the chat header can then open their profile.
+  const u = await pool.query<{ username: string | null }>("SELECT username FROM users WHERE user_id = $1", [revealedUserId]);
+  return { outcome: "success", revealedUserId, revealedUsername: u.rows[0]?.username ?? null, request: view };
 }
 
 // -----------------------------------------------------------------------------

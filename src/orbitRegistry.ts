@@ -802,7 +802,7 @@ orbitRouter.post("/orbit/requests/:id/reveal", requireJwtAuth, (req: Request, re
     logInfo("Orbit request revealed", { userId, requestId: id });
     logAudit("orbit_request_revealed", { actorUserId: userId, requestId: id }, true);
     orbitRequestsTotal.inc({ action: "request_reveal", outcome: "success" });
-    res.status(200).json({ success: true, revealedUserId: result.revealedUserId, request: result.request });
+    res.status(200).json({ success: true, revealedUserId: result.revealedUserId, revealedUsername: result.revealedUsername, request: result.request });
   })().catch(next);
 });
 

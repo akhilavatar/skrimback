@@ -332,10 +332,15 @@ async function upsertDevice(
   deviceName: string,
   deviceType: string,
   platform: string,
-): Promise<{ owned: boolean; isNew: boolean }> {
+  tokenIssuedAtSec: number,
+): Promise<{ owned: boolean; isNew: boolean; revoked: boolean }> {
   // Medium round 11: a device id that already belongs to another account is
   // not taken over (owned: false). isNew is true for a first registration or
   // a device coming back after it was revoked (SET-B18).
+  // Medium round 12 (JRN-B50): a revoked device comes back only with a sign-in
+  // made AFTER the revoke. A token from before the revoke can't un-revoke it.
+  // (A revoked row's last_seen_at is the moment it was revoked: nothing else
+  // writes to revoked rows.)
   const result = await pool.query<{ inserted: boolean; was_active: boolean | null }>(
     `WITH prev AS (SELECT status FROM devices WHERE device_id = $1 AND user_id = $2)
      INSERT INTO devices (device_id, user_id, device_name, device_type, platform, registered_at, last_seen_at, status)
@@ -347,12 +352,17 @@ async function upsertDevice(
        last_seen_at = now(),
        status = 'active'
      WHERE devices.user_id = EXCLUDED.user_id
+       AND NOT (devices.status = 'revoked' AND devices.last_seen_at >= to_timestamp($6))
      RETURNING (xmax = 0) AS inserted, (SELECT status = 'active' FROM prev) AS was_active`,
-    [deviceId, userId, deviceName, deviceType, platform],
+    [deviceId, userId, deviceName, deviceType, platform, Number.isFinite(tokenIssuedAtSec) ? tokenIssuedAtSec : 0],
   );
   const row = result.rows[0];
-  if (!row) return { owned: false, isNew: false };
-  return { owned: true, isNew: row.inserted || row.was_active === false };
+  if (!row) {
+    const owner = await pool.query<{ user_id: string }>(`SELECT user_id FROM devices WHERE device_id = $1`, [deviceId]);
+    const mine = owner.rows[0]?.user_id === userId;
+    return { owned: mine, isNew: false, revoked: mine };
+  }
+  return { owned: true, isNew: row.inserted || row.was_active === false, revoked: false };
 }
 
 /** SET-B18: tell the account's other devices about a new sign-in. */
@@ -855,7 +865,12 @@ keyRegistryRouter.post(
     }
 
     (async () => {
-      const device = await upsertDevice(userId, deviceId, deviceName, deviceType, platform);
+      const device = await upsertDevice(userId, deviceId, deviceName, deviceType, platform, Number(req.authUser!.claims.iat));
+      if (device.revoked) {
+        logWarn("devices/register revoked device with an older sign-in", { userId, deviceId });
+        res.status(403).json({ success: false, code: "DEVICE_REVOKED", error: "This device was signed out. Please sign in again." });
+        return;
+      }
       if (!device.owned) {
         logWarn("devices/register device id belongs to another account", { userId, deviceId });
         res.status(409).json({ success: false, code: "DEVICE_ID_TAKEN", error: "This device id is already in use. Please reinstall or clear app data." });

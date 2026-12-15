@@ -444,17 +444,22 @@ export async function followOrRequestFollow(followerId: string, targetUserId: st
     return { outcome: "followed", isNew: true };
   }
 
-  const result = await pool.query<FollowRequestDbRow>(
+  const result = await pool.query<FollowRequestDbRow & { old_status: string | null }>(
     `INSERT INTO follow_requests (requester_id, target_id, status)
      VALUES ($1, $2, 'pending')
      ON CONFLICT (requester_id, target_id) DO UPDATE SET
-       status = CASE WHEN follow_requests.status = 'denied' THEN 'pending' ELSE follow_requests.status END,
-       responded_at = CASE WHEN follow_requests.status = 'denied' THEN NULL ELSE follow_requests.responded_at END
-     RETURNING id, requester_id, target_id, status, created_at, responded_at`,
+       -- Medium round 12 (JRN-B36): an 'approved' row is dead once you no
+       -- longer follow (we checked above), so it starts over like 'denied'.
+       status = CASE WHEN follow_requests.status IN ('denied', 'approved') THEN 'pending' ELSE follow_requests.status END,
+       created_at = CASE WHEN follow_requests.status IN ('denied', 'approved') THEN now() ELSE follow_requests.created_at END,
+       responded_at = CASE WHEN follow_requests.status IN ('denied', 'approved') THEN NULL ELSE follow_requests.responded_at END
+     RETURNING id, requester_id, target_id, status, created_at, responded_at,
+       (SELECT status FROM follow_requests WHERE requester_id = $1 AND target_id = $2) AS old_status`,
     [followerId, targetUserId],
   );
   const request = mapFollowRequest(result.rows[0]);
-  if (request.status === "pending") {
+  // Tell the target once per new or restarted request, not on every repeat tap.
+  if (request.status === "pending" && result.rows[0].old_status !== "pending") {
     void (async () => {
       const { createNotification } = await import("./notificationsService.js");
       await createNotification({ recipientUserId: targetUserId, actorUserId: followerId, type: "follow_request", contentType: null, contentId: request.id, metadata: { requestId: request.id } });

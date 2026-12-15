@@ -79,6 +79,7 @@ export async function listInbox(userId: string, deviceId: string, roomId: string
   const r = await pool.query<{ id: string; frame: Record<string, unknown> }>(
     `SELECT id, frame FROM message_inbox
       WHERE recipient_user_id = $1 AND recipient_device_id = $2 AND room_id = $3 AND id > $4::bigint AND expires_at > now()
+        AND EXISTS (SELECT 1 FROM devices d WHERE d.device_id = $2 AND d.user_id = $1 AND d.status <> 'revoked')
       ORDER BY id LIMIT $5`,
     [userId, deviceId, roomId, after, limit + 1],
   );
@@ -92,6 +93,7 @@ export async function inboxSummary(userId: string, deviceId: string): Promise<Re
     `SELECT room_id, count(*)::text AS n FROM message_inbox
       WHERE recipient_user_id = $1 AND recipient_device_id = $2 AND expires_at > now() AND NOT silent
         AND sender_user_id <> recipient_user_id
+        AND EXISTS (SELECT 1 FROM devices d WHERE d.device_id = $2 AND d.user_id = $1 AND d.status <> 'revoked')
       GROUP BY room_id`,
     [userId, deviceId],
   );
