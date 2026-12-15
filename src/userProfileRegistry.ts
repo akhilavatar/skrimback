@@ -96,6 +96,7 @@ import {
   lookupUsersSchema,
 } from "./validators/userProfileSchemas.js";
 import {
+  RESERVED_USERNAMES,
   getOwnProfile,
   getOwnAgeStatus,
   getProfileByUsername,
@@ -194,6 +195,10 @@ userProfileRouter.get("/users/me/username-available", requireJwtAuth, (req: Requ
       return;
     }
     const existing = await getProfileByUsername(raw.toLowerCase());
+    if (!existing && RESERVED_USERNAMES.has(raw.toLowerCase())) {
+      res.status(200).json({ success: true, available: false, reason: "That username isn't available" });
+      return;
+    }
     const available = !existing || existing.userId === callerUserId;
     res.status(200).json({ success: true, available, reason: available ? undefined : "That username is taken" });
   })().catch(next);
@@ -670,8 +675,11 @@ userProfileRouter.get("/users/:username", requireJwtAuth, (req: Request, res: Re
       }
     }
 
+    // Medium round 10 (IDN-B04): real follower counts, so the app no longer
+    // counts a list that stops at 50.
+    const fullCounts = await getFollowCounts(profile.userId);
     userProfileRequestsTotal.inc({ action: "get_by_username", outcome: "success" });
-    res.status(200).json({ success: true, profile, isPrivateAndLocked: false });
+    res.status(200).json({ success: true, profile, isPrivateAndLocked: false, followerCount: fullCounts.followerCount, followingCount: fullCounts.followingCount });
   })().catch(next);
 });
 

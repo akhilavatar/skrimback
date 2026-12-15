@@ -269,7 +269,7 @@ promoteRouter.post("/ad-campaigns/:id/pay", requireJwtAuth, (req: Request, res: 
     }
     if (result.outcome === "insufficient_coins") {
       promoteRequestsTotal.inc({ action: "campaign_pay", outcome: "insufficient_coins" });
-      res.status(402).json({ success: false, code: "INSUFFICIENT_COINS", error: "Not enough Skrim Coins to cover this campaign.", coinsNeeded: result.coinsNeeded });
+      res.status(402).json({ success: false, code: "INSUFFICIENT_COINS", error: "Not enough Skrim Coins to cover this campaign.", coinsNeeded: result.coinsNeeded, balance: result.balance });
       return;
     }
     if (result.outcome === "razorpay_order") {

@@ -85,6 +85,18 @@ describe("Part 75 — identity and coins round 10", () => {
     expect(r.j.statuses[b]).toEqual({ isFollowing: false, isFollowedBy: false });
   });
 
+  it("a profile shows real follower counts and the name check knows reserved names", async () => {
+    // c follows a (from the rating test above)
+    const r = await http(c, "GET", `/users/${tag}a`);
+    expect(r.status).toBe(200);
+    expect(r.j.followerCount).toBeGreaterThanOrEqual(1);
+    expect(typeof r.j.followingCount).toBe("number");
+    const reserved = await http(c, "GET", "/users/me/username-available?username=admin");
+    expect(reserved.j.available).toBe(false);
+    const own = await http(c, "GET", `/users/me/username-available?username=${tag}c`);
+    expect(own.j.available).toBe(true);
+  });
+
   it("reacting to your own post, or changing a reaction, doesn't farm Pulse Score", async () => {
     const post = await http(a, "POST", "/posts", { caption: `round 10 ${tag}` });
     expect(post.status).toBe(201);
