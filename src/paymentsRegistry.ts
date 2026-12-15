@@ -39,7 +39,7 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logWarn } from "./logger.js";
 import { createOrderSchema, verifyPaymentSchema } from "./validators/paymentSchemas.js";
-import { createOrder, verifyAndMarkPaid, WorldNotForSaleError } from "./services/paymentsService.js";
+import { AdCampaignNotPayableError, AlreadyPaidError, createOrder, verifyAndMarkPaid, WorldNotForSaleError } from "./services/paymentsService.js";
 import { maybeCreditCoinPackPurchase, UnknownCoinPackError } from "./services/coinsService.js";
 import { maybeActivateAdCampaignPurchase } from "./services/promoteService.js";
 import { paymentOrdersCreatedTotal, paymentVerificationsTotal } from "./metrics/definitions.js";
@@ -91,6 +91,19 @@ paymentsRouter.post("/payments/create-order", requireJwtAuth, (req: Request, res
       // Fix: Coin Wallet real-money/fake-balance gap — an unrecognized
       // coin_pack amount is rejected here, before any Razorpay order is
       // created (see paymentsService.ts's createOrder doc comment).
+      if (err instanceof AlreadyPaidError) {
+        res.status(409).json({
+          success: false,
+          code: "ALREADY_PAID",
+          alreadyPaid: true,
+          error: "You've already paid for this World. You can join without paying again.",
+        });
+        return;
+      }
+      if (err instanceof AdCampaignNotPayableError) {
+        res.status(404).json({ success: false, error: "Campaign not found or already paid." });
+        return;
+      }
       if (err instanceof WorldNotForSaleError) {
         res.status(400).json({ success: false, error: "This World isn't charging to join right now." });
         return;
