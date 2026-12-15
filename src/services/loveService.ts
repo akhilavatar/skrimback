@@ -18,6 +18,7 @@
 //     `null` ("not enough info") — never a made-up or low number.
 // -----------------------------------------------------------------------------
 import { pool } from "../db/pool.js";
+import { logWarn } from "../logger.js";
 import { createNotification } from "./notificationsService.js";
 import { areBlockedEitherDirection } from "./privacyService.js";
 import { createMatchConversation, oneToOneConversationId } from "./conversationsService.js";
@@ -904,14 +905,32 @@ export async function deleteMyLoveData(userId: string): Promise<void> {
   const p = await loadProfile(userId);
   const matches = await pool.query<{ id: string }>(`SELECT id FROM love_matches WHERE (user_a = $1 OR user_b = $1) AND unmatched_at IS NULL`, [userId]);
   for (const m of matches.rows) await unmatch(userId, m.id);
-  await pool.query(`DELETE FROM love_matches WHERE user_a = $1 OR user_b = $1`, [userId]);
-  await pool.query(`DELETE FROM love_likes WHERE from_user_id = $1 OR to_user_id = $1`, [userId]);
-  await pool.query(`DELETE FROM love_passes WHERE from_user_id = $1 OR to_user_id = $1`, [userId]);
-  await pool.query(`DELETE FROM love_answers WHERE user_id = $1`, [userId]);
-  await pool.query(`DELETE FROM love_profiles WHERE user_id = $1`, [userId]);
+  // Medium round 6 (ORB-B10): all-or-nothing, and the Love notifications go too.
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`DELETE FROM love_matches WHERE user_a = $1 OR user_b = $1`, [userId]);
+    await client.query(`DELETE FROM love_likes WHERE from_user_id = $1 OR to_user_id = $1`, [userId]);
+    await client.query(`DELETE FROM love_passes WHERE from_user_id = $1 OR to_user_id = $1`, [userId]);
+    await client.query(`DELETE FROM love_answers WHERE user_id = $1`, [userId]);
+    await client.query(`DELETE FROM love_profiles WHERE user_id = $1`, [userId]);
+    await client.query(
+      `DELETE FROM notifications WHERE type LIKE 'love\\_%' AND (recipient_user_id = $1 OR actor_user_id = $1)`,
+      [userId],
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
   if (p) {
-    for (const ph of p.photos || []) await deleteS3ObjectForMediaUrl(ph.url).catch(() => {});
-    if (p.video) await deleteVideoFiles(p.video);
+    const urls = [...(p.photos || []).map((ph) => ph.url), ...(p.video ? [p.video.url, ...(p.video.frames || [])] : [])];
+    const failed: string[] = [];
+    for (const u of urls) await deleteS3ObjectForMediaUrl(u).catch(() => { failed.push(u); });
+    // Medium round 6 (ORB-B10): a file that couldn't be removed is logged so it can be cleaned up.
+    if (failed.length) logWarn("Love data delete: some files could not be removed", { userId, count: failed.length });
   }
 }
 

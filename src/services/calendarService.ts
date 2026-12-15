@@ -176,12 +176,28 @@ export function computeDaysUntilNext(eventMonth: number, eventDay: number, refer
   return Math.round((next.getTime() - today.getTime()) / MS_PER_DAY);
 }
 
-async function linkedProfiles(userIds: string[]): Promise<Map<string, LinkedProfile>> {
+/** Medium round 6 (CAL-B02): a linked person must be a real user who isn't blocked either way. */
+export async function isLinkableUser(ownerUserId: string, linkedUserId: string): Promise<boolean> {
+  if (linkedUserId === ownerUserId) return true;
+  const r = await pool.query(
+    `SELECT 1 FROM users u WHERE u.user_id = $1
+       AND NOT EXISTS (SELECT 1 FROM blocked_users b
+                        WHERE (b.blocker_id = $2 AND b.blocked_id = u.user_id) OR (b.blocker_id = u.user_id AND b.blocked_id = $2))`,
+    [linkedUserId, ownerUserId],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
+/** Medium round 6 (CAL-B02): a linked person's name and photo are only shown when neither side has blocked the other. */
+async function linkedProfiles(userIds: string[], ownerUserId: string): Promise<Map<string, LinkedProfile>> {
   const map = new Map<string, LinkedProfile>();
   if (!userIds.length) return map;
   const r = await pool.query<{ user_id: string; username: string | null; display_name: string | null; avatar_url: string | null }>(
-    `SELECT user_id, username, display_name, avatar_url FROM users WHERE user_id = ANY($1)`,
-    [Array.from(new Set(userIds))],
+    `SELECT u.user_id, u.username, u.display_name, u.avatar_url FROM users u
+      WHERE u.user_id = ANY($1)
+        AND NOT EXISTS (SELECT 1 FROM blocked_users b
+                         WHERE (b.blocker_id = $2 AND b.blocked_id = u.user_id) OR (b.blocker_id = u.user_id AND b.blocked_id = $2))`,
+    [Array.from(new Set(userIds)), ownerUserId],
   );
   for (const row of r.rows) map.set(row.user_id, { userId: row.user_id, displayName: row.display_name, username: row.username, avatarUrl: row.avatar_url });
   return map;
@@ -189,11 +205,11 @@ async function linkedProfiles(userIds: string[]): Promise<Map<string, LinkedProf
 
 function withLinkedProfile(event: AnnotatedCalendarEvent, profiles: Map<string, LinkedProfile>): AnnotatedCalendarEvent {
   if (!event.linkedUserId) return { ...event, linkedProfile: null };
-  return { ...event, linkedProfile: profiles.get(event.linkedUserId) ?? { userId: event.linkedUserId, displayName: null, username: null, avatarUrl: null } };
+  return { ...event, linkedProfile: profiles.get(event.linkedUserId) ?? null };
 }
 
 async function annotateOne(event: CalendarEvent): Promise<AnnotatedCalendarEvent> {
-  const profiles = await linkedProfiles(event.linkedUserId ? [event.linkedUserId] : []);
+  const profiles = await linkedProfiles(event.linkedUserId ? [event.linkedUserId] : [], event.ownerUserId);
   return withLinkedProfile(annotate(event, calendarToday()), profiles);
 }
 
@@ -218,7 +234,7 @@ function annotate(event: CalendarEvent, referenceDate: Date = new Date()): Annot
 export async function listEvents(ownerUserId: string): Promise<AnnotatedCalendarEvent[]> {
   const result = await pool.query<CalendarEventDbRow>(`SELECT * FROM calendar_events WHERE owner_user_id = $1`, [ownerUserId]);
   const now = calendarToday();
-  const profiles = await linkedProfiles(result.rows.map((r) => r.linked_user_id).filter((x): x is string => !!x));
+  const profiles = await linkedProfiles(result.rows.map((r) => r.linked_user_id).filter((x): x is string => !!x), ownerUserId);
   return result.rows
     .map((row) => withLinkedProfile(annotate(mapEvent(row), now), profiles))
     .sort((a, b) => a.daysUntilNext - b.daysUntilNext || a.personName.localeCompare(b.personName));

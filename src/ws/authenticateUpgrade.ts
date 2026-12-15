@@ -25,6 +25,9 @@ import { logWarn } from "../logger.js";
 import { authFailuresTotal, rateLimitViolationsTotal } from "../metrics/definitions.js";
 
 const connectFloodLimiter = new TokenBucketRateLimiter("ws-connect");
+// Medium round 6 (ORB-B32): the tight limit is per user; the IP limit is
+// only a loose flood guard, since many people can share one IP.
+const connectIpLimiter = new TokenBucketRateLimiter("ws-connect-ip");
 
 function getIp(request: IncomingMessage): string {
   const forwarded = request.headers["x-forwarded-for"];
@@ -62,8 +65,8 @@ export async function authenticateUpgrade(
 ): Promise<UpgradeAuthResult | null> {
   const ip = getIp(request);
 
-  if (!(await connectFloodLimiter.consume(ip, config.wsRateLimits.connect))) {
-    logWarn("Rejected WebSocket upgrade: connect rate limit exceeded", { ip });
+  if (!(await connectIpLimiter.consume(ip, config.wsRateLimits.connectIp))) {
+    logWarn("Rejected WebSocket upgrade: connect rate limit exceeded", { ip, scope: "ip" });
     rateLimitViolationsTotal.inc({ surface: "ws", rule: "connect" });
     rejectUpgrade(socket, 429, "Too Many Requests");
     return null;
@@ -74,6 +77,12 @@ export async function authenticateUpgrade(
 
   try {
     const user = await jwtVerifier.verify(token);
+    if (!(await connectFloodLimiter.consume(user.userId, config.wsRateLimits.connect))) {
+      logWarn("Rejected WebSocket upgrade: connect rate limit exceeded", { ip, scope: "user" });
+      rateLimitViolationsTotal.inc({ surface: "ws", rule: "connect" });
+      rejectUpgrade(socket, 429, "Too Many Requests");
+      return null;
+    }
     return { ip, user };
   } catch (err) {
     const reason = err instanceof AuthError ? err.reason : "unknown";

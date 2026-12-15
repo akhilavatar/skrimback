@@ -56,7 +56,10 @@ function rateLimitRuleFromEnv(prefix: string, defaultMax: number, defaultWindowM
 }
 
 export interface WsRateLimitConfig {
+  /** Per signed-in user (Medium round 6, ORB-B32). */
   connect: RateLimitRule;
+  /** Per IP, checked before sign-in; loose, so an office or campus sharing one IP isn't locked out. */
+  connectIp: RateLimitRule;
   join: RateLimitRule;
   offer: RateLimitRule;
   answer: RateLimitRule;
@@ -1404,6 +1407,8 @@ const envSchema = z
     // Per-message-type WS rate limits (all optional; sane defaults apply)
     RATE_LIMIT_WS_CONNECT_MAX: z.string().optional(),
     RATE_LIMIT_WS_CONNECT_WINDOW_MS: z.string().optional(),
+    RATE_LIMIT_WS_CONNECT_IP_MAX: z.string().optional(),
+    RATE_LIMIT_WS_CONNECT_IP_WINDOW_MS: z.string().optional(),
     RATE_LIMIT_WS_JOIN_MAX: z.string().optional(),
     RATE_LIMIT_WS_JOIN_WINDOW_MS: z.string().optional(),
     RATE_LIMIT_WS_OFFER_MAX: z.string().optional(),
@@ -2552,6 +2557,7 @@ export const config: AppConfig = {
 
   wsRateLimits: {
     connect: rateLimitRuleFromEnv("RATE_LIMIT_WS_CONNECT", 20, 60_000),
+    connectIp: rateLimitRuleFromEnv("RATE_LIMIT_WS_CONNECT_IP", 600, 60_000),
     join: rateLimitRuleFromEnv("RATE_LIMIT_WS_JOIN", 10, 60_000),
     offer: rateLimitRuleFromEnv("RATE_LIMIT_WS_OFFER", 30, 60_000),
     answer: rateLimitRuleFromEnv("RATE_LIMIT_WS_ANSWER", 30, 60_000),

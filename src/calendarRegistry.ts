@@ -46,7 +46,7 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logInfo, logWarn, logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { calendarEventIdParamSchema, createCalendarEventSchema, updateCalendarEventSchema } from "./validators/calendarSchemas.js";
-import { listEvents, createEvent, updateEvent, deleteEvent } from "./services/calendarService.js";
+import { listEvents, createEvent, updateEvent, deleteEvent, isLinkableUser } from "./services/calendarService.js";
 import { calendarRequestsTotal } from "./metrics/definitions.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-calendar-read");
@@ -93,6 +93,13 @@ calendarRouter.post("/calendar-events", requireJwtAuth, (req: Request, res: Resp
       rateLimited(res, "create");
       return;
     }
+    // Medium round 6 (CAL-B02): only a real person who isn't blocked can be linked.
+    const linkTo = bodyParsed.data.linkedUserId;
+    if (linkTo && !(await isLinkableUser(callerUserId, linkTo))) {
+      calendarRequestsTotal.inc({ action: "create", outcome: "invalid" });
+      res.status(400).json({ success: false, error: "We couldn't find that person." });
+      return;
+    }
 
     const event = await createEvent(callerUserId, {
       eventType: bodyParsed.data.eventType,
@@ -130,6 +137,13 @@ calendarRouter.patch("/calendar-events/:id", requireJwtAuth, (req: Request, res:
     if (!allowed) {
       logWarn("Calendar event update rate limited", { id, callerUserId });
       rateLimited(res, "update");
+      return;
+    }
+    // Medium round 6 (CAL-B02): only a real person who isn't blocked can be linked.
+    const linkTo = bodyParsed.data.linkedUserId;
+    if (linkTo && !(await isLinkableUser(callerUserId, linkTo))) {
+      calendarRequestsTotal.inc({ action: "update", outcome: "invalid" });
+      res.status(400).json({ success: false, error: "We couldn't find that person." });
       return;
     }
 
