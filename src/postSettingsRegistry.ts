@@ -17,6 +17,20 @@ import { z } from "zod";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { pool } from "./db/pool.js";
+import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
+import { logAudit } from "./logger.js";
+import { canViewerSeeAuthorContent } from "./services/privacyService.js";
+
+// Medium round 4 (PUL-B22/B23): these routes now have rate limits and
+// audit rows like the rest of Pulse.
+const readLimiter = new TokenBucketRateLimiter("http-post-settings-read");
+const writeLimiter = new TokenBucketRateLimiter("http-post-settings-write");
+const READ_LIMIT = { max: 120, windowMs: 60 * 1000 };
+const WRITE_LIMIT = { max: 30, windowMs: 60 * 1000 };
+const USER_ID = z.string().regex(/^[A-Za-z0-9_.:@-]{1,128}$/);
+function tooMany(res: Response): void {
+  res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+}
 
 const router = Router();
 const UUID = z.string().uuid();
@@ -69,6 +83,7 @@ router.patch("/posts/:id/comment-settings", requireJwtAuth, (req: Request, res: 
   if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid settings"); return; }
   const me = req.authUser!.userId;
   (async () => {
+    if (!(await writeLimiter.consume(me, WRITE_LIMIT))) { tooMany(res); return; }
     const r = await pool.query(`SELECT author_user_id FROM pulse_posts WHERE id = $1`, [id.data]);
     if (!r.rows[0]) { res.status(404).json({ success: false, error: "Post not found." }); return; }
     if (r.rows[0].author_user_id !== me) { res.status(403).json({ success: false, error: "Only the author can change comment settings." }); return; }
@@ -80,13 +95,24 @@ router.patch("/posts/:id/comment-settings", requireJwtAuth, (req: Request, res: 
        WHERE id = $1 RETURNING comments_disabled, comment_filter_words`,
       [id.data, body.data.commentsDisabled ?? null, words],
     );
+    logAudit("post_comment_settings_changed", { actorUserId: me, postId: id.data, commentsDisabled: u.rows[0].comments_disabled }, true);
     res.status(200).json({ success: true, commentsDisabled: u.rows[0].comments_disabled, filteredWords: u.rows[0].comment_filter_words });
   })().catch(next);
 });
 
 router.get("/users/:userId/pinned-posts", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
-  const userId = String(req.params.userId || "");
+  const parsed = USER_ID.safeParse(req.params.userId);
+  if (!parsed.success) { sendValidationError(res, "Invalid user id"); return; }
+  const userId = parsed.data;
+  const me = req.authUser!.userId;
   (async () => {
+    if (!(await readLimiter.consume(me, READ_LIMIT))) { tooMany(res); return; }
+    // Medium round 4 (PUL-B22): a private account you don't follow, or
+    // someone who blocked you (or whom you blocked), shows no pins.
+    if (!(await canViewerSeeAuthorContent(me, userId))) {
+      res.status(200).json({ success: true, postIds: [] });
+      return;
+    }
     const r = await pool.query<{ pinned_post_ids: string[] }>(`SELECT pinned_post_ids FROM users WHERE user_id = $1`, [userId]);
     const ids = r.rows[0]?.pinned_post_ids || [];
     // Only pins that still exist.
@@ -100,6 +126,7 @@ router.put("/users/me/pinned-posts", requireJwtAuth, (req: Request, res: Respons
   if (!body.success) { sendValidationError(res, `You can pin up to ${MAX_PINS} of your own posts.`); return; }
   const me = req.authUser!.userId;
   (async () => {
+    if (!(await writeLimiter.consume(me, WRITE_LIMIT))) { tooMany(res); return; }
     const ids = Array.from(new Set(body.data.postIds));
     if (ids.length) {
       const own = await pool.query(`SELECT id::text AS id FROM pulse_posts WHERE id::text = ANY($1) AND author_user_id = $2`, [ids, me]);
@@ -107,6 +134,7 @@ router.put("/users/me/pinned-posts", requireJwtAuth, (req: Request, res: Respons
     }
     const u = await pool.query(`UPDATE users SET pinned_post_ids = $2 WHERE user_id = $1 RETURNING pinned_post_ids`, [me, ids]);
     if (!u.rows[0]) { res.status(409).json({ success: false, error: "Set up your profile first." }); return; }
+    logAudit("pinned_posts_changed", { actorUserId: me, count: ids.length }, true);
     res.status(200).json({ success: true, postIds: u.rows[0].pinned_post_ids });
   })().catch(next);
 });

@@ -119,7 +119,8 @@ export const listContentQuerySchema = z.object({
   /** Vibes "Orbit": only creators whose profile city matches yours. */
   near: z.enum(["city"]).optional(),
   /** Hashtag page: posts containing this #tag (letters, digits, underscore). */
-  hashtag: z.string().trim().regex(/^#?[\p{L}\p{N}_]{1,64}$/u, "hashtag must be letters, digits or _").optional(),
+  // Medium round 4 (PUL-B40): \p{M} keeps vowel signs (Hindi, Telugu, ...).
+  hashtag: z.string().trim().regex(/^#?[\p{L}\p{M}\p{N}_]{1,64}$/u, "That isn't a valid hashtag.").optional(),
   /** Profile "Tagged" tab: posts this person was tagged in. Pulse posts only. */
   taggedUserId: z.string().trim().regex(/^[A-Za-z0-9_.:@-]{1,128}$/).optional(),
   /** Feed Preferences → Regional Content Boost ("1" = recent posts from your city first). Pulse posts only. */

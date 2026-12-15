@@ -102,12 +102,15 @@
 // -----------------------------------------------------------------------------
 
 import { Router } from "express";
+import { z } from "zod";
+import { pool } from "./db/pool.js";
 import type { NextFunction, Request, Response } from "express";
 import { config } from "./config.js";
 import type { AdPlacement } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logInfo, logWarn, logAudit } from "./logger.js";
+import { resolveVisibleContentAuthor } from "./services/contentAccessService.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import {
   contentIdParamSchema,
@@ -364,7 +367,8 @@ contentRouter.post("/posts", requireJwtAuth, (req: Request, res: Response, next:
 contentRouter.get("/posts", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
   const queryParsed = listContentQuerySchema.safeParse(req.query);
   if (!queryParsed.success) {
-    sendValidationError(res, "Invalid limit/offset");
+    // Medium round 4 (PUL-B40): say what was actually wrong.
+    sendValidationError(res, queryParsed.error.issues[0]?.message ?? "Invalid limit/offset");
     return;
   }
   const callerUserId = req.authUser!.userId;
@@ -405,6 +409,67 @@ contentRouter.get("/posts/moods", requireJwtAuth, (req: Request, res: Response, 
   })().catch(next);
 });
 
+// Medium round 4 (PUL-B09): the author's own scheduled posts, so the
+// "N scheduled" list works again, plus move / post now. Cancel = delete.
+contentRouter.get("/posts/scheduled/mine", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, READ_RATE_LIMIT))) {
+      rateLimited(res, "pulse_post", "list");
+      return;
+    }
+    const ids = await pool.query<{ id: string }>(
+      `SELECT id FROM pulse_posts WHERE author_user_id = $1 AND created_at > now() ORDER BY created_at ASC LIMIT 50`,
+      [userId],
+    );
+    const posts = [];
+    for (const { id } of ids.rows) {
+      const found = await getPulsePost(id, userId);
+      if (found.outcome === "found") posts.push(found.post);
+    }
+    res.status(200).json({ success: true, posts });
+  })().catch(next);
+});
+
+const rescheduleSchema = z.object({ scheduledFor: z.string().datetime({ offset: true }).nullable() }).strict();
+contentRouter.patch("/posts/:id/schedule", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const paramsParsed = contentIdParamSchema.safeParse(req.params);
+  const bodyParsed = rescheduleSchema.safeParse(req.body);
+  if (!paramsParsed.success || !bodyParsed.success) {
+    sendValidationError(res, "Invalid schedule");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  const when = bodyParsed.data.scheduledFor;
+  if (when !== null && (Date.parse(when) <= Date.now() + 30_000 || Date.parse(when) > Date.now() + 366 * 86_400_000)) {
+    sendValidationError(res, "Pick a time in the future (at most a year ahead).");
+    return;
+  }
+  (async () => {
+    if (!(await writeLimiter.consume(userId, WRITE_RATE_LIMIT))) {
+      rateLimited(res, "pulse_post", "update");
+      return;
+    }
+    const r = await pool.query<{ author_user_id: string; created_at: Date; unlock_at: Date | null }>(
+      `SELECT author_user_id, created_at, unlock_at FROM pulse_posts WHERE id = $1`,
+      [paramsParsed.data.id],
+    );
+    const row = r.rows[0];
+    if (!row) { res.status(404).json({ success: false, error: "Post not found." }); return; }
+    if (row.author_user_id !== userId) { res.status(403).json({ success: false, error: "Only the post's author can change its time." }); return; }
+    if (new Date(row.created_at).getTime() <= Date.now()) { res.status(409).json({ success: false, error: "This post is already live." }); return; }
+    const newTime = when === null ? new Date() : new Date(when);
+    if (row.unlock_at && newTime.getTime() >= new Date(row.unlock_at).getTime()) {
+      sendValidationError(res, "The new time must be before the capsule opens.");
+      return;
+    }
+    await pool.query(`UPDATE pulse_posts SET created_at = $2 WHERE id = $1`, [paramsParsed.data.id, newTime]);
+    logAudit("pulse_post_rescheduled", { actorUserId: userId, postId: paramsParsed.data.id, postedNow: when === null }, true);
+    const found = await getPulsePost(paramsParsed.data.id, userId);
+    res.status(200).json({ success: true, post: found.outcome === "found" ? found.post : null });
+  })().catch(next);
+});
+
 contentRouter.get("/posts/:id", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
   const paramsParsed = contentIdParamSchema.safeParse(req.params);
   if (!paramsParsed.success) {
@@ -434,22 +499,32 @@ contentRouter.get("/posts/:id", requireJwtAuth, (req: Request, res: Response, ne
 
 // POST /posts/:id/poll-vote {optionId: string | null} — one vote per person
 // (voting again changes it, null removes it). Returns the fresh poll.
+// Medium round 4 (PUL-B23): body checked with zod like the other routes.
+const pollVoteSchema = z.object({ optionId: z.string().regex(/^o[0-9]{1,2}$/).nullable() }).strict();
 contentRouter.post("/posts/:id/poll-vote", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
   const paramsParsed = contentIdParamSchema.safeParse(req.params);
-  const optionId = (req.body as { optionId?: unknown })?.optionId;
-  if (!paramsParsed.success || !(optionId === null || (typeof optionId === "string" && /^o[0-9]{1,2}$/.test(optionId)))) {
+  const bodyParsed = pollVoteSchema.safeParse(req.body);
+  if (!paramsParsed.success || !bodyParsed.success) {
     sendValidationError(res, "Invalid poll vote");
     return;
   }
+  const optionId = bodyParsed.data.optionId;
   const userId = req.authUser!.userId;
   (async () => {
     if (!(await writeLimiter.consume(userId, WRITE_RATE_LIMIT))) {
       rateLimited(res, "pulse_post", "poll_vote");
       return;
     }
-    const out = await votePulsePoll(paramsParsed.data.id, userId, optionId as string | null);
+    // Medium round 4 (PUL-B05/B20): no voting on a sealed, scheduled,
+    // blocked or private-and-not-followed post.
+    if (!(await resolveVisibleContentAuthor("pulse_post", paramsParsed.data.id, userId))) {
+      res.status(404).json({ success: false, error: "Poll not found." });
+      return;
+    }
+    const out = await votePulsePoll(paramsParsed.data.id, userId, optionId);
     if (out.outcome === "not_found") { res.status(404).json({ success: false, error: "Poll not found." }); return; }
     if (out.outcome === "invalid") { sendValidationError(res, "That option isn't part of this poll."); return; }
+    logAudit("poll_vote", { actorUserId: userId, postId: paramsParsed.data.id, removed: optionId === null }, true);
     res.status(200).json({ success: true, poll: out.poll });
   })().catch(next);
 });
@@ -495,6 +570,7 @@ contentRouter.patch("/posts/:id", requireJwtAuth, (req: Request, res: Response, 
         return;
       case "updated":
         logInfo("Pulse post edited", { id: paramsParsed.data.id, requesterId });
+        logAudit("pulse_post_edited", { actorUserId: requesterId, postId: paramsParsed.data.id }, true);
         contentRequestsTotal.inc({ contentType: "pulse_post", action: "update", outcome: "success" });
         res.status(200).json({ success: true, post: result.post });
         return;
