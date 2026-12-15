@@ -15,6 +15,7 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
+import { logAudit } from "./logger.js";
 import { getVeilAccount, saveVeilSettings, setDecoyPin, setRealPin, verifyVeilPin } from "./services/veilAccountService.js";
 
 const verifyLimiter = new TokenBucketRateLimiter("http-veil-pin-verify");
@@ -39,7 +40,10 @@ veilAccountRouter.post("/veil/pin/verify", requireJwtAuth, wrap(async (req, res)
   const body = z.object({ pin: PIN }).safeParse(req.body);
   if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid request body"); return; }
   if (!(await verifyLimiter.consume(me(req), config.veilAccountRateLimits.verify))) { tooMany(res); return; }
-  res.json({ success: true, match: await verifyVeilPin(me(req), body.data.pin) });
+  const match = await verifyVeilPin(me(req), body.data.pin);
+  // VEL-B06: record every PIN check (never the PIN itself).
+  logAudit("veil_pin_verify", { actorUserId: me(req), result: match ?? "wrong" }, false);
+  res.json({ success: true, match });
 }));
 
 const pinMessages: Record<string, [number, string]> = {
@@ -54,6 +58,7 @@ veilAccountRouter.put("/veil/pin", requireJwtAuth, wrap(async (req, res) => {
   // Uses the strict bucket too: a wrong currentPin is a guess.
   if (!(await verifyLimiter.consume(me(req), config.veilAccountRateLimits.verify))) { tooMany(res); return; }
   const out = await setRealPin(me(req), body.data.pin, body.data.currentPin);
+  logAudit("veil_pin_set", { actorUserId: me(req), outcome: out }, out === "ok");
   if (out !== "ok") { const [s, e] = pinMessages[out]!; res.status(s).json({ success: false, code: out, error: e }); return; }
   res.json({ success: true });
 }));
@@ -63,6 +68,7 @@ veilAccountRouter.put("/veil/decoy-pin", requireJwtAuth, wrap(async (req, res) =
   if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid request body"); return; }
   if (!(await verifyLimiter.consume(me(req), config.veilAccountRateLimits.verify))) { tooMany(res); return; }
   const out = await setDecoyPin(me(req), body.data.pin, body.data.currentPin);
+  logAudit(body.data.pin === null ? "veil_decoy_pin_removed" : "veil_decoy_pin_set", { actorUserId: me(req), outcome: out }, out === "ok");
   if (out !== "ok") { const [s, e] = pinMessages[out]!; res.status(s).json({ success: false, code: out, error: e }); return; }
   res.json({ success: true });
 }));
