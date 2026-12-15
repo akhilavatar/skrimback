@@ -138,6 +138,8 @@ import { oneToOneConversationId } from "./services/conversationsService.js";
 import { isChatMuted } from "./services/connectExtrasService.js";
 import { recordConversationActivity } from "./services/conversationStreakService.js";
 import { areBlockedEitherDirection } from "./services/privacyService.js";
+import { getGroupChat, getMember as getGroupMember } from "./services/groupChatService.js";
+import { isGroupMember } from "./services/groupsService.js";
 import {
   startPairing,
   approvePairing,
@@ -187,6 +189,7 @@ interface JoinMessage {
   supportsInsertableStreams?: boolean;
   asHost?: boolean;
   inviteeIds?: string[];
+  callType?: "audio" | "video";
 }
 
 interface RelayMessage {
@@ -725,7 +728,10 @@ async function handleJoin(
       role = "streamer";
       streamMediaRole = "speaker";
     } else {
-      if (role === "streamer") role = "viewer";
+      // Round 12 (CALL-B19, JRN-B53): everyone else in a live stream is a
+      // viewer, whatever role the app sent. The viewer count reads this
+      // role, and the host's app skips calling viewers by it.
+      role = "viewer";
       streamMediaRole = "listener";
     }
   }
@@ -890,6 +896,9 @@ async function handleJoin(
   send(socket, { type: "joined", roomId, userId, role, members });
   endJoinTimer();
   await broadcastToRoom(roomId, { type: "user-joined", userId, role }, userId);
+  if (message.inviteeIds?.length && !members.some((m) => m !== userId)) {
+    void ringGroupCallMembers(roomId, userId, message.inviteeIds, message.callType);
+  }
   broadcastViewerCount(roomId);
 
   // Signaling Phase 12: unlike polls (which have no sync-on-join and rely
@@ -1120,6 +1129,41 @@ async function handleRelay(socket: WebSocket, message: RelayMessage): Promise<vo
   }
 
   await broadcastToRoom(info.roomId, relayed, info.userId);
+}
+
+/**
+ * Rings the other members of a group chat when someone starts its group
+ * call (the first person into an empty call room who names invitees).
+ * Before this nobody was told a group call had started, so members only
+ * found it by starting a call themselves. Only current members of a real
+ * group chat are rung, never across a block, and one room rings at most
+ * once a minute. Each member's open app gets a "group-call-ring" message
+ * (it rings like a 1:1 call and answering joins the group call).
+ */
+async function ringGroupCallMembers(roomId: string, callerUserId: string, inviteeIds: readonly string[], callType: "audio" | "video" | undefined): Promise<void> {
+  try {
+    // Groups live in two places: the groups system ("gconv-…" ids) and the
+    // older group chats. The caller must be a member of whichever it is.
+    const isNewGroup = roomId.startsWith("gconv-");
+    const isMember = async (userId: string) =>
+      isNewGroup ? isGroupMember(roomId, userId) : Boolean(await getGroupMember(roomId, userId));
+    if (!isNewGroup && !(await getGroupChat(roomId))) return;
+    if (!(await isMember(callerUserId))) return;
+    const fresh = await redis.set(`group-call-ring:${roomId}`, "1", "EX", 60, "NX");
+    if (fresh !== "OK") return;
+    for (const inviteeId of new Set(inviteeIds)) {
+      if (inviteeId === callerUserId) continue;
+      if (!(await isMember(inviteeId))) continue;
+      if (await areBlockedEitherDirection(callerUserId, inviteeId)) continue;
+      await pushToUser(inviteeId, { type: "group-call-ring", roomId, from: callerUserId, callType: callType ?? "video" });
+    }
+  } catch (err) {
+    logError("Failed to ring group call members", {
+      roomId,
+      callerUserId,
+      message: err instanceof Error ? err.message : String(err),
+    });
+  }
 }
 
 /**
