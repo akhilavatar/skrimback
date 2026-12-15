@@ -14,6 +14,8 @@ describe("Part 24 — group chats", () => {
   const auth = new PostgresRoomAuthorizationService();
   beforeAll(async () => {
     server = await getTestServer();
+    // Groups only add real accounts (Medium round 2), so these test users get a profile row.
+    for (const u of [owner, ann, bob, cat, blocker]) await pool.query(`INSERT INTO users (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, [u]);
     await pool.query("INSERT INTO blocked_users (blocker_id, blocked_id) VALUES ($1, $2)", [blocker, owner]);
   });
   afterAll(async () => {

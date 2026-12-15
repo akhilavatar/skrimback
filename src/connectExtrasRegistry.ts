@@ -11,7 +11,7 @@ import { isAppMediaUrl } from "./services/mediaUrl.js";
 import { logAudit } from "./logger.js";
 import {
   getOnlineStatus, getShowOnlineStatus, setShowOnlineStatus, setChatPrefs, getChatPrefs,
-  getInviteLink, previewInvite, joinByInvite, createVibeStory, deleteMyVibeStory, listVibeStories,
+  getInviteLink, readInviteLink, updateInviteLink, previewInvite, joinByInvite, createVibeStory, deleteMyVibeStory, listVibeStories,
   listCallBookmarks, saveCallBookmark, deleteCallBookmark,
 } from "./services/connectExtrasService.js";
 
@@ -78,13 +78,40 @@ connectExtrasRouter.get("/conversations/:conversationId/me", requireJwtAuth, rou
 }));
 
 // ---- Group invite links ----
+// GET reads the link without making one; POST makes (or resets) it; PATCH changes on/off, expiry and max uses.
+connectExtrasRouter.get("/groups/:conversationId/invite-link", requireJwtAuth, route(false, async (req, res, userId) => {
+  const p = conversationIdParamSchema.safeParse(req.params);
+  if (!p.success) { sendValidationError(res, "Invalid conversationId"); return; }
+  const r = await readInviteLink(p.data.conversationId, userId);
+  if (r.outcome === "not_found") { res.status(404).json({ success: false, error: "Group not found." }); return; }
+  if (r.outcome === "forbidden") { res.status(403).json({ success: false, error: "Only admins can share an invite link." }); return; }
+  res.json({ success: true, link: r.link });
+}));
 connectExtrasRouter.post("/groups/:conversationId/invite-link", requireJwtAuth, route(true, async (req, res, userId) => {
   const p = conversationIdParamSchema.safeParse(req.params);
   if (!p.success) { sendValidationError(res, "Invalid conversationId"); return; }
   const r = await getInviteLink(p.data.conversationId, userId, req.body?.reset === true);
   if (r.outcome === "not_found") { res.status(404).json({ success: false, error: "Group not found." }); return; }
   if (r.outcome === "forbidden") { res.status(403).json({ success: false, error: "Only admins can share an invite link." }); return; }
-  res.json({ success: true, token: r.token });
+  logAudit(req.body?.reset === true ? "group_invite_link_reset" : "group_invite_link_created", { actorUserId: userId, conversationId: p.data.conversationId }, true);
+  res.json({ success: true, token: r.token, link: r.link });
+}));
+const inviteSettingsSchema = z.object({
+  enabled: z.boolean().optional(),
+  reset: z.boolean().optional(),
+  expiresInHours: z.number().int().min(1).max(24 * 30).nullable().optional(),
+  maxUses: z.number().int().min(1).max(1000).nullable().optional(),
+});
+connectExtrasRouter.patch("/groups/:conversationId/invite-link", requireJwtAuth, route(true, async (req, res, userId) => {
+  const p = conversationIdParamSchema.safeParse(req.params);
+  if (!p.success) { sendValidationError(res, "Invalid conversationId"); return; }
+  const b = inviteSettingsSchema.safeParse(req.body ?? {});
+  if (!b.success) { sendValidationError(res, "Invalid invite link settings"); return; }
+  const r = await updateInviteLink(p.data.conversationId, userId, b.data);
+  if (r.outcome === "not_found") { res.status(404).json({ success: false, error: "Group not found." }); return; }
+  if (r.outcome === "forbidden") { res.status(403).json({ success: false, error: "Only admins can change the invite link." }); return; }
+  logAudit("group_invite_link_updated", { actorUserId: userId, conversationId: p.data.conversationId, ...b.data }, true);
+  res.json({ success: true, link: r.link });
 }));
 connectExtrasRouter.get("/group-invites/:token", requireJwtAuth, route(false, async (req, res, userId) => {
   const token = String(req.params.token ?? "");
@@ -100,6 +127,8 @@ connectExtrasRouter.post("/group-invites/:token/join", requireJwtAuth, route(tru
   if (r.outcome === "not_found") { res.status(404).json({ success: false, error: "This invite link doesn't work any more." }); return; }
   if (r.outcome === "full") { res.status(409).json({ success: false, error: "This group is full." }); return; }
   if (r.outcome === "blocked") { res.status(403).json({ success: false, error: "You can't join this group." }); return; }
+  if (r.outcome === "removed") { res.status(403).json({ success: false, code: "REMOVED_FROM_GROUP", error: "An admin removed you from this group, so this link won't add you back." }); return; }
+  if (r.outcome === "joined") logAudit("group_joined_by_link", { actorUserId: userId, conversationId: r.conversationId }, true);
   res.json({ success: true, conversationId: r.conversationId, alreadyMember: r.outcome === "already" });
 }));
 

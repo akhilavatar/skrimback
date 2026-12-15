@@ -21,6 +21,8 @@ describe("Part 63 — round 12: group call ringing", () => {
 
   beforeAll(async () => {
     server = await getTestServer();
+    // Groups only add real accounts (Medium round 2), so these test users get a profile row.
+    for (const u of [admin, member, outsider, `part63-owner-${stamp}`, `part63-friend-${stamp}`]) await pool.query(`INSERT INTO users (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, [u]);
     await createGroupChat(chatId, admin);
     await addMember(chatId, admin, member, "member");
   });
