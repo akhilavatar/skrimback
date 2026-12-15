@@ -35,7 +35,7 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logInfo, logWarn, logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { createContentReportSchema } from "./validators/contentReportSchemas.js";
-import { createContentReport, checkPersonOrMessageReport, ReportTargetNotFoundError, CannotReportSelfError } from "./services/contentReportsService.js";
+import { createContentReport, checkPersonOrMessageReport, checkContentItemReport, ReportTargetNotFoundError, CannotReportSelfError } from "./services/contentReportsService.js";
 import { contentReportsRequestsTotal } from "./metrics/definitions.js";
 
 const createLimiter = new TokenBucketRateLimiter("http-content-reports-create");
@@ -65,29 +65,35 @@ contentReportsRouter.post("/content-reports", requireJwtAuth, (req: Request, res
       return;
     }
 
-    if (reportedUserId) {
-      try {
-        await checkPersonOrMessageReport(reporterUserId, reportedUserId, conversationId);
-      } catch (err) {
-        if (err instanceof CannotReportSelfError) {
-          contentReportsRequestsTotal.inc({ outcome: "invalid" });
-          sendValidationError(res, err.message);
-          return;
-        }
-        if (err instanceof ReportTargetNotFoundError) {
-          contentReportsRequestsTotal.inc({ outcome: "not_found" });
-          res.status(404).json({ success: false, error: "Not found" });
-          return;
-        }
-        throw err;
+    let authorUserId: string | undefined;
+    try {
+      if (reportedUserId) await checkPersonOrMessageReport(reporterUserId, reportedUserId, conversationId);
+      else authorUserId = await checkContentItemReport(reporterUserId, contentType, contentId);
+    } catch (err) {
+      if (err instanceof CannotReportSelfError) {
+        contentReportsRequestsTotal.inc({ outcome: "invalid" });
+        sendValidationError(res, err.message);
+        return;
       }
+      if (err instanceof ReportTargetNotFoundError) {
+        contentReportsRequestsTotal.inc({ outcome: "not_found" });
+        res.status(404).json({ success: false, error: "Not found" });
+        return;
+      }
+      throw err;
     }
 
-    const report = await createContentReport(reporterUserId, contentType, contentId, reason, details, { reportedUserId, conversationId });
+    const report = await createContentReport(reporterUserId, contentType, contentId, reason, details, { reportedUserId: reportedUserId ?? authorUserId, conversationId });
+    const { created, ...reportView } = report;
+    if (!created) {
+      contentReportsRequestsTotal.inc({ outcome: "duplicate" });
+      res.status(200).json({ success: true, report: reportView, alreadyReported: true });
+      return;
+    }
     logInfo("Content report created", { reportId: report.id, contentType, contentId, reporterUserId });
-    logAudit("content_reported", { reportId: report.id, contentType, contentId, reason, actorUserId: reporterUserId, ...(reportedUserId ? { reportedUserId } : {}) }, true);
+    logAudit("content_reported", { reportId: report.id, contentType, contentId, reason, actorUserId: reporterUserId, ...(reportedUserId ?? authorUserId ? { reportedUserId: reportedUserId ?? authorUserId } : {}) }, true);
     contentReportsRequestsTotal.inc({ outcome: "success" });
-    res.status(201).json({ success: true, report });
+    res.status(201).json({ success: true, report: reportView });
   })().catch(next);
 });
 

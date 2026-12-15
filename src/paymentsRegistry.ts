@@ -37,7 +37,7 @@ import type { NextFunction, Request, Response } from "express";
 import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
-import { logWarn } from "./logger.js";
+import { logWarn, logAudit } from "./logger.js";
 import { createOrderSchema, verifyPaymentSchema } from "./validators/paymentSchemas.js";
 import { AdCampaignNotPayableError, AlreadyPaidError, createOrder, verifyAndMarkPaid, WorldNotForSaleError } from "./services/paymentsService.js";
 import { maybeCreditCoinPackPurchase, UnknownCoinPackError } from "./services/coinsService.js";
@@ -119,6 +119,7 @@ paymentsRouter.post("/payments/create-order", requireJwtAuth, (req: Request, res
     }
 
     paymentOrdersCreatedTotal.inc({ purchase_type: purchaseTypeMetricLabel(purchaseType) });
+    logAudit("payment_order_created", { actorUserId: req.authUser!.userId, orderId: order.orderId, amount: order.amount, currency: order.currency, purchaseType: order.purchaseType }, true);
     res.json({
       success: true,
       orderId: order.orderId,
@@ -177,6 +178,7 @@ paymentsRouter.post("/payments/verify", requireJwtAuth, (req: Request, res: Resp
         // see promoteService.ts's maybeActivateAdCampaignPurchase doc
         // comment.
         const adCampaignResult = await maybeActivateAdCampaignPurchase(userId, razorpay_order_id, result.purchaseType);
+        logAudit("payment_verified", { actorUserId: userId, orderId: razorpay_order_id, amount: result.amount, currency: result.currency, purchaseType: result.purchaseType, coinsCredited: creditResult.credited ? creditResult.coins : 0 }, true);
 
         res.json({
           success: true,

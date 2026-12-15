@@ -1,10 +1,11 @@
+import { retryAfterHeader } from "./middleware/retryAfter.js";
 import "dotenv/config";
 import cors from "cors";
 import express from "express";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
-import { getPublicKeyRegistrySize, keyRegistryRouter } from "./keyRegistry.js";
+import { keyRegistryRouter } from "./keyRegistry.js";
 import { groupKeyRegistryRouter } from "./groupKeyRegistry.js";
 import { backupCodeRouter } from "./backupCodeRegistry.js";
 import { qrPairingRouter } from "./qrPairingRegistry.js";
@@ -162,9 +163,9 @@ import { initDuplicateJoinGuard, disconnectExistingConnection, disconnectAllConn
 import { WsMessageRateLimiter } from "./ratelimit/wsRateLimiter.js";
 import { validateMessage, type KnownMessageType } from "./validators/messageSchemas.js";
 import type { AuthenticatedUser } from "./types/auth.types.js";
-import { createLiveKitMediaServerAdapter, selectMediaServerAdapter } from "./media/mediaServerAdapter.js";
+import { createLiveKitMediaServerAdapter, selectMediaServerAdapter, kickFromSfuRoom } from "./media/mediaServerAdapter.js";
 import { sfuJoinBlockedTotal, qrPairingEventsTotal } from "./metrics/definitions.js";
-import { parseWorldVoiceRoomId } from "./types/room.types.js";
+import { parseWorldVoiceRoomId, STREAM_ROOM_TYPES } from "./types/room.types.js";
 import { pairRoomPeer } from "./services/pairRoomId.js";
 import { endActiveSessionForRoomIfAny } from "./services/worldVoiceService.js";
 import {
@@ -400,6 +401,12 @@ interface RejoinStreamMessage {
 interface RaiseHandMessage {
   type: "raise-hand";
   raised: boolean;
+}
+
+interface MediaStateMessage {
+  type: "media-state";
+  muted: boolean;
+  cameraOff: boolean;
 }
 
 interface TypingMessage {
@@ -893,7 +900,14 @@ async function handleJoin(
     });
   });
 
-  send(socket, { type: "joined", roomId, userId, role, members });
+  // CALL-B14: say whether this person can use host controls here, so the
+  // app only shows them to the real host or a moderator.
+  const canModerate = await roomAuthorizationService.isHostOrModerator(userId, roomId).catch(() => false);
+  send(socket, { type: "joined", roomId, userId, role, members, canModerate });
+  // CALL-B13: a host mute survives rejoining — tell the rejoined person again.
+  if (await redis.sismember(hostMutedKey(roomId), userId).catch(() => 0)) {
+    send(socket, { type: "participant-mute-changed", targetId: userId, muted: true, changedBy: null });
+  }
   endJoinTimer();
   await broadcastToRoom(roomId, { type: "user-joined", userId, role }, userId);
   if (message.inviteeIds?.length && !members.some((m) => m !== userId)) {
@@ -1068,6 +1082,13 @@ async function handleRelay(socket: WebSocket, message: RelayMessage): Promise<vo
   }
 
   await setLastSeq(info.userId, info.deviceId, seq);
+
+  // CALL-B13: people who block each other can't ring each other, even if
+  // they share a room (checked for the first message of a call).
+  if (type === "offer" && targetId && targetId !== info.userId && (await areBlockedEitherDirection(info.userId, targetId))) {
+    send(socket, { type: "call-unavailable", targetId });
+    return;
+  }
 
   if (type === "ice-restart" || type === "renegotiate-offer" || type === "renegotiate-answer") {
     // Signaling Phase 5: this server only relays these (Phase 3a's
@@ -1462,6 +1483,7 @@ const PAIR_BLOCK_SILENT_TYPES = new Set([
   "message-reaction-removed",
   "typing",
   "raise-hand",
+  "media-state",
 ]);
 
 /**
@@ -2593,6 +2615,10 @@ async function handleHostMuteParticipant(
   }
 
   logAudit("participant_mute_changed", { roomId: info.roomId, actorUserId: authUser.userId, targetId: message.targetId, muted: message.muted }, false);
+  // CALL-B13: remember the host mute so the target can't simply unmute
+  // themselves (their "media-state" unmute is refused until a host lifts it).
+  if (message.muted) await redis.sadd(hostMutedKey(info.roomId), message.targetId).then(() => redis.expire(hostMutedKey(info.roomId), 24 * 3600));
+  else await redis.srem(hostMutedKey(info.roomId), message.targetId);
 
   await broadcastToRoom(info.roomId, {
     type: "participant-mute-changed",
@@ -2623,6 +2649,13 @@ async function handleHostRemoveParticipant(
   logAudit("participant_removed", { roomId: info.roomId, actorUserId: authUser.userId, targetId: message.targetId }, false);
 
   await roomAuthorizationService.removeRoomMember(info.roomId, message.targetId);
+  // CALL-B13: a removed person can't rejoin on their old invite, and their
+  // SFU (LiveKit) connection is closed now, not whenever it drops by itself.
+  await pool.query(
+    `UPDATE call_invites SET status = 'revoked' WHERE room_id = $1 AND invitee_id = $2 AND status = ANY($3::text[])`,
+    [info.roomId, message.targetId, ["pending", "accepted"]],
+  ).catch(() => undefined);
+  await kickFromSfuRoom(info.roomId, message.targetId);
 
   // Reuses the SAME force-disconnect mechanism Phase 6d built for the
   // duplicate-connection-on-join fix (src/ws/duplicateJoinGuard.ts) — their
@@ -2729,6 +2762,28 @@ async function handleRaiseHand(socket: WebSocket, message: RaiseHandMessage, aut
     type: "raise-hand-update",
     userId: authUser.userId,
     raised: message.raised,
+    timestamp: new Date().toISOString(),
+  });
+}
+
+/** CALL-B09: tell everyone else in the call that this person's mic or camera changed. */
+async function handleMediaState(socket: WebSocket, message: MediaStateMessage, authUser: AuthenticatedUser): Promise<void> {
+  const info = getClientInfo(socket);
+  if (!info) {
+    sendError(socket, "You must join a room before sending this message type.", "UNAUTHORIZED");
+    return;
+  }
+  // CALL-B13: someone a host muted can't announce themselves as unmuted.
+  let muted = message.muted;
+  if (!muted && (await redis.sismember(hostMutedKey(info.roomId), authUser.userId).catch(() => 0))) {
+    muted = true;
+    send(socket, { type: "participant-mute-changed", targetId: authUser.userId, muted: true, changedBy: null });
+  }
+  await broadcastToRoom(info.roomId, {
+    type: "media-state-update",
+    userId: authUser.userId,
+    muted,
+    cameraOff: message.cameraOff,
     timestamp: new Date().toISOString(),
   });
 }
@@ -2912,6 +2967,11 @@ interface PollMeta {
   startedAt: string;
 }
 
+/** People a host muted in this room (CALL-B13). */
+function hostMutedKey(roomId: string): string {
+  return `room:${roomId}:host-muted`;
+}
+
 function pollMetaKey(roomId: string): string {
   return `poll:${roomId}:meta`;
 }
@@ -3053,6 +3113,20 @@ async function endPollState(roomId: string, poll: PollMeta): Promise<void> {
 }
 
 /**
+ * CALL-B13: in a live STREAM, only hosts/moderators may start or end polls
+ * (viewers shouldn't be able to take over the poll). Calls keep the
+ * any-member rule described below.
+ */
+async function isStreamRoom(roomId: string): Promise<boolean> {
+  const r = await pool.query<{ room_type: string }>("SELECT room_type FROM rooms WHERE room_id = $1", [roomId]).catch(() => ({ rows: [] as { room_type: string }[] }));
+  return (STREAM_ROOM_TYPES as readonly string[]).includes(r.rows[0]?.room_type ?? "");
+}
+async function mayRunPoll(roomId: string, userId: string): Promise<boolean> {
+  if (!(await isStreamRoom(roomId))) return true;
+  return canManageStreamChat(roomId, userId);
+}
+
+/**
  * No host/moderator check — a poll is a chat-content action, not a
  * "who's in charge" one, same authorization posture as task-create/
  * task-toggle/task-delete: any already-joined room member (proven by
@@ -3071,6 +3145,10 @@ async function handlePollStart(socket: WebSocket, message: PollStartMessage, aut
   const info = getClientInfo(socket);
   if (!info) {
     sendError(socket, "You must join a room before sending this message type.", "UNAUTHORIZED");
+    return;
+  }
+  if (!(await mayRunPoll(info.roomId, authUser.userId))) {
+    sendError(socket, "Only the stream's hosts can start or end polls.", "UNAUTHORIZED");
     return;
   }
 
@@ -3139,6 +3217,10 @@ async function handlePollEnd(socket: WebSocket, message: PollEndMessage, authUse
   const info = getClientInfo(socket);
   if (!info) {
     sendError(socket, "You must join a room before sending this message type.", "UNAUTHORIZED");
+    return;
+  }
+  if (!(await mayRunPoll(info.roomId, authUser.userId))) {
+    sendError(socket, "Only the stream's hosts can start or end polls.", "UNAUTHORIZED");
     return;
   }
 
@@ -3357,7 +3439,10 @@ async function handleIncomingMessage(
 
   // Phase 6c: wsRateLimiter.allow is now Redis-backed (shared across
   // instances), hence the await.
-  if (!(await wsRateLimiter.allow(authUser.userId, type))) {
+  const fanoutId = typeof (message as { fanoutId?: unknown }).fanoutId === "string" && (message as { targetDeviceId?: unknown }).targetDeviceId
+    ? (message as { fanoutId: string }).fanoutId
+    : undefined;
+  if (!(await wsRateLimiter.allow(authUser.userId, type, fanoutId))) {
     logWarn("WS rate limit exceeded", { connectionId, userId: authUser.userId, type });
     sendError(socket, `Rate limit exceeded for message type "${type}".`, "RATE_LIMITED");
     rateLimitViolationsTotal.inc({ surface: "ws", rule: type });
@@ -3498,6 +3583,9 @@ async function handleIncomingMessage(
     case "raise-hand":
       await handleRaiseHand(socket, message as RaiseHandMessage, authUser);
       return;
+    case "media-state":
+      await handleMediaState(socket, message as MediaStateMessage, authUser);
+      return;
     case "typing":
       await handleTyping(socket, message as TypingMessage, authUser);
       return;
@@ -3624,6 +3712,7 @@ app.use(livekitWebhookRouter);
 // `app.use(express.json())`.
 applyHttpSecurity(app);
 app.use(requestContext);
+app.use(retryAfterHeader);
 
 // -----------------------------------------------------------------------------
 // CORS
@@ -3650,36 +3739,10 @@ if (config.allowedOrigins.length > 0) {
 
 app.use(cors(corsOptions));
 
+// SYS-B02: /health is public, so it no longer reports key, connection or
+// room counts (those are in /metrics, which needs the scraper's token).
 app.get("/health", (_req, res) => {
-  getPublicKeyRegistrySize()
-    .then((registeredKeysCount) => {
-      res.json({
-        status: "ok",
-        service: "skrimchat-signaling",
-        registeredKeysCount,
-        // Signaling Phase 2: minimal, local-only counters (no Prometheus/
-        // CloudWatch export — that's Phase 5). `localActiveConnections` is
-        // this instance's own WebSocketServer client count;
-        // `localActiveRooms` is how many rooms this instance currently has
-        // at least one local member in (src/redis/roomState.ts) — neither
-        // is a cluster-wide total, just what THIS process can see cheaply
-        // without an extra Redis round trip.
-        localActiveConnections: wss.clients.size,
-        localActiveRooms: getLocalActiveRoomCount(),
-      });
-    })
-    .catch((err: unknown) => {
-      logError("Failed to read registeredKeysCount for /health", {
-        message: err instanceof Error ? err.message : String(err),
-      });
-      res.json({
-        status: "ok",
-        service: "skrimchat-signaling",
-        registeredKeysCount: null,
-        localActiveConnections: wss.clients.size,
-        localActiveRooms: getLocalActiveRoomCount(),
-      });
-    });
+  res.json({ status: "ok", service: "skrimchat-signaling" });
 });
 
 // ECS liveness probe: process is up and the event loop is responsive.
@@ -3755,8 +3818,17 @@ app.get("/ready", (_req, res) => {
 // Phase 5" section for this recommendation stated explicitly (this is an
 // infra/security-group concern, not something app code can enforce on its
 // own).
-if (config.metricsEnabled) {
-  app.get("/metrics", (_req, res) => {
+// SYS-B02: with METRICS_TOKEN set, the scraper must send it as a bearer
+// token; in production without one, /metrics is turned off.
+if (config.metricsEnabled && (config.metricsToken || !config.isProduction)) {
+  app.get("/metrics", (req, res) => {
+    if (config.metricsToken) {
+      const got = String(req.headers.authorization ?? "");
+      const want = `Bearer ${config.metricsToken}`;
+      const ok = got.length === want.length && timingSafeEqual(Buffer.from(got), Buffer.from(want));
+      if (!ok) { res.status(401).send(""); return; }
+    }
+    res.removeHeader("Access-Control-Allow-Origin");
     registry
       .metrics()
       .then((body) => {

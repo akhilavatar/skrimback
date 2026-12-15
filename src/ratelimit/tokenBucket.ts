@@ -17,6 +17,7 @@
 // -----------------------------------------------------------------------------
 
 import { redis } from "../redis/client.js";
+import { noteRateLimitWait } from "../middleware/retryAfter.js";
 
 export interface RateLimitRule {
   max: number;
@@ -45,10 +46,12 @@ else
   end
 end
 
-local allowed = 0
+local allowed = 1
 if tokens >= 1 then
   tokens = tokens - 1
-  allowed = 1
+else
+  -- SYS-B09: how many ms until one whole token is back (sent as a negative number).
+  allowed = -math.max(1, math.ceil((1 - tokens) * windowMs / max))
 end
 
 redis.call("HMSET", key, "tokens", tostring(tokens), "lastRefill", tostring(lastRefill))
@@ -66,8 +69,10 @@ export class TokenBucketRateLimiter {
 
   /** @returns true if the request is allowed (and consumes a token), false if rate-limited. */
   async consume(key: string, rule: RateLimitRule): Promise<boolean> {
-    const result = await redis.eval(TOKEN_BUCKET_SCRIPT, 1, this.redisKey(key), rule.max, rule.windowMs, Date.now());
-    return result === 1;
+    const result = Number(await redis.eval(TOKEN_BUCKET_SCRIPT, 1, this.redisKey(key), rule.max, rule.windowMs, Date.now()));
+    if (result === 1) return true;
+    noteRateLimitWait(-result);
+    return false;
   }
 
   /** Drop a key's bucket, e.g. on disconnect, to bound memory growth. */

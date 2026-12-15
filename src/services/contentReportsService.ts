@@ -66,13 +66,11 @@ function mapRow(row: ContentReportDbRow): ContentReportView {
 }
 
 /**
- * No dedup/uniqueness constraint — a reporter reporting the same content
- * twice creates two real, independent rows (see the migration's doc
- * comment for why this is deliberate, not an oversight). No check that
- * `contentId` actually resolves to a real, existing content item either —
- * this task's own scope is the reporting mechanism/data capture, and a
- * report referencing content that's since been deleted is still a real,
- * useful signal for a future moderation tool, not an error.
+ * SYS-B07: one report per person per item. A repeat report from the same
+ * person returns their first report (`created: false`) instead of adding a
+ * row, so one person can't pile up reports on one item.
+ * SYS-B08: angle brackets are taken out of `details` so a future review
+ * screen can't be tricked into showing markup.
  */
 export async function createContentReport(
   reporterUserId: string,
@@ -81,14 +79,37 @@ export async function createContentReport(
   reason: ContentReportReason,
   details: string | undefined,
   extra: { reportedUserId?: string; conversationId?: string } = {},
-): Promise<ContentReportView> {
+): Promise<ContentReportView & { created: boolean }> {
+  const cleanDetails = details === undefined ? null : details.replace(/[<>]/g, "").trim() || null;
   const result = await pool.query<ContentReportDbRow>(
     `INSERT INTO content_reports (reporter_user_id, content_type, content_id, reason, details, reported_user_id, conversation_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (reporter_user_id, content_type, content_id) DO NOTHING
      RETURNING *`,
-    [reporterUserId, contentType, contentId, reason, details ?? null, extra.reportedUserId ?? null, extra.conversationId ?? null],
+    [reporterUserId, contentType, contentId, reason, cleanDetails, extra.reportedUserId ?? null, extra.conversationId ?? null],
   );
-  return mapRow(result.rows[0]);
+  if (result.rows[0]) return { ...mapRow(result.rows[0]), created: true };
+  const existing = await pool.query<ContentReportDbRow>(
+    `SELECT * FROM content_reports WHERE reporter_user_id = $1 AND content_type = $2 AND content_id = $3`,
+    [reporterUserId, contentType, contentId],
+  );
+  return { ...mapRow(existing.rows[0]), created: false };
+}
+
+const CONTENT_TABLES: Record<string, string> = { pulse_post: "pulse_posts", spark: "sparks", vibe: "vibes" };
+
+/**
+ * SYS-B07: a Pulse post, Spark or Vibe must exist to be reported, and its
+ * author can't report it. Returns the author so the report records who
+ * posted it.
+ */
+export async function checkContentItemReport(reporterUserId: string, contentType: string, contentId: string): Promise<string> {
+  const table = CONTENT_TABLES[contentType];
+  if (!table) throw new ReportTargetNotFoundError();
+  const r = await pool.query<{ author_user_id: string }>(`SELECT author_user_id FROM ${table} WHERE id = $1`, [contentId]);
+  if (!r.rows[0]) throw new ReportTargetNotFoundError();
+  if (r.rows[0].author_user_id === reporterUserId) throw new CannotReportSelfError();
+  return r.rows[0].author_user_id;
 }
 
 export class ReportTargetNotFoundError extends Error {

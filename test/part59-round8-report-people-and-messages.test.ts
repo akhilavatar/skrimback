@@ -56,7 +56,8 @@ describe("Part 59 — round 8: reporting people and messages", () => {
 
   it("still takes post reports, and still checks their ids", async () => {
     // (another reporter: each person can only send a few reports a minute)
-    expect((await report(cat, { contentType: "pulse_post", contentId: "00000000-0000-4000-8000-000000000000", reason: "spam" })).status).toBe(201);
+    // Medium round 3 (SYS-B07): a post that doesn't exist is now 404.
+    expect((await report(cat, { contentType: "pulse_post", contentId: "00000000-0000-4000-8000-000000000000", reason: "spam" })).status).toBe(404);
     expect((await report(cat, { contentType: "pulse_post", contentId: "not-a-uuid", reason: "spam" })).status).toBe(400);
     expect((await report(cat, { contentType: "chat_message", contentId: "m1", reason: "spam" })).status).toBe(400);
   });

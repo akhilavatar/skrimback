@@ -50,7 +50,7 @@ import type { NextFunction, Request, Response } from "express";
 import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
-import { logWarn } from "./logger.js";
+import { logWarn, logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { listCoinTransactionsQuerySchema, coinAmountReasonSchema } from "./validators/coinsSchemas.js";
 import { getBalance, listTransactions, creditCoins, debitCoins, InsufficientCoinsError } from "./services/coinsService.js";
@@ -178,6 +178,7 @@ coinsRouter.post("/skrimchat-coins/earn", requireJwtAuth, (req: Request, res: Re
     }
     const { balance, totalEarned, totalSpent } = await creditCoins(callerUserId, credit, `client_earn:${reason}`.slice(0, 200));
     coinsRequestsTotal.inc({ action: "earn", outcome: "success" });
+    logAudit("coins_earned", { actorUserId: callerUserId, amount: credit, reason }, true);
     res.status(200).json({ success: true, credited: credit, dailyLimitReached: credit < amount, balance, totalEarned, totalSpent });
   })().catch(next);
 });
@@ -203,6 +204,7 @@ coinsRouter.post("/skrimchat-coins/spend", requireJwtAuth, (req: Request, res: R
     try {
       const { balance, totalEarned, totalSpent } = await debitCoins(callerUserId, amount, reason);
       coinsRequestsTotal.inc({ action: "spend", outcome: "success" });
+      logAudit("coins_spent", { actorUserId: callerUserId, amount, reason }, true);
       res.status(200).json({ success: true, balance, totalEarned, totalSpent });
     } catch (err) {
       if (err instanceof InsufficientCoinsError) {

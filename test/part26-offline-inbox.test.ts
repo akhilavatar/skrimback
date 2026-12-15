@@ -56,10 +56,12 @@ describe("Part 26 — offline delivery (encrypted inbox)", () => {
     expect(await inbox(cat, dev.cat, room)).toEqual([]);
     // someone else can't read or ack it
     expect(await inbox(cat, dev.bob, room)).toEqual([]);
-    expect((await (await http("POST", "/inbox/ack", cat, { ids: [entry.inboxId] })).json()).deleted).toBe(0);
+    expect((await (await http("POST", "/inbox/ack", cat, { deviceId: dev.cat, ids: [entry.inboxId] })).json()).deleted).toBe(0);
     const summary = (await (await http("GET", `/inbox/summary?deviceId=${dev.bob}`, bob)).json()).rooms;
     expect(summary[room]).toBe(1);
-    expect((await (await http("POST", "/inbox/ack", bob, { ids: [entry.inboxId] })).json()).deleted).toBe(1);
+    // SYS-B04: another of Bob's devices (wrong deviceId) can't clear this device's copy.
+    expect((await (await http("POST", "/inbox/ack", bob, { deviceId: "some-other-device", ids: [entry.inboxId] })).json()).deleted).toBe(0);
+    expect((await (await http("POST", "/inbox/ack", bob, { deviceId: dev.bob, ids: [entry.inboxId] })).json()).deleted).toBe(1);
     expect(await inbox(bob, dev.bob, room)).toEqual([]);
   });
 
@@ -71,7 +73,7 @@ describe("Part 26 — offline delivery (encrypted inbox)", () => {
     const live = await b.waitFor((m) => m.type === "message-edit");
     expect(live.inboxId).toMatch(/^[0-9]+$/);
     expect((await inbox(bob, dev.bob, room)).map((e) => e.inboxId)).toEqual([live.inboxId]);
-    await http("POST", "/inbox/ack", bob, { ids: [live.inboxId] });
+    await http("POST", "/inbox/ack", bob, { deviceId: dev.bob, ids: [live.inboxId] });
   });
 
   it("groups: each member device's copy is kept; spoofed or non-member copies are not; one notification per cooldown", async () => {
