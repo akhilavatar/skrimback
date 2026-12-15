@@ -573,7 +573,10 @@ userProfileRouter.get("/users/:username", requireJwtAuth, (req: Request, res: Re
     // still surface as a 500 (via the outer .catch(next)) rather than
     // silently dropping the view — same posture as every other real
     // write in this route file.
-    if (profile.userId !== callerUserId) {
+    // Round 14 (IDN-B43): only count a view when the app says the profile
+    // screen itself was opened (?view=1). Avatars, name lookups and other
+    // background reads of this route used to count as profile visits.
+    if (profile.userId !== callerUserId && req.query.view === "1") {
       const viewResult = await recordProfileView(callerUserId, profile.userId);
       profileViewsRecordedTotal.inc({ outcome: viewResult.counted ? "counted" : "deduped" });
     }
