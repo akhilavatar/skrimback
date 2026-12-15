@@ -5,7 +5,7 @@
 //   GET    /vyapora/catalog                    categories, units, seller types, safety tips
 //   GET    /vyapora/shop/me                    my shop + stats (retries pending photo checks)
 //   PUT    /vyapora/shop/me                    create / update my shop
-//   GET    /vyapora/shops/:userId              a shop page (listings + reviews)
+//   GET    /vyapora/shops/:shopId              a shop page (listings + reviews); shopId is the shop's public id
 //   GET    /vyapora/catalog?lang=te             shared categories in the user's language (13 languages)
 //   GET    /vyapora/me/categories              my buyer/seller category choices + language
 //   PUT    /vyapora/me/categories/:role        save (order = display order; unlisted = hidden for me)
@@ -13,7 +13,7 @@
 //   PUT    /vyapora/me/language
 //   GET/POST /vyapora/folders, PATCH/DELETE /vyapora/folders/:id, POST/DELETE .../items   private folders
 //   GET/POST /vyapora/category-suggestions      "please add a category" (team reviews)
-//   GET    /vyapora/listings                   search: q, category, kind, state, district, sort, near*, saved, sellerId, offset
+//   GET    /vyapora/listings                   search: q, category, kind, state, district, sort, near*, saved, shopId, offset
 //   POST   /vyapora/listings                   add a listing (photos checked)
 //   GET    /vyapora/listings/:id
 //   PUT    /vyapora/listings/:id
@@ -31,9 +31,10 @@
 //   GET    /vyapora/quotes/mine                quotes I sent
 //   POST   /vyapora/quotes/:id/respond         {action: accepted|declined} (buyer)
 //   POST   /vyapora/quotes/:id/withdraw        (seller)
-//   POST   /vyapora/shops/:userId/review       {rating, text}
-//   POST   /vyapora/report                     {listingId|requirementId|sellerId, reason, details?, block?}
-//   POST   /vyapora/block                      {userId}
+//   POST   /vyapora/shops/:shopId/review       {rating, text}
+//   POST   /vyapora/reviews/:id/reply          {text} (the shop owner; "" clears it)
+//   POST   /vyapora/report                     {listingId|requirementId|reviewId|shopId, reason, details?, block?}
+//   POST   /vyapora/block                      {shopId} or {enquiryId} (the other person of that lead)
 //   GET    /vyapora/group-buys?mine&category&district
 //   POST   /vyapora/group-buys
 //   POST   /vyapora/group-buys/:id/join        {quantity} (0 = leave)
@@ -67,7 +68,15 @@ const paise = z.number().int().min(0).max(100_000_000_00); // up to ₹100 crore
 const text = (max: number) => z.string().max(max);
 const place = { state: text(60).optional(), district: text(60).optional(), village: text(80).optional(), pincode: z.string().regex(/^\d{0,6}$/).optional() };
 const mediaUrl = z.string().trim().max(2048).regex(/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)/, "Upload photos from the app.");
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const SHOP_RE = /^s[0-9a-f]{16}$/;
+/** VYA-B18: a real calendar date ("2026-13-45" is refused, not a server error). */
+const realDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.").refine((v) => {
+  const [y, m, d] = v.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+}, "Choose a real date.");
+/** ...that isn't already over (India time, like the rest of Vyapora). */
+const date = realDate.refine((v) => v >= vy.todayIndia(), "Choose today or a later date.");
 
 const shopSchema = z.object({
   name: z.string().trim().min(2).max(80),
@@ -122,11 +131,12 @@ const groupSchema = z.object({
 const reportSchema = z.object({
   listingId: uuid.optional(),
   requirementId: uuid.optional(),
-  sellerId: z.string().regex(USER_RE).optional(),
+  reviewId: uuid.optional(),
+  shopId: z.string().regex(SHOP_RE).optional(),
   reason: z.enum(REPORT_REASONS),
   details: text(1000).nullable().optional(),
   block: z.boolean().optional(),
-}).refine((v) => v.listingId || v.requirementId || v.sellerId, "Say what you're reporting.");
+}).refine((v) => [v.listingId, v.requirementId, v.reviewId, v.shopId].filter(Boolean).length === 1, "Say what you're reporting.");
 
 type Handler = (req: Request, res: Response, userId: string) => Promise<unknown>;
 function route(kind: "read" | "write", fn: Handler) {
@@ -183,30 +193,43 @@ vyaporaRouter.put("/vyapora/shop/me", auth, route("write", async (req, res, me) 
   if (!body) return;
   res.json({ success: true, shop: await vy.upsertShop(me, body) });
 }));
-vyaporaRouter.get("/vyapora/shops/:userId", auth, route("read", async (req, res, me) => {
-  const id = String(req.params.userId);
-  if (!USER_RE.test(id)) return res.status(404).json({ success: false, error: "Shop not found." });
-  res.json({ success: true, ...(await vy.getShop(me, id)), canReview: await vy.canReview(me, id) });
+/** VYA-B03: shops are opened by their public id; the owner's account id never leaves the server. */
+const shopParam = async (req: Request, res: Response): Promise<string | null> => {
+  const id = String(req.params.shopId);
+  if (!SHOP_RE.test(id)) { res.status(404).json({ success: false, error: "Shop not found." }); return null; }
+  return vy.resolveShop(id);
+};
+vyaporaRouter.get("/vyapora/shops/:shopId", auth, route("read", async (req, res, me) => {
+  const seller = await shopParam(req, res);
+  if (!seller) return;
+  res.json({ success: true, ...(await vy.getShop(me, seller)), canReview: await vy.canReview(me, seller) });
 }));
-vyaporaRouter.post("/vyapora/shops/:userId/review", auth, route("write", async (req, res, me) => {
-  const id = String(req.params.userId);
-  if (!USER_RE.test(id)) return res.status(404).json({ success: false, error: "Shop not found." });
+vyaporaRouter.post("/vyapora/shops/:shopId/review", auth, route("write", async (req, res, me) => {
+  const seller = await shopParam(req, res);
+  if (!seller) return;
   const body = parse(z.object({ rating: z.number().int().min(1).max(5), text: text(500).optional() }), req.body, res);
   if (!body) return;
-  await vy.upsertReview(me, id, body.rating, body.text || "");
-  res.json({ success: true, reviews: await vy.listReviews(id) });
+  await vy.upsertReview(me, seller, body.rating, body.text || "");
+  res.json({ success: true, reviews: await vy.listReviews(seller, me) });
+}));
+vyaporaRouter.post("/vyapora/reviews/:id/reply", auth, route("write", async (req, res, me) => {
+  const id = idParam(req, res);
+  const body = id && parse(z.object({ text: text(500) }), req.body, res);
+  if (!id || !body) return;
+  res.json({ success: true, reviews: await vy.replyToReview(me, id, body.text) });
 }));
 
 // ---- listings
 vyaporaRouter.get("/vyapora/listings", auth, route("read", async (req, res, me) => {
   const kind = q(req, "kind");
   const sort = q(req, "sort");
-  const sellerId = q(req, "sellerId");
+  const shopId = q(req, "shopId");
+  const sellerId = shopId && SHOP_RE.test(shopId) ? await vy.resolveShop(shopId) : undefined;
   const r = await vy.searchListings(me, {
     q: q(req, "q"), category: q(req, "category"), subcategory: q(req, "subcategory"),
     listingType: LISTING_TYPES.includes(q(req, "listingType") as ListingType) ? (q(req, "listingType") as ListingType) : undefined,
     personal: q(req, "personal") === "1", kind: kind === "product" || kind === "service" ? kind : undefined,
-    state: q(req, "state"), district: q(req, "district"), sellerId: sellerId && USER_RE.test(sellerId) ? sellerId : undefined,
+    state: q(req, "state"), district: q(req, "district"), sellerId,
     sort: sort && ["nearby", "newest", "price_low", "price_high"].includes(sort) ? (sort as vy.SearchInput["sort"]) : undefined,
     near: { state: q(req, "nearState"), district: q(req, "nearDistrict"), pincode: q(req, "nearPincode") },
     savedOnly: q(req, "saved") === "1", offset: Number(q(req, "offset")) || 0, limit: Number(q(req, "limit")) || 30,
@@ -314,13 +337,16 @@ vyaporaRouter.post("/vyapora/quotes/:id/withdraw", auth, route("write", async (r
 vyaporaRouter.post("/vyapora/report", auth, route("write", async (req, res, me) => {
   const body = parse(reportSchema, req.body, res);
   if (!body) return;
-  await vy.report(me, body);
-  res.json({ success: true });
+  const { shopId, ...rest } = body;
+  const r = await vy.report(me, { ...rest, sellerId: shopId ? await vy.resolveShop(shopId) : undefined });
+  res.json({ success: true, ...r });
 }));
 vyaporaRouter.post("/vyapora/block", auth, route("write", async (req, res, me) => {
-  const body = parse(z.object({ userId: z.string().regex(USER_RE) }), req.body, res);
+  // VYA-B03: block a shop by its public id, or the other person of a lead.
+  const body = parse(z.object({ shopId: z.string().regex(SHOP_RE).optional(), enquiryId: uuid.optional() })
+    .refine((v) => !!v.shopId !== !!v.enquiryId, "Say who to block."), req.body, res);
   if (!body) return;
-  await vy.block(me, body.userId);
+  await vy.block(me, body.shopId ? await vy.resolveShop(body.shopId) : await vy.otherPartyOfEnquiry(me, body.enquiryId!));
   res.json({ success: true });
 }));
 

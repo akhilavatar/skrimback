@@ -57,7 +57,7 @@ mediaRouter.post("/media/presigned-url", requireJwtAuth, (req: Request, res: Res
     return;
   }
   const callerUserId = req.authUser!.userId;
-  const { path, contentType } = bodyParsed.data;
+  const { path, contentType, contentLength } = bodyParsed.data;
 
   (async () => {
     const allowed = await presignLimiter.consume(callerUserId, PRESIGN_RATE_LIMIT);
@@ -69,7 +69,7 @@ mediaRouter.post("/media/presigned-url", requireJwtAuth, (req: Request, res: Res
     }
 
     try {
-      const result = await generatePresignedUploadUrl(path, contentType, callerUserId);
+      const result = await generatePresignedUploadUrl(path, contentType, callerUserId, contentLength);
       logAudit("media_presigned_url_issued", { actorUserId: callerUserId, key: result.key }, false);
       mediaPresignedUrlRequestsTotal.inc({ outcome: "success" });
       res.status(200).json({ success: true, uploadUrl: result.uploadUrl, publicUrl: result.publicUrl, key: result.key });

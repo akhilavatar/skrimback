@@ -27,6 +27,9 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { pool } from "./db/pool.js";
+import { config } from "./config.js";
+import { logAudit } from "./logger.js";
+import { extractS3KeyFromUrl } from "./services/s3Client.js";
 import { areBlockedEitherDirection, isPrivateAndLockedForViewer } from "./services/privacyService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-identity-extras-read");
@@ -60,7 +63,7 @@ const publicationSchema = z.object({
   description: z.string().trim().max(2000).optional(),
   fileUrl: httpsUrl,
   fileName: z.string().trim().max(255).optional(),
-  sizeBytes: z.number().int().nonnegative().max(200 * 1024 * 1024).optional(),
+  sizeBytes: z.number().int().nonnegative().max(50 * 1024 * 1024).optional(),
   coverColor: z.string().trim().max(200).optional(),
 });
 const bookmarkSchema = z.object({ pageIndex: z.number().int().min(0).max(100_000), label: z.string().trim().max(120).optional() });
@@ -247,11 +250,18 @@ identityExtrasRouter.post("/publications", requireJwtAuth, route("write", async 
     return;
   }
   const d = p.data;
+  // BOK-B02: the PDF must be your own upload in SkrimChat's media store, so the
+  // reader never loads a page from some other site.
+  if (config.s3) {
+    const key = extractS3KeyFromUrl(d.fileUrl);
+    if (!key || !key.startsWith(`books-media/${me}/`)) return sendValidationError(res, "Upload the PDF from the app.");
+  }
   const r = await pool.query(
     `INSERT INTO pdf_publications (owner_user_id, title, author, publisher, description, file_url, file_name, size_bytes, cover_color)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
     [me, d.title, d.author ?? "", d.publisher ?? "", d.description ?? "", d.fileUrl, d.fileName ?? "", d.sizeBytes ?? 0, d.coverColor ?? ""],
   );
+  logAudit("publication_created", { actorUserId: me, publicationId: r.rows[0].id }, true);
   res.status(201).json({ success: true, publication: mapPublication(r.rows[0]) });
 }));
 
@@ -259,6 +269,7 @@ identityExtrasRouter.delete("/publications/bookmarks/:bookmarkId", requireJwtAut
   if (!UUID_RE.test(String(req.params.bookmarkId))) return void notFound(res);
   const r = await pool.query(`DELETE FROM pdf_bookmarks WHERE id = $1 AND user_id = $2`, [req.params.bookmarkId, me]);
   if (!r.rowCount) return void notFound(res);
+  logAudit("bookmark_deleted", { actorUserId: me, bookmarkId: String(req.params.bookmarkId) }, true);
   res.status(200).json({ success: true });
 }));
 
@@ -266,6 +277,7 @@ identityExtrasRouter.delete("/publications/:id", requireJwtAuth, route("write", 
   if (!UUID_RE.test(String(req.params.id))) return void notFound(res);
   const r = await pool.query(`DELETE FROM pdf_publications WHERE id = $1 AND owner_user_id = $2 RETURNING file_url`, [req.params.id, me]);
   if (!r.rowCount) return void notFound(res);
+  logAudit("publication_deleted", { actorUserId: me, publicationId: String(req.params.id) }, true);
   try {
     const { deleteS3ObjectForMediaUrl } = await import("./services/s3Client.js");
     await deleteS3ObjectForMediaUrl(r.rows[0].file_url);
@@ -299,5 +311,6 @@ identityExtrasRouter.post("/publications/:id/bookmarks", requireJwtAuth, route("
     `INSERT INTO pdf_bookmarks (user_id, publication_id, page_index, label) VALUES ($1, $2, $3, $4) RETURNING *`,
     [me, id, p.data.pageIndex, p.data.label ?? `Page ${p.data.pageIndex + 1}`],
   );
+  logAudit("bookmark_created", { actorUserId: me, publicationId: id }, true);
   res.status(201).json({ success: true, bookmark: mapBookmark(r.rows[0]) });
 }));

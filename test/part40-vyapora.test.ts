@@ -94,9 +94,14 @@ describe("Part 40 — Vyapora", () => {
   });
 
   it("reviews only after real contact", async () => {
-    expect((await http("POST", `/vyapora/shops/${farmer}/review`, shopkeeper, { rating: 1, text: "fake" })).status).toBe(403);
-    expect((await http("POST", `/vyapora/shops/${farmer}/review`, buyer, { rating: 5, text: "Good quality" })).status).toBe(200);
-    const shop = await http("GET", `/vyapora/shops/${farmer}`, shopkeeper);
+    const farmShop = (await http("GET", "/vyapora/shop/me", farmer)).j.shop.shopId;
+    expect((await http("POST", `/vyapora/shops/${farmShop}/review`, shopkeeper, { rating: 1, text: "fake" })).status).toBe(403);
+    // A fresh enquiry isn't enough (Medium round 8); the seller answering it is.
+    expect((await http("POST", `/vyapora/shops/${farmShop}/review`, buyer, { rating: 5, text: "Good quality" })).status).toBe(403);
+    const lead = (await http("GET", "/vyapora/enquiries?role=seller", farmer)).j.enquiries[0];
+    await http("POST", `/vyapora/enquiries/${lead.id}/status`, farmer, { status: "replied" });
+    expect((await http("POST", `/vyapora/shops/${farmShop}/review`, buyer, { rating: 5, text: "Good quality" })).status).toBe(200);
+    const shop = await http("GET", `/vyapora/shops/${farmShop}`, shopkeeper);
     expect(shop.j.shop).toMatchObject({ rating: 5, ratingCount: 1 });
   });
 
@@ -134,7 +139,7 @@ describe("Part 40 — Vyapora", () => {
     await http("POST", `/vyapora/listings/${tomatoId}/save`, buyer, { saved: true });
     expect((await http("GET", "/vyapora/listings?saved=1", buyer)).j.items.map((i: any) => i.id)).toEqual([tomatoId]);
     const me = await http("GET", "/vyapora/shop/me", farmer);
-    expect(me.j.stats).toMatchObject({ listings: 1, leads30: 1, newLeads: 1, quotes30: 1, rating: 5 });
+    expect(me.j.stats).toMatchObject({ listings: 1, leads30: 1, newLeads: 0, quotes30: 1, rating: 5 });
     expect(me.j.stats.views).toBeGreaterThan(0);
   });
 
@@ -143,7 +148,8 @@ describe("Part 40 — Vyapora", () => {
     for (const u of [r1, r2, r3]) await http("POST", "/vyapora/report", u, { listingId: l.j.listing.id, reason: "fake_listing" });
     expect((await http("GET", `/vyapora/listings/${l.j.listing.id}`, buyer)).status).toBe(404);
     expect((await http("GET", `/vyapora/listings/${l.j.listing.id}`, shopkeeper)).j.listing.status).toBe("hidden");
-    await http("POST", "/vyapora/block", farmer, { userId: buyer });
+    const lead = (await http("GET", "/vyapora/enquiries?role=seller", farmer)).j.enquiries[0];
+    expect((await http("POST", "/vyapora/block", farmer, { enquiryId: lead.id })).status).toBe(200);
     expect((await http("GET", `/vyapora/listings/${tomatoId}`, buyer)).status).toBe(404);
     expect((await http("GET", "/vyapora/listings?q=tomato", buyer)).j.items.some((i: any) => i.id === tomatoId)).toBe(false);
     expect((await http("POST", `/vyapora/listings/${tomatoId}/enquire`, buyer, { message: "hi" })).status).toBe(404);

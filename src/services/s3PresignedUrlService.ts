@@ -269,7 +269,10 @@ export interface PresignedUploadResult {
  * becomes a real concern, switching to a presigned POST policy would be the
  * correct future hardening step; not built here.
  */
-export async function generatePresignedUploadUrl(path: string, contentType: string, requesterUserId: string): Promise<PresignedUploadResult> {
+/** BOK-B02: book uploads must be PDFs of at most 50 MB, and the size is signed into the link. */
+export const BOOK_PDF_MAX_BYTES = 50 * 1024 * 1024;
+
+export async function generatePresignedUploadUrl(path: string, contentType: string, requesterUserId: string, contentLength?: number): Promise<PresignedUploadResult> {
   // Request validation runs BEFORE the config.s3 check, deliberately — a
   // malformed/unauthorized request is a client-side problem regardless of
   // this environment's S3 readiness, and should always be reported as a 400,
@@ -285,12 +288,19 @@ export async function generatePresignedUploadUrl(path: string, contentType: stri
     ? ((await pool.query<{ public_id: string }>(`SELECT public_id FROM love_profiles WHERE user_id = $1`, [requesterUserId])).rows[0]?.public_id ?? null)
     : null;
   validateAndAuthorizePath(path, requesterUserId, loveOwnerId);
+  const isBook = path.startsWith("books-media/");
+  if (isBook) {
+    if (contentType !== "application/pdf") throw new InvalidMediaPathError("Books must be PDF files.");
+    if (!contentLength) throw new InvalidMediaPathError("contentLength is required for book uploads.");
+    if (contentLength > BOOK_PDF_MAX_BYTES) throw new InvalidMediaPathError("Book PDFs can be up to 50 MB.");
+  }
 
   if (!config.s3) {
     throw new S3NotConfiguredError();
   }
 
-  const command = new PutObjectCommand({ Bucket: config.s3.bucketName, Key: path, ContentType: contentType });
+  // For books the size is part of the signature, so S3 refuses a bigger file.
+  const command = new PutObjectCommand({ Bucket: config.s3.bucketName, Key: path, ContentType: contentType, ...(isBook ? { ContentLength: contentLength } : {}) });
   const uploadUrl = await getSignedUrl(getS3Client(), command, { expiresIn: PRESIGNED_URL_EXPIRY_SECONDS });
 
   return { uploadUrl, publicUrl: buildPublicUrl(path), key: path };
