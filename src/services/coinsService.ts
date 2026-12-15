@@ -32,6 +32,7 @@
 // -----------------------------------------------------------------------------
 
 import { pool } from "../db/pool.js";
+import type { PoolClient } from "pg";
 import { config } from "../config.js";
 import type { CoinPackDefinition } from "../config.js";
 import { logAudit } from "../logger.js";
@@ -185,37 +186,92 @@ export async function creditCoins(
   reason: string,
   relatedPaymentId?: string,
 ): Promise<CoinBalance> {
-  if (!Number.isInteger(amount) || amount <= 0) {
-    throw new Error(`creditCoins: amount must be a positive integer, got ${amount}`);
-  }
-
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-
-    await client.query(
-      `INSERT INTO coin_transactions (user_id, amount, reason, related_payment_id)
-       VALUES ($1, $2, $3, $4)`,
-      [userId, amount, reason, relatedPaymentId ?? null],
-    );
-
-    const result = await client.query<CoinBalanceDbRow>(
-      `INSERT INTO coin_balances (user_id, balance, total_earned, total_spent, updated_at)
-       VALUES ($1, $2, $2, 0, now())
-       ON CONFLICT (user_id) DO UPDATE SET
-         balance = coin_balances.balance + EXCLUDED.balance,
-         total_earned = coin_balances.total_earned + EXCLUDED.total_earned,
-         updated_at = now()
-       RETURNING balance, total_earned, total_spent`,
-      [userId, amount],
-    );
-
+    const balance = await creditCoinsTx(client, userId, amount, reason, relatedPaymentId);
     await client.query("COMMIT");
+    noteCoinsCredited(userId, amount, reason, relatedPaymentId);
+    return balance;
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
 
-    coinsLedgerTotal.inc({ direction: "credit" });
-    logAudit("coins_credited", { actorUserId: userId, amount, reason, relatedPaymentId: relatedPaymentId ?? null }, true);
+/**
+ * Medium round 10 (COI-B06, PRO-B12): the credit itself, inside a
+ * transaction the caller already opened, so marking something done (a
+ * mission claimed, a payment paid) and moving the coins commit together or
+ * not at all. The caller commits, then calls noteCoinsCredited.
+ */
+export async function creditCoinsTx(
+  client: PoolClient,
+  userId: string,
+  amount: number,
+  reason: string,
+  relatedPaymentId?: string,
+): Promise<CoinBalance> {
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new Error(`creditCoins: amount must be a positive integer, got ${amount}`);
+  }
+  await client.query(
+    `INSERT INTO coin_transactions (user_id, amount, reason, related_payment_id)
+     VALUES ($1, $2, $3, $4)`,
+    [userId, amount, reason, relatedPaymentId ?? null],
+  );
+  const result = await client.query<CoinBalanceDbRow>(
+    `INSERT INTO coin_balances (user_id, balance, total_earned, total_spent, updated_at)
+     VALUES ($1, $2, $2, 0, now())
+     ON CONFLICT (user_id) DO UPDATE SET
+       balance = coin_balances.balance + EXCLUDED.balance,
+       total_earned = coin_balances.total_earned + EXCLUDED.total_earned,
+       updated_at = now()
+     RETURNING balance, total_earned, total_spent`,
+    [userId, amount],
+  );
+  return mapBalanceRow(result.rows[0]);
+}
 
-    return mapBalanceRow(result.rows[0]);
+export function noteCoinsCredited(userId: string, amount: number, reason: string, relatedPaymentId?: string): void {
+  coinsLedgerTotal.inc({ direction: "credit" });
+  logAudit("coins_credited", { actorUserId: userId, amount, reason, relatedPaymentId: relatedPaymentId ?? null }, true);
+}
+
+export function noteCoinsDebited(userId: string, amount: number, reason: string): void {
+  coinsLedgerTotal.inc({ direction: "debit" });
+  logAudit("coins_debited", { actorUserId: userId, amount, reason }, true);
+}
+
+/**
+ * Medium round 10 (COI-B06): credits a paid order's coins at most once.
+ * Safe to call again after a crash or a retried verify: a second call for
+ * the same order finds the ledger row and credits nothing.
+ */
+export async function creditCoinsForOrderOnce(
+  userId: string,
+  amount: number,
+  reason: string,
+  orderId: string,
+): Promise<{ balance: CoinBalance; alreadyCredited: boolean }> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`coin-order:${orderId}`]);
+    const existing = await client.query(
+      `SELECT 1 FROM coin_transactions WHERE related_payment_id = $1 AND user_id = $2 AND amount > 0 LIMIT 1`,
+      [orderId, userId],
+    );
+    if ((existing.rowCount ?? 0) > 0) {
+      await client.query("COMMIT");
+      return { balance: await getBalance(userId), alreadyCredited: true };
+    }
+    const balance = await creditCoinsTx(client, userId, amount, reason, orderId);
+    await client.query("COMMIT");
+    noteCoinsCredited(userId, amount, reason, orderId);
+    return { balance, alreadyCredited: false };
   } catch (err) {
     await client.query("ROLLBACK");
     throw err;
@@ -226,54 +282,43 @@ export async function creditCoins(
 
 /**
  * Debits `amount` coins from `userId`. Atomic via a single guarded UPDATE
- * (`WHERE user_id = $1 AND balance >= $2`) — never a separate
- * SELECT-then-check, which could observe a stale balance under concurrent
- * spends. A user with NO coin_balances row at all falls out of the same
- * `rowCount === 0` case (an implicit zero balance can never satisfy
- * `balance >= amount` for a positive amount) — no separate
- * row-doesn't-exist branch is needed, and none is added, to avoid a TOCTOU
- * gap between checking existence and debiting.
+ * (`WHERE user_id = $1 AND balance >= $2`), never a read-then-check.
  */
 export async function debitCoins(userId: string, amount: number, reason: string): Promise<CoinBalance> {
-  if (!Number.isInteger(amount) || amount <= 0) {
-    throw new Error(`debitCoins: amount must be a positive integer, got ${amount}`);
-  }
-
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-
-    const result = await client.query<CoinBalanceDbRow>(
-      `UPDATE coin_balances
-       SET balance = balance - $2, total_spent = total_spent + $2, updated_at = now()
-       WHERE user_id = $1 AND balance >= $2
-       RETURNING balance, total_earned, total_spent`,
-      [userId, amount],
-    );
-
-    if (result.rowCount === 0) {
-      await client.query("ROLLBACK");
-      throw new InsufficientCoinsError(userId, amount);
-    }
-
-    await client.query(
-      `INSERT INTO coin_transactions (user_id, amount, reason, related_payment_id)
-       VALUES ($1, $2, $3, NULL)`,
-      [userId, -amount, reason],
-    );
-
+    const balance = await debitCoinsTx(client, userId, amount, reason);
     await client.query("COMMIT");
-
-    coinsLedgerTotal.inc({ direction: "debit" });
-    logAudit("coins_debited", { actorUserId: userId, amount, reason }, true);
-
-    return mapBalanceRow(result.rows[0]);
+    noteCoinsDebited(userId, amount, reason);
+    return balance;
   } catch (err) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
     throw err;
   } finally {
     client.release();
   }
+}
+
+/** Medium round 10 (PRO-B12): the debit inside a caller's transaction. Throws InsufficientCoinsError; the caller rolls back. */
+export async function debitCoinsTx(client: PoolClient, userId: string, amount: number, reason: string): Promise<CoinBalance> {
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new Error(`debitCoins: amount must be a positive integer, got ${amount}`);
+  }
+  const result = await client.query<CoinBalanceDbRow>(
+    `UPDATE coin_balances
+     SET balance = balance - $2, total_spent = total_spent + $2, updated_at = now()
+     WHERE user_id = $1 AND balance >= $2
+     RETURNING balance, total_earned, total_spent`,
+    [userId, amount],
+  );
+  if (result.rowCount === 0) throw new InsufficientCoinsError(userId, amount);
+  await client.query(
+    `INSERT INTO coin_transactions (user_id, amount, reason, related_payment_id)
+     VALUES ($1, $2, $3, NULL)`,
+    [userId, -amount, reason],
+  );
+  return mapBalanceRow(result.rows[0]);
 }
 
 // -----------------------------------------------------------------------------
@@ -322,7 +367,7 @@ export async function maybeCreditCoinPackPurchase(
     return { credited: false };
   }
 
-  const balance = await creditCoins(userId, pack.coins, `purchased_coin_pack_${pack.coins}`, orderId);
+  const { balance } = await creditCoinsForOrderOnce(userId, pack.coins, `purchased_coin_pack_${pack.coins}`, orderId);
   return { credited: true, coins: pack.coins, balance };
 }
 

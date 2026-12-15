@@ -85,6 +85,9 @@ import { promoteRequestsTotal, adClicksRecordedTotal } from "./metrics/definitio
 
 const eligibilityLimiter = new TokenBucketRateLimiter("http-promote-eligibility");
 const estimateLimiter = new TokenBucketRateLimiter("http-promote-estimate");
+// Medium round 10 (PRO-B11): cost quotes get their own bucket so moving the
+// budget slider can't use up the reach estimate's allowance.
+const costLimiter = new TokenBucketRateLimiter("http-promote-cost");
 const campaignCreateLimiter = new TokenBucketRateLimiter("http-promote-campaign-create");
 const campaignManageLimiter = new TokenBucketRateLimiter("http-promote-campaign-manage");
 const campaignClickLimiter = new TokenBucketRateLimiter("http-promote-campaign-click");
@@ -151,7 +154,7 @@ promoteRouter.post("/promote/calculate-cost", requireJwtAuth, (req: Request, res
   const userId = req.authUser!.userId;
 
   (async () => {
-    const allowed = await estimateLimiter.consume(userId, ESTIMATE_RATE_LIMIT);
+    const allowed = await costLimiter.consume(userId, ESTIMATE_RATE_LIMIT);
     if (!allowed) {
       logWarn("Promote calculate-cost rate limited", { userId });
       rateLimited(res, "calculate_cost");
@@ -266,7 +269,7 @@ promoteRouter.post("/ad-campaigns/:id/pay", requireJwtAuth, (req: Request, res: 
     }
     if (result.outcome === "insufficient_coins") {
       promoteRequestsTotal.inc({ action: "campaign_pay", outcome: "insufficient_coins" });
-      res.status(402).json({ success: false, code: "INSUFFICIENT_COINS", error: "Not enough Skrim Coins to cover this campaign.", coinsNeeded: result.coinsNeeded });
+      res.status(402).json({ success: false, code: "INSUFFICIENT_COINS", error: "Not enough Skrim Coins to cover this campaign.", coinsNeeded: result.coinsNeeded, balance: result.balance });
       return;
     }
     if (result.outcome === "razorpay_order") {

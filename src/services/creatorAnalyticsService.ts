@@ -96,7 +96,7 @@ export interface CreatorOverview {
    */
   followerGrowthPct: number | null;
   /** (reactions + comments + reshares received on the caller's content within `range`) / max(totalViews, 1), as a percentage. All three numerators are real counts from content_reactions/content_comments/reposts (+ Phase 3 mechanism #2's reshared_from-tagged sparks/vibes) — never fabricated. */
-  engagementRate: number;
+  engagementRate: number | null;
 }
 
 export async function getCreatorOverview(userId: string, range: AnalyticsRangeQuery["range"]): Promise<CreatorOverview> {
@@ -115,6 +115,15 @@ export async function getCreatorOverview(userId: string, range: AnalyticsRangeQu
        SELECT 'spark'::text, id::text FROM sparks WHERE author_user_id = $1
        UNION ALL
        SELECT 'vibe'::text, id::text FROM vibes WHERE author_user_id = $1
+     ),
+     engagers_in_range AS (
+       SELECT cr.user_id AS viewer_user_id FROM content_reactions cr
+       JOIN own_content oc ON oc.content_type = cr.content_type AND oc.content_id = cr.content_id
+       WHERE cr.created_at >= $2 AND cr.user_id <> $1
+       UNION
+       SELECT cc.author_user_id FROM content_comments cc
+       JOIN own_content oc ON oc.content_type = cc.content_type AND oc.content_id = cc.content_id
+       WHERE cc.created_at >= $2 AND cc.author_user_id <> $1
      ),
      views_in_range AS (
        SELECT cv.viewer_user_id
@@ -149,7 +158,7 @@ export async function getCreatorOverview(userId: string, range: AnalyticsRangeQu
      )
      SELECT
        (SELECT COUNT(*) FROM views_in_range)::text AS total_views,
-       (SELECT COUNT(DISTINCT viewer_user_id) FROM views_in_range)::text AS reach,
+       (SELECT COUNT(*) FROM (SELECT viewer_user_id FROM views_in_range UNION SELECT viewer_user_id FROM engagers_in_range) everyone)::text AS reach,
        (SELECT COUNT(*) FROM reactions_in_range)::text AS reactions_count,
        (SELECT COUNT(*) FROM comments_in_range)::text AS comments_count,
        ((SELECT COUNT(*) FROM reposts_in_range) + (SELECT COUNT(*) FROM reshared_sparks_in_range) + (SELECT COUNT(*) FROM reshared_vibes_in_range))::text AS reshares_count`,
@@ -157,10 +166,14 @@ export async function getCreatorOverview(userId: string, range: AnalyticsRangeQu
   );
 
   const row = engagementResult.rows[0];
-  const totalViews = Number(row.total_views);
+  // Medium round 10 (CRT-B01): someone who reacted or commented saw the
+  // post, so they count toward reach and views even when the view ping was
+  // missed. The rate is per view, capped at 100%, and left empty (null)
+  // when there are no views to divide by instead of showing 600%.
   const reach = Number(row.reach);
+  const totalViews = Math.max(Number(row.total_views), reach);
   const engagementNumerator = Number(row.reactions_count) + Number(row.comments_count) + Number(row.reshares_count);
-  const engagementRate = round2((engagementNumerator / Math.max(totalViews, 1)) * 100);
+  const engagementRate = totalViews === 0 ? null : Math.min(100, round2((engagementNumerator / totalViews) * 100));
 
   const followersResult = await pool.query<{ total_followers: string; new_followers: string }>(
     `SELECT COUNT(*)::text AS total_followers, COUNT(*) FILTER (WHERE created_at >= $2)::text AS new_followers
@@ -301,7 +314,9 @@ export async function listCreatorContent(authorUserId: string, options: ListCrea
   merged.sort((a, b) => {
     switch (options.sort) {
       case "views":
-        return b.views - a.views;
+        // Medium round 10 (CRT-B01): ties (often all zero) go to the item
+        // with more engagement, then the newer one.
+        return b.views - a.views || b.sparks + b.comments + b.reshares - (a.sparks + a.comments + a.reshares);
       case "reactions":
         return b.sparks - a.sparks;
       case "comments":

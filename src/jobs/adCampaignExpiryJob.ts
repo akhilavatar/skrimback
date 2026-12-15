@@ -64,6 +64,32 @@ export interface CampaignExpiryCheckResult {
   ranAt: number;
   completed: number;
   activated: number;
+  cancelledUnpaid: number;
+}
+
+/**
+ * Medium round 10 (PRO-B05): an ad that was never paid for and whose run
+ * dates are over can never go live, so it is closed as 'cancelled' instead
+ * of piling up. A campaign with a payment in flight (an order opened in the
+ * last day) or a paid order is left alone. Nothing is deleted.
+ */
+async function cancelStaleUnpaidCampaigns(): Promise<number> {
+  const result = await pool.query<{ id: string }>(
+    `UPDATE ad_campaigns c
+     SET status = 'cancelled'
+     WHERE c.status = 'pending_payment' AND c.end_date < CURRENT_DATE
+       AND NOT EXISTS (
+         SELECT 1 FROM payment_orders po
+         WHERE po.reference_id = c.id::text
+           AND (po.status = 'paid' OR (po.status = 'created' AND po.created_at > now() - interval '1 day'))
+       )
+     RETURNING c.id`,
+  );
+  const count = result.rowCount ?? 0;
+  if (count > 0) {
+    logAudit("ad_campaign_unpaid_cancelled", { count, campaignIds: result.rows.map((r) => r.id) }, true);
+  }
+  return count;
 }
 
 /**
@@ -127,6 +153,15 @@ async function activateDuePendingStartCampaigns(): Promise<number> {
 export async function runCampaignExpiryCheck(): Promise<CampaignExpiryCheckResult> {
   let completed = 0;
   let activated = 0;
+  let cancelledUnpaid = 0;
+
+  try {
+    cancelledUnpaid = await cancelStaleUnpaidCampaigns();
+  } catch (err: unknown) {
+    logError("Ad campaign expiry sweep failed (unpaid cleanup step)", {
+      message: err instanceof Error ? err.message : String(err),
+    });
+  }
 
   try {
     completed = await completeExpiredCampaigns();
@@ -145,8 +180,8 @@ export async function runCampaignExpiryCheck(): Promise<CampaignExpiryCheckResul
   }
 
   const ranAt = Date.now();
-  logInfo("Ad campaign expiry/activation daily check complete", { completed, activated });
-  return { ranAt, completed, activated };
+  logInfo("Ad campaign expiry/activation daily check complete", { completed, activated, cancelledUnpaid });
+  return { ranAt, completed, activated, cancelledUnpaid };
 }
 
 // -----------------------------------------------------------------------------

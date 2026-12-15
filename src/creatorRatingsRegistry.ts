@@ -40,6 +40,26 @@ import { sendValidationError } from "./utils/httpResponse.js";
 import { ratingUserIdParamSchema, submitRatingSchema } from "./validators/creatorRatingsSchemas.js";
 import { upsertRating, removeRating, getRatingSummary } from "./services/creatorRatingsService.js";
 import { creatorRatingsRequestsTotal } from "./metrics/definitions.js";
+import { pool } from "./db/pool.js";
+import { areBlockedEitherDirection } from "./services/privacyService.js";
+import { getFollowStatus } from "./services/userProfileService.js";
+import { shareAnyConversation } from "./services/conversationsService.js";
+
+/**
+ * Medium round 10 (IDN-B44): who may rate whom. The person rated must have
+ * a profile, neither side may have blocked the other, and the rater must
+ * already know them: follow them, or share a chat with them. A brand new
+ * account that has never interacted can't pile on ratings.
+ */
+async function ratingRefusal(raterUserId: string, rateeUserId: string): Promise<{ status: number; error: string } | null> {
+  const exists = await pool.query(`SELECT 1 FROM users WHERE user_id = $1`, [rateeUserId]);
+  if ((exists.rowCount ?? 0) === 0) return { status: 404, error: "User not found." };
+  if (await areBlockedEitherDirection(raterUserId, rateeUserId)) return { status: 404, error: "User not found." };
+  const follow = await getFollowStatus(raterUserId, rateeUserId);
+  if (follow.isFollowing) return null;
+  if (await shareAnyConversation(raterUserId, rateeUserId)) return null;
+  return { status: 403, error: "Follow this person or chat with them before rating them." };
+}
 
 const readLimiter = new TokenBucketRateLimiter("http-creator-ratings-read");
 const writeLimiter = new TokenBucketRateLimiter("http-creator-ratings-write");
@@ -82,6 +102,12 @@ creatorRatingsRouter.post("/creator-ratings/:userId", requireJwtAuth, (req: Requ
       return;
     }
 
+    const refusal = await ratingRefusal(raterUserId, rateeUserId);
+    if (refusal) {
+      creatorRatingsRequestsTotal.inc({ action: "rate", outcome: refusal.status === 404 ? "not_found" : "forbidden" });
+      res.status(refusal.status).json({ success: false, code: refusal.status === 403 ? "RATING_NEEDS_CONNECTION" : "NOT_FOUND", error: refusal.error });
+      return;
+    }
     const summary = await upsertRating(raterUserId, rateeUserId, rating);
     logInfo("Creator rated", { rateeUserId, raterUserId, rating });
     logAudit("creator_rated", { actorUserId: raterUserId, rateeUserId, rating }, true);
@@ -107,6 +133,11 @@ creatorRatingsRouter.get("/creator-ratings/:userId", requireJwtAuth, (req: Reque
       return;
     }
 
+    if (targetUserId !== callerUserId && (await areBlockedEitherDirection(callerUserId, targetUserId))) {
+      creatorRatingsRequestsTotal.inc({ action: "get", outcome: "not_found" });
+      res.status(404).json({ success: false, error: "User not found." });
+      return;
+    }
     const summary = await getRatingSummary(targetUserId, callerUserId);
     creatorRatingsRequestsTotal.inc({ action: "get", outcome: "success" });
     res.status(200).json({ success: true, ...summary });

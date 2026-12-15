@@ -156,8 +156,10 @@ paymentsRouter.post("/payments/verify", requireJwtAuth, (req: Request, res: Resp
     const result = await verifyAndMarkPaid(userId, razorpay_order_id, razorpay_payment_id, razorpay_signature);
 
     switch (result.outcome) {
+      case "already_paid_same_payment":
       case "success": {
-        paymentVerificationsTotal.inc({ outcome: "success" });
+        const repeat = result.outcome === "already_paid_same_payment";
+        paymentVerificationsTotal.inc({ outcome: repeat ? "already_verified" : "success" });
 
         // Fix: Coin Wallet real-money/fake-balance gap. Only reached once
         // per order (verifyAndMarkPaid's own status='created' guard makes
@@ -182,6 +184,7 @@ paymentsRouter.post("/payments/verify", requireJwtAuth, (req: Request, res: Resp
 
         res.json({
           success: true,
+          ...(repeat ? { alreadyVerified: true } : {}),
           ...(creditResult.credited ? { coinsCredited: creditResult.coins, balance: creditResult.balance } : {}),
           ...(adCampaignResult.activated ? { campaignActivated: true, campaign: adCampaignResult.campaign } : {}),
         });

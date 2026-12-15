@@ -12,6 +12,7 @@
 // world_members).
 // -----------------------------------------------------------------------------
 
+import { isAppMediaUrl } from "./mediaUrl.js";
 import { pool } from "../db/pool.js";
 
 const PG_UNIQUE_VIOLATION = "23505";
@@ -161,7 +162,9 @@ export interface UpdateProfileInput {
   displayName?: string;
   username?: string;
   bio?: string;
+  /** "" removes the photo (Medium round 10, IDN-B46). */
   avatarUrl?: string;
+  /** "" removes the cover (Medium round 10, IDN-B46). */
   coverUrl?: string;
   location?: string;
   links?: ProfileLink[];
@@ -188,7 +191,18 @@ export interface UpdateProfileInput {
 export type UpsertProfileOutcome =
   | { outcome: "updated"; profile: UserProfile }
   | { outcome: "conflict" }
-  | { outcome: "dob_locked" };
+  | { outcome: "dob_locked" }
+  | { outcome: "reserved_username" }
+  | { outcome: "bad_media_url" };
+
+/**
+ * Medium round 10 (IDN-B03): names nobody can take, because they read as
+ * the app or its staff. Someone who already has one keeps it.
+ */
+export const RESERVED_USERNAMES = new Set([
+  "admin", "administrator", "root", "system", "support", "help", "helpdesk", "skrimchat", "skrim",
+  "official", "staff", "moderator", "mod", "security", "team", "me", "settings", "api", "null", "undefined",
+]);
 
 /** The minimum age for the whole app (owner decision 1 in DECISIONS.md). */
 export const MINIMUM_AGE = 18;
@@ -229,6 +243,20 @@ export async function upsertProfile(userId: string, input: UpdateProfileInput): 
   // saved one used to be a plain PATCH, so someone refused by the 18+
   // checks could type an adult date and get in. Sending the same date again
   // is harmless; a different one is refused (changes go through support).
+  if (input.username !== undefined || input.avatarUrl || input.coverUrl) {
+    const current = await pool.query<{ username: string | null; avatar_url: string | null; cover_url: string | null }>(
+      `SELECT username, avatar_url, cover_url FROM users WHERE user_id = $1`,
+      [userId],
+    );
+    const row = current.rows[0];
+    if (input.username !== undefined && RESERVED_USERNAMES.has(input.username) && row?.username !== input.username) {
+      return { outcome: "reserved_username" };
+    }
+    // A new photo must come from our own storage; the one already saved is
+    // accepted again so older profiles can still be saved.
+    if (input.avatarUrl && input.avatarUrl !== row?.avatar_url && !isAppMediaUrl(input.avatarUrl)) return { outcome: "bad_media_url" };
+    if (input.coverUrl && input.coverUrl !== row?.cover_url && !isAppMediaUrl(input.coverUrl)) return { outcome: "bad_media_url" };
+  }
   if (input.dateOfBirth !== undefined) {
     const existing = await pool.query<{ dob: string | null }>(
       `SELECT to_char(date_of_birth, 'YYYY-MM-DD') AS dob FROM users WHERE user_id = $1`,
@@ -252,13 +280,13 @@ export async function upsertProfile(userId: string, input: UpdateProfileInput): 
       // sensitive field is write-only, never read back by this function's
       // own return value either.
       `INSERT INTO users (user_id, display_name, username, bio, avatar_url, cover_url, location, links, date_of_birth, banner_theme, status_message)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, '[]'::jsonb), $9, NULLIF($10, ''), NULLIF($11, ''))
+       VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, ''), $7, COALESCE($8, '[]'::jsonb), $9, NULLIF($10, ''), NULLIF($11, ''))
        ON CONFLICT (user_id) DO UPDATE SET
          display_name = COALESCE($2, users.display_name),
          username = COALESCE($3, users.username),
          bio = COALESCE($4, users.bio),
-         avatar_url = COALESCE($5, users.avatar_url),
-         cover_url = COALESCE($6, users.cover_url),
+         avatar_url = CASE WHEN $5::text IS NULL THEN users.avatar_url ELSE NULLIF($5, '') END,
+         cover_url = CASE WHEN $6::text IS NULL THEN users.cover_url ELSE NULLIF($6, '') END,
          location = COALESCE($7, users.location),
          links = COALESCE($8, users.links),
          -- Write-once (fix round 4): a saved date of birth is never replaced,
