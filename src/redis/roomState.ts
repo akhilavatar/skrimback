@@ -746,6 +746,28 @@ export async function broadcastToRoom(
 }
 
 /**
+ * Medium round 11 (SET-B12): like broadcastToRoom, but skips the members in
+ * `skipUserIds` (for example people who blocked the sender of a group
+ * message). Sent to each other member by id, so it costs one publish per
+ * member; callers use it only when there is someone to skip.
+ */
+export async function broadcastToRoomSkipping(
+  roomId: string,
+  payload: unknown,
+  skipUserIds: Set<string>,
+  excludeUserId?: string,
+  excludeConnectionId?: string,
+): Promise<void> {
+  const members = await getRoomMemberIds(roomId);
+  for (const userId of members) {
+    if (skipUserIds.has(userId) || userId === excludeUserId) continue;
+    deliverLocally(roomId, payload, { targetId: userId, excludeConnectionId });
+    await publishToRoom(roomId, payload, { targetId: userId, excludeConnectionId });
+  }
+  await refreshRoomTtl(roomId);
+}
+
+/**
  * Delivers `payload` to a single target member of `roomId`, wherever that
  * member's connection actually is (this instance or another) — mirrors the
  * old code's "look the target up inside the sender's own room" scoping,

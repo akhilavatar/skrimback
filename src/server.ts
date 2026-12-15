@@ -54,6 +54,8 @@ import { veilAccountRouter } from "./veilAccountRegistry.js";
 import { veilWebauthnRouter } from "./veilWebauthnRegistry.js";
 import { veilPanicLockRouter } from "./veilPanicLockRegistry.js";
 import { privacySettingsRouter } from "./privacySettingsRegistry.js";
+import { accountSettingsRouter } from "./accountSettingsRegistry.js";
+import { typingAllowedFor } from "./services/accountSettingsService.js";
 import { dataRetentionRouter } from "./dataRetentionRegistry.js";
 import { startDataRetentionScheduler } from "./jobs/dataRetentionJob.js";
 import { mediaRouter } from "./mediaRegistry.js";
@@ -105,6 +107,7 @@ import {
   updateClientRole,
   updateRoomMemberRole,
   relayToRoomMembers,
+  broadcastToRoomSkipping,
   getLocalSocketsInRoom,
   isRoomMember,
   hasRoleInRoom,
@@ -1421,6 +1424,24 @@ async function relayChatToRoom(
         `SELECT DISTINCT user_id FROM devices WHERE device_id = $1 LIMIT 1`, [targetDeviceId],
       ).catch(() => ({ rows: [] as { user_id: string }[] }))).rows[0]?.user_id;
       if (other && other !== sender) void bumpConversationActivity(oneToOneConversationId(sender, other), sender);
+    }
+  }
+  // Medium round 11 (SET-B12): in a group chat, a message isn't delivered
+  // to members who blocked the sender or whom the sender blocked.
+  if (sender && !isVeil && !roomId.startsWith("chat_")) {
+    const members = (await getRoomMemberIds(roomId)).filter((id) => id !== sender);
+    if (members.length > 0) {
+      const blocked = new Set(
+        (await pool.query<{ other: string }>(
+          `SELECT CASE WHEN blocker_id = $1 THEN blocked_id ELSE blocker_id END AS other
+             FROM blocked_users WHERE (blocker_id = $1 AND blocked_id = ANY($2)) OR (blocked_id = $1 AND blocker_id = ANY($2))`,
+          [sender, members],
+        ).catch(() => ({ rows: [] as { other: string }[] }))).rows.map((r) => r.other),
+      );
+      if (blocked.size > 0) {
+        await broadcastToRoomSkipping(roomId, out, blocked, excludeUserId, excludeConnectionId);
+        return;
+      }
     }
   }
   await broadcastToRoom(roomId, out, excludeUserId, excludeConnectionId);
@@ -2798,12 +2819,27 @@ async function handleTyping(socket: WebSocket, message: TypingMessage, authUser:
     sendError(socket, "You must join a room before sending this message type.", "UNAUTHORIZED");
     return;
   }
-  await broadcastToRoom(
-    info.roomId,
-    { type: "typing-update", userId: authUser.userId, isTyping: message.isTyping, timestamp: new Date().toISOString() },
-    undefined,
-    info.connectionId,
+  // SET-B20: the typing setting is enforced here. If the sender has it off,
+  // nothing is sent. Otherwise only members who also show typing, and who
+  // haven't blocked (or been blocked by) the sender, get the indicator.
+  const memberIds = (await getRoomMemberIds(info.roomId)).filter((id) => id !== authUser.userId);
+  const allowed = await typingAllowedFor([authUser.userId, ...memberIds]);
+  if (allowed.get(authUser.userId) === false) return;
+  if (memberIds.length === 0) return;
+  const blocked = new Set(
+    (await pool.query<{ other: string }>(
+      `SELECT CASE WHEN blocker_id = $1 THEN blocked_id ELSE blocker_id END AS other
+         FROM blocked_users WHERE (blocker_id = $1 AND blocked_id = ANY($2)) OR (blocked_id = $1 AND blocker_id = ANY($2))`,
+      [authUser.userId, memberIds],
+    )).rows.map((r) => r.other),
   );
+  const payload = { type: "typing-update", userId: authUser.userId, isTyping: message.isTyping, timestamp: new Date().toISOString() };
+  const byUser = new Map<string, unknown>();
+  for (const id of memberIds) {
+    if (allowed.get(id) === false || blocked.has(id)) continue;
+    byUser.set(id, payload);
+  }
+  await relayToRoomMembers(info.roomId, byUser);
 }
 
 // -----------------------------------------------------------------------------
@@ -4082,6 +4118,8 @@ app.use(veilPanicLockRouter);
 // anywhere. See src/privacySettingsRegistry.ts's module doc comment for
 // the full design, including where each of the four is actually enforced.
 app.use(privacySettingsRouter);
+// Medium round 11: account settings and the Terms consent record.
+app.use(accountSettingsRouter);
 
 // Keyword Filters / Hidden Words + Data Retention settings — GET/PATCH
 // /data-retention-settings — real Cognito-JWT-authenticated (same

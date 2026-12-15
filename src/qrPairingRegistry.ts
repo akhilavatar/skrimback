@@ -58,6 +58,7 @@ import {
 } from "./validators/qrPairingSchemas.js";
 import { claimPairing, getStatusForDeviceB, submitAttestation, awaitDeviceBCompletion } from "./redis/qrPairing.js";
 import { qrPairingEventsTotal } from "./metrics/definitions.js";
+import { clientIpFrom } from "./http/clientIp.js";
 
 const claimIpLimiter = new TokenBucketRateLimiter("http-qr-pairing-claim-ip");
 const claimKeyLimiter = new TokenBucketRateLimiter("http-qr-pairing-claim-pairing-id");
@@ -80,14 +81,8 @@ const GENERIC_FAILURE = "This QR code is invalid or has expired. Please generate
 
 /** Mirrors backupCodeRegistry.ts's getClientIp — duplicated locally for the same "small, self-contained module" reasoning as that file's own doc comment on its copy. */
 function getClientIp(req: Request): string {
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.length > 0) {
-    return forwarded.split(",")[0].trim();
-  }
-  if (Array.isArray(forwarded) && forwarded.length > 0) {
-    return forwarded[0];
-  }
-  return req.socket.remoteAddress || "anonymous";
+  // Medium round 11 (TRM-B11): the proxy-added entry, not a client-written one.
+  return clientIpFrom(req);
 }
 
 const qrPairingRouter = Router();

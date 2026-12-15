@@ -23,6 +23,7 @@ import type { JwtVerifier } from "../auth/jwtVerifier.js";
 import { TokenBucketRateLimiter } from "../ratelimit/tokenBucket.js";
 import { logWarn } from "../logger.js";
 import { authFailuresTotal, rateLimitViolationsTotal } from "../metrics/definitions.js";
+import { clientIpFrom } from "../http/clientIp.js";
 
 const connectFloodLimiter = new TokenBucketRateLimiter("ws-connect");
 // Medium round 6 (ORB-B32): the tight limit is per user; the IP limit is
@@ -30,14 +31,8 @@ const connectFloodLimiter = new TokenBucketRateLimiter("ws-connect");
 const connectIpLimiter = new TokenBucketRateLimiter("ws-connect-ip");
 
 function getIp(request: IncomingMessage): string {
-  const forwarded = request.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.length > 0) {
-    return forwarded.split(",")[0].trim();
-  }
-  if (Array.isArray(forwarded) && forwarded.length > 0) {
-    return forwarded[0];
-  }
-  return request.socket.remoteAddress || "unknown";
+  // Medium round 11 (TRM-B11): the proxy-added entry, not a client-written one.
+  return clientIpFrom(request);
 }
 
 function rejectUpgrade(socket: Duplex, status: number, statusText: string): void {

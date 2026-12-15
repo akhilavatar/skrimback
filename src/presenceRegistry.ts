@@ -36,8 +36,9 @@ const lastActiveKey = (id: string) => `presence:last-active:${id}`;
 
 async function visibilityOf(ids: string[]): Promise<Map<string, boolean>> {
   if (ids.length === 0) return new Map();
+  // SET-B13: one online-status setting. Hidden if either old column is off.
   const r = await pool.query<{ user_id: string; show_activity_status: boolean }>(
-    `SELECT user_id, show_activity_status FROM users WHERE user_id = ANY($1)`,
+    `SELECT user_id, (show_activity_status AND show_online_status) AS show_activity_status FROM users WHERE user_id = ANY($1)`,
     [ids],
   );
   // No profile row yet = default (visible).
@@ -97,11 +98,23 @@ router.put("/presence/settings", requireJwtAuth, (req: Request, res: Response, n
   if (!body.success) { sendValidationError(res, "showActivityStatus must be true or false"); return; }
   const me = req.authUser!.userId;
   (async () => {
-    const r = await pool.query(`UPDATE users SET show_activity_status = $2 WHERE user_id = $1 RETURNING show_activity_status`, [me, body.data.showActivityStatus]);
+    // SET-B13: both old columns move together so every screen agrees.
+    const r = await pool.query(
+      `UPDATE users SET show_activity_status = $2, show_online_status = $2, updated_at = now() WHERE user_id = $1 RETURNING show_activity_status`,
+      [me, body.data.showActivityStatus],
+    );
     if (!r.rows[0]) { res.status(409).json({ success: false, error: "Set up your profile first." }); return; }
     if (!body.data.showActivityStatus) await clearPresence(me);
     logAudit("presence_settings_changed", { actorUserId: me, showActivityStatus: body.data.showActivityStatus }, true);
     res.status(200).json({ success: true, showActivityStatus: r.rows[0].show_activity_status });
+  })().catch(next);
+});
+
+router.get("/presence/settings", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const me = req.authUser!.userId;
+  (async () => {
+    const visible = await visibilityOf([me]);
+    res.status(200).json({ success: true, showActivityStatus: visible.get(me) !== false });
   })().catch(next);
 });
 

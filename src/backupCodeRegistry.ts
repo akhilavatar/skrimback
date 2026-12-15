@@ -47,11 +47,13 @@ import { backupCodeRedeemSchema } from "./validators/backupCodeSchemas.js";
 import {
   generateBackupCodes,
   getBackupCodeStatus,
-  redeemBackupCode,
+  redeemBackupCodeReturningId,
+  releaseBackupCode,
   logBackupCodeAudit,
   BACKUP_CODE_COUNT,
 } from "./services/backupCodeService.js";
 import { resolveCognitoUser, adminSetPassword } from "./services/cognitoAdminService.js";
+import { clientIpFrom } from "./http/clientIp.js";
 
 // Deliberately separate, stricter buckets from keyRegistry.ts's
 // "http-keyregistry" limiter (10 req/min, built for already-authenticated
@@ -69,17 +71,25 @@ const REDEEM_USERNAME_RATE_LIMIT = config.backupCodeRateLimits.redeemUsername;
 
 /** Mirrors keyRegistry.ts's private getClientKey — same X-Forwarded-For-first, remoteAddress-fallback logic, duplicated locally rather than exported from that file since it's a small, self-contained helper and this module otherwise has no dependency on keyRegistry.ts. */
 function getClientIp(req: Request): string {
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.length > 0) {
-    return forwarded.split(",")[0].trim();
-  }
-  if (Array.isArray(forwarded) && forwarded.length > 0) {
-    return forwarded[0];
-  }
-  return req.socket.remoteAddress || "anonymous";
+  // Medium round 11 (TRM-B11): the proxy-added entry, not a client-written one.
+  return clientIpFrom(req);
 }
 
 const GENERIC_REDEEM_FAILURE = "Invalid backup code, or account not found.";
+
+/**
+ * Medium round 11 (TRM-B10): the same rules the app shows ("At least 8
+ * characters with uppercase, lowercase, a number and a symbol"), which are
+ * Cognito's default pool policy. Returns a message, or null when it passes.
+ */
+export function passwordPolicyProblem(pw: string): string | null {
+  if (pw.length < 8) return "Use at least 8 characters.";
+  if (!/[a-z]/.test(pw)) return "Add a lowercase letter.";
+  if (!/[A-Z]/.test(pw)) return "Add an uppercase letter.";
+  if (!/[0-9]/.test(pw)) return "Add a number.";
+  if (!/[^A-Za-z0-9]/.test(pw)) return "Add a symbol, like ! or #.";
+  return null;
+}
 
 const backupCodeRouter = Router();
 
@@ -145,8 +155,18 @@ backupCodeRouter.post("/account-recovery/backup-codes/redeem", (req: Request, re
       return;
     }
 
-    const matched = await redeemBackupCode(resolved.sub, code);
-    if (!matched) {
+    // Medium round 11 (TRM-B10): check the new password against the
+    // account's rules BEFORE the one-time code is used up, so a weak
+    // password no longer costs a code.
+    const weak = passwordPolicyProblem(newPassword);
+    if (weak) {
+      await logBackupCodeAudit(resolved.sub, "redeem_failed", { reason: "weak_password" });
+      res.status(400).json({ success: false, error: weak, code: "WEAK_PASSWORD", codeConsumed: false });
+      return;
+    }
+
+    const matchedId = await redeemBackupCodeReturningId(resolved.sub, code);
+    if (matchedId === null) {
       await logBackupCodeAudit(resolved.sub, "redeem_failed", { reason: "invalid_code" });
       res.status(400).json({ success: false, error: GENERIC_REDEEM_FAILURE });
       return;
@@ -167,11 +187,14 @@ backupCodeRouter.post("/account-recovery/backup-codes/redeem", (req: Request, re
       const reason = err instanceof Error ? err.name : "unknown";
       await logBackupCodeAudit(resolved.sub, "redeem_password_reset_failed", { reason });
       if (err instanceof Error && err.name === "InvalidPasswordException") {
+        // Medium round 11 (TRM-B10): give the code back; the person can try
+        // again with the same code and a stronger password.
+        await releaseBackupCode(resolved.sub, matchedId).catch(() => {});
         res.status(400).json({
           success: false,
-          error:
-            "Your backup code was accepted, but the new password doesn't meet this account's password requirements. Please try again with a different password using another backup code.",
-          codeConsumed: true,
+          error: "That password doesn't meet the password rules. Your backup code still works; try again with a stronger password.",
+          code: "WEAK_PASSWORD",
+          codeConsumed: false,
         });
         return;
       }

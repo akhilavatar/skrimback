@@ -81,8 +81,8 @@ describe("Part 75 — identity and coins round 10", () => {
   it("the follow status of a whole list comes back in one call", async () => {
     const r = await http(c, "POST", "/users/follow-status/batch", { userIds: [a, b] });
     expect(r.status).toBe(200);
-    expect(r.j.statuses[a]).toEqual({ isFollowing: true, isFollowedBy: false });
-    expect(r.j.statuses[b]).toEqual({ isFollowing: false, isFollowedBy: false });
+    expect(r.j.statuses[a]).toEqual({ isFollowing: true, isFollowedBy: false, isRequested: false });
+    expect(r.j.statuses[b]).toEqual({ isFollowing: false, isFollowedBy: false, isRequested: false });
   });
 
   it("a profile shows real follower counts and the name check knows reserved names", async () => {

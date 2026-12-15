@@ -551,15 +551,16 @@ userProfileRouter.post("/users/follow-status/batch", requireJwtAuth, (req: Reque
       followsRateLimited(res, "follow_status");
       return;
     }
-    const result = await pool.query<{ user_id: string; is_following: boolean; is_followed_by: boolean }>(
+    const result = await pool.query<{ user_id: string; is_following: boolean; is_followed_by: boolean; is_requested: boolean }>(
       `SELECT u.id AS user_id,
               EXISTS(SELECT 1 FROM follows WHERE follower_id = $1 AND followee_id = u.id) AS is_following,
-              EXISTS(SELECT 1 FROM follows WHERE follower_id = u.id AND followee_id = $1) AS is_followed_by
+              EXISTS(SELECT 1 FROM follows WHERE follower_id = u.id AND followee_id = $1) AS is_followed_by,
+              EXISTS(SELECT 1 FROM follow_requests WHERE requester_id = $1 AND target_id = u.id AND status = 'pending') AS is_requested
        FROM unnest($2::text[]) AS u(id)`,
       [callerUserId, ids],
     );
-    const statuses: Record<string, { isFollowing: boolean; isFollowedBy: boolean }> = {};
-    for (const r of result.rows) statuses[r.user_id] = { isFollowing: r.is_following, isFollowedBy: r.is_followed_by };
+    const statuses: Record<string, { isFollowing: boolean; isFollowedBy: boolean; isRequested: boolean }> = {};
+    for (const r of result.rows) statuses[r.user_id] = { isFollowing: r.is_following, isFollowedBy: r.is_followed_by, isRequested: r.is_requested };
     followsRequestsTotal.inc({ action: "follow_status", outcome: "success" });
     res.status(200).json({ success: true, statuses });
   })().catch(next);

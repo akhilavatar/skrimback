@@ -106,6 +106,17 @@ export function containsAnyFilteredWord(text: string, words: string[]): boolean 
 }
 
 /**
+ * Medium round 11 (SET-B21): the same Hidden Words rule as a SQL condition,
+ * so a feed page is filled with items the viewer can see instead of coming
+ * back short (or empty) after the fact. Words are stored lowercased; a
+ * plain substring match, like containsAnyFilteredWord.
+ */
+export function appendHiddenWordsCondition(params: unknown[], viewerUserId: string, textColumn: string): string {
+  params.push(viewerUserId);
+  return `NOT EXISTS (SELECT 1 FROM hidden_words hw WHERE hw.user_id = $${params.length} AND position(hw.word IN lower(coalesce(${textColumn}, ''))) > 0)`;
+}
+
+/**
  * Hidden Words enforcement helper for pulsePostsService.ts/sparksService.ts/
  * vibesService.ts's list functions — filters `items` (already-mapped feed
  * rows) down to those NOT containing any of `viewerUserId`'s own hidden

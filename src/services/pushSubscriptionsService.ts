@@ -150,6 +150,9 @@ function buildPushContent(notification: Notification, actorName: string | null):
       return { title: "New comment", body: `${who} commented on your post.` };
     case "new_follower":
       return { title: "New follower", body: `${who} started following you.` };
+    case "new_device_sign_in":
+      // SET-B18: no device details in the push itself.
+      return { title: "New sign-in", body: "Your account was just signed in on a new device. If this wasn't you, open Settings > Devices." };
     case "new_message":
       // Deliberately no message content — see this function's doc comment.
       return { title: "New message", body: `${who} sent you a message.` };

@@ -56,6 +56,7 @@ import {
 } from "./validators/streamSchemas.js";
 import { STREAM_ROOM_TYPES, WORLD_VOICE_ROOM_ID_PREFIX } from "./types/room.types.js";
 import { PAIR_ROOM_PREFIXES } from "./services/pairRoomId.js";
+import { clientIpFrom } from "./http/clientIp.js";
 
 // -----------------------------------------------------------------------------
 // Rate limiter — same shared Redis-backed TokenBucketRateLimiter class used
@@ -65,14 +66,8 @@ import { PAIR_ROOM_PREFIXES } from "./services/pairRoomId.js";
 const httpRateLimiter = new TokenBucketRateLimiter("http-streamregistry");
 
 function getClientKey(req: Request): string {
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.length > 0) {
-    return forwarded.split(",")[0].trim();
-  }
-  if (Array.isArray(forwarded) && forwarded.length > 0) {
-    return forwarded[0];
-  }
-  return req.socket.remoteAddress || "anonymous";
+  // Medium round 11 (TRM-B11): the proxy-added entry, not a client-written one.
+  return clientIpFrom(req);
 }
 
 function rateLimiterMiddleware(req: Request, res: Response, next: NextFunction): void {

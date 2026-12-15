@@ -18,6 +18,7 @@ import {
 } from "./validators/keySchemas.js";
 import { revokeSession, sessionKeyOf } from "./auth/revocation.js";
 import { closeSessionSockets } from "./redis/userNotify.js";
+import { createNotification } from "./services/notificationsService.js";
 
 // -----------------------------------------------------------------------------
 // Types
@@ -331,18 +332,42 @@ async function upsertDevice(
   deviceName: string,
   deviceType: string,
   platform: string,
-): Promise<void> {
-  await pool.query(
-    `INSERT INTO devices (device_id, user_id, device_name, device_type, platform, registered_at, last_seen_at, status)
+): Promise<{ owned: boolean; isNew: boolean }> {
+  // Medium round 11: a device id that already belongs to another account is
+  // not taken over (owned: false). isNew is true for a first registration or
+  // a device coming back after it was revoked (SET-B18).
+  const result = await pool.query<{ inserted: boolean; was_active: boolean | null }>(
+    `WITH prev AS (SELECT status FROM devices WHERE device_id = $1 AND user_id = $2)
+     INSERT INTO devices (device_id, user_id, device_name, device_type, platform, registered_at, last_seen_at, status)
      VALUES ($1, $2, $3, $4, $5, now(), now(), 'active')
      ON CONFLICT (device_id) DO UPDATE SET
        device_name = EXCLUDED.device_name,
        device_type = EXCLUDED.device_type,
        platform = EXCLUDED.platform,
        last_seen_at = now(),
-       status = 'active'`,
+       status = 'active'
+     WHERE devices.user_id = EXCLUDED.user_id
+     RETURNING (xmax = 0) AS inserted, (SELECT status = 'active' FROM prev) AS was_active`,
     [deviceId, userId, deviceName, deviceType, platform],
   );
+  const row = result.rows[0];
+  if (!row) return { owned: false, isNew: false };
+  return { owned: true, isNew: row.inserted || row.was_active === false };
+}
+
+/** SET-B18: tell the account's other devices about a new sign-in. */
+async function notifyNewDevice(userId: string, deviceId: string, deviceName: string, platform: string): Promise<void> {
+  const others = await pool.query(
+    `SELECT 1 FROM devices WHERE user_id = $1 AND device_id <> $2 AND status = 'active' LIMIT 1`,
+    [userId, deviceId],
+  );
+  if (others.rowCount === 0) return;
+  await createNotification({
+    recipientUserId: userId,
+    actorUserId: null,
+    type: "new_device_sign_in",
+    metadata: { deviceName: deviceName.slice(0, 80), platform: platform.slice(0, 40), at: new Date().toISOString() },
+  });
 }
 
 /**
@@ -830,7 +855,12 @@ keyRegistryRouter.post(
     }
 
     (async () => {
-      await upsertDevice(userId, deviceId, deviceName, deviceType, platform);
+      const device = await upsertDevice(userId, deviceId, deviceName, deviceType, platform);
+      if (!device.owned) {
+        logWarn("devices/register device id belongs to another account", { userId, deviceId });
+        res.status(409).json({ success: false, code: "DEVICE_ID_TAKEN", error: "This device id is already in use. Please reinstall or clear app data." });
+        return;
+      }
 
       const storedBundle: StoredBundle = {
         identityPublicKey,
@@ -847,6 +877,11 @@ keyRegistryRouter.post(
 
       await bindDeviceSession(userId, deviceId, sessionKeyOf(req.authUser!.claims));
       await logDeviceAudit(userId, deviceId, "registered", userId, { deviceType, platform });
+      if (device.isNew) {
+        await notifyNewDevice(userId, deviceId, deviceName, platform).catch((err: unknown) => {
+          logWarn("new-device notice failed", { userId, error: err instanceof Error ? err.message : String(err) });
+        });
+      }
 
       logInfo("Device registered", { userId, deviceId });
       res.json({ success: true, message: `Device '${deviceId}' registered successfully for user '${userId}'` });

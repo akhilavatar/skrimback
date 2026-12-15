@@ -39,7 +39,7 @@ import {
 } from "./reactionsService.js";
 import { getCommentCount, getCommentCountsBatch } from "./commentsService.js";
 import { resolveContentAuthorFilter, appendViewerCanSeeAuthorCondition } from "./privacyService.js";
-import { filterOutHiddenWordItems } from "./keywordFilterService.js";
+import { appendHiddenWordsCondition, filterOutHiddenWordItems } from "./keywordFilterService.js";
 import { deleteS3ObjectForMediaUrl } from "./s3Client.js";
 import type { ReshareContentType } from "../types/repost.types.js";
 
@@ -271,7 +271,11 @@ export async function listVibes(
   const params: unknown[] = [limit, offset];
   // Fix round 1 (VIB-B10): For You / Fresh / Trending / Orbit lists now
   // hide private accounts the caller doesn't follow, and blocks.
-  const conditions: string[] = [appendViewerCanSeeAuthorCondition(params, callerUserId)];
+  const conditions: string[] = [
+    appendViewerCanSeeAuthorCondition(params, callerUserId),
+    // Medium round 11 (SET-B21): Hidden Words in the query itself.
+    appendHiddenWordsCondition(params, callerUserId, "caption"),
+  ];
   if (filter.includeAuthorIds) {
     params.push(filter.includeAuthorIds);
     conditions.push(`author_user_id = ANY($${params.length})`);

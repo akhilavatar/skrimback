@@ -35,7 +35,7 @@ import {
 } from "./reactionsService.js";
 import { getCommentCount, getCommentCountsBatch } from "./commentsService.js";
 import { resolveContentAuthorFilter, appendViewerCanSeeAuthorCondition, canViewerSeeAuthorContent } from "./privacyService.js";
-import { filterOutHiddenWordItems } from "./keywordFilterService.js";
+import { appendHiddenWordsCondition, filterOutHiddenWordItems } from "./keywordFilterService.js";
 import { deleteS3ObjectForMediaUrl } from "./s3Client.js";
 import { MOODS } from "../moods.js";
 import { getBookTitles, removeChapter } from "./booksService.js";
@@ -430,6 +430,8 @@ export async function listPulsePosts(
   // hide private accounts the caller doesn't follow (and blocks), not only
   // the author-filtered Following/profile queries.
   conditions.push(appendViewerCanSeeAuthorCondition(params, callerUserId));
+  // Medium round 11 (SET-B21): Hidden Words in the query itself.
+  conditions.push(appendHiddenWordsCondition(params, callerUserId, "caption"));
   if (options.hashtag) {
     // Hashtag page: whole-tag, case-insensitive. Never matches a sealed
     // Time Capsule (that would leak what's inside).
