@@ -69,6 +69,7 @@ import { getVibe } from "./services/vibesService.js";
 import { createNotification } from "./services/notificationsService.js";
 import { extractMentionUsernames } from "./services/pulsePostsService.js";
 import { areBlockedEitherDirection } from "./services/privacyService.js";
+import { resolveVisibleContentAuthor } from "./services/contentAccessService.js";
 import { pool } from "./db/pool.js";
 import { awardPulseScore } from "./services/userStatsService.js";
 import { commentsRequestsTotal } from "./metrics/definitions.js";
@@ -163,10 +164,9 @@ commentsRouter.post("/comments/:contentType/:contentId", requireJwtAuth, (req: R
 
     // A Spark reply must respect the Spark's "who can see" setting (and
     // its 24h expiry) — you can only reply to a Spark you can see.
-    const contentAuthorUserId =
-      contentType === "spark"
-        ? await getSpark(contentId, authorUserId).then((r) => (r.outcome === "found" ? r.spark.authorUserId : null))
-        : await resolveContentAuthor(contentType, contentId);
+    // Medium round 4 (PUL-B05/B20): also sealed capsules, scheduled posts,
+    // blocks and private accounts — only content this person may see.
+    const contentAuthorUserId = await resolveVisibleContentAuthor(contentType, contentId, authorUserId);
     if (contentAuthorUserId === null) {
       commentsRequestsTotal.inc({ action: "create", outcome: "not_found" });
       res.status(404).json({ success: false, error: "Content not found." });
@@ -252,6 +252,13 @@ commentsRouter.get("/comments/:contentType/:contentId", requireJwtAuth, (req: Re
     // contentId, and introducing that now would be an unrelated behavior
     // change beyond this task's scope).
     const contentOwnerUserId = await resolveContentAuthor(contentType, contentId);
+    // Medium round 4 (PUL-B20): content that exists but that this person
+    // may not see (sealed, scheduled, blocked, private) has no comments for them.
+    if (contentOwnerUserId && !(await resolveVisibleContentAuthor(contentType, contentId, callerUserId))) {
+      commentsRequestsTotal.inc({ action: "list", outcome: "not_found" });
+      res.status(404).json({ success: false, error: "Content not found." });
+      return;
+    }
     const comments = await listComments(
       contentType,
       contentId,

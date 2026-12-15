@@ -47,9 +47,7 @@ import { sendValidationError } from "./utils/httpResponse.js";
 import { reactionParamsSchema, setReactionSchema } from "./validators/reactionSchemas.js";
 import { setReaction, removeReaction, getReactionCounts, listReactors } from "./services/reactionsService.js";
 import { areBlockedEitherDirection } from "./services/privacyService.js";
-import { getPulsePost } from "./services/pulsePostsService.js";
-import { getSpark } from "./services/sparksService.js";
-import { getVibe } from "./services/vibesService.js";
+import { resolveVisibleContentAuthor } from "./services/contentAccessService.js";
 import { createNotification, getPreferences, isReactionMilestone } from "./services/notificationsService.js";
 import { awardPulseScore } from "./services/userStatsService.js";
 import { reactionsRequestsTotal } from "./metrics/definitions.js";
@@ -64,31 +62,6 @@ const reactionsRouter = Router();
 function rateLimited(res: Response, action: "set" | "remove"): void {
   reactionsRequestsTotal.inc({ action, outcome: "rate_limited" });
   res.status(429).json({ success: false, error: "Too many requests. Try again later." });
-}
-
-/**
- * Resolves a content item's real author_user_id for (contentType,
- * contentId), or null if it doesn't exist. Dispatches directly to the
- * three Phase 0b services rather than adding a generic lookup to
- * reactionsService.ts — keeps that module polymorphic/content-agnostic
- * (no FK, no coupling to the three content tables), matching
- * content_reactions' own deliberate no-FK schema design.
- */
-async function resolveContentAuthor(contentType: ReactionContentType, contentId: string): Promise<string | null> {
-  switch (contentType) {
-    case "pulse_post": {
-      const result = await getPulsePost(contentId, null);
-      return result.outcome === "found" ? result.post.authorUserId : null;
-    }
-    case "spark": {
-      const result = await getSpark(contentId, null);
-      return result.outcome === "found" ? result.spark.authorUserId : null;
-    }
-    case "vibe": {
-      const result = await getVibe(contentId, null);
-      return result.outcome === "found" ? result.vibe.authorUserId : null;
-    }
-  }
 }
 
 reactionsRouter.put("/reactions/:contentType/:contentId", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
@@ -114,7 +87,8 @@ reactionsRouter.put("/reactions/:contentType/:contentId", requireJwtAuth, (req: 
       return;
     }
 
-    const authorUserId = await resolveContentAuthor(contentType, contentId);
+    // Medium round 4 (PUL-B05/B20): only content this person may see.
+    const authorUserId = await resolveVisibleContentAuthor(contentType, contentId, userId);
     if (authorUserId === null) {
       reactionsRequestsTotal.inc({ action: "set", outcome: "not_found" });
       res.status(404).json({ success: false, error: "Content not found." });
@@ -213,7 +187,7 @@ reactionsRouter.get("/reactions/:contentType/:contentId/users", requireJwtAuth, 
       res.status(429).json({ success: false, error: "Too many requests. Try again later." });
       return;
     }
-    if (!(await resolveContentAuthor(contentType, contentId))) {
+    if (!(await resolveVisibleContentAuthor(contentType, contentId, userId))) {
       res.status(404).json({ success: false, error: "Content not found." });
       return;
     }

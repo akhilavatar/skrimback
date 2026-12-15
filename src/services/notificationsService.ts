@@ -47,6 +47,7 @@ import { pushToUser } from "../redis/userNotify.js";
 import { getPresence } from "../redis/presence.js";
 import { deliverWebPush } from "./pushSubscriptionsService.js";
 import { logError } from "../logger.js";
+import { areBlockedEitherDirection } from "./privacyService.js";
 
 export interface Notification {
   id: string;
@@ -305,6 +306,11 @@ export interface CreateNotificationInput {
  */
 export async function createNotification(input: CreateNotificationInput): Promise<Notification | null> {
   if (input.actorUserId != null && input.actorUserId === input.recipientUserId) {
+    return null;
+  }
+  // Medium round 4 (PUL-B20): nobody hears from someone they blocked, or
+  // who blocked them.
+  if (input.actorUserId != null && (await areBlockedEitherDirection(input.actorUserId, input.recipientUserId))) {
     return null;
   }
 

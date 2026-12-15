@@ -47,7 +47,7 @@
 // -----------------------------------------------------------------------------
 
 import { pool } from "../db/pool.js";
-import { getRestrictedUserIdSet } from "./privacyService.js";
+import { getRestrictedUserIdSet, getContentFeedExclusionIds } from "./privacyService.js";
 import { listKeywordFilters, containsAnyFilteredWord } from "./keywordFilterService.js";
 import type { CommentContentType } from "../types/comment.types.js";
 
@@ -212,6 +212,13 @@ export async function listComments(
     if (restrictedIds.size > 0) {
       comments = comments.filter((comment) => comment.authorUserId === requesterUserId || !restrictedIds.has(comment.authorUserId));
     }
+  }
+
+  // Medium round 4 (PUL-B21): comments from people you blocked, or who
+  // blocked you, are hidden — same rule as the reactors list.
+  const blockedIds = new Set(await getContentFeedExclusionIds(requesterUserId, { includeMuted: false }));
+  if (blockedIds.size > 0) {
+    comments = comments.filter((comment) => !blockedIds.has(comment.authorUserId));
   }
 
   const filteredKeywords = await listKeywordFilters(requesterUserId);

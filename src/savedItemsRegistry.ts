@@ -52,9 +52,7 @@ import { sendValidationError } from "./utils/httpResponse.js";
 import { saveItemSchema, unsaveItemSchema } from "./validators/savedItemSchemas.js";
 import { listSavedItems, saveItem, unsaveItem } from "./services/savedItemsService.js";
 import { listReposts } from "./services/repostsService.js";
-import { getPulsePost } from "./services/pulsePostsService.js";
-import { getSpark } from "./services/sparksService.js";
-import { getVibe } from "./services/vibesService.js";
+import { resolveVisibleContentAuthor } from "./services/contentAccessService.js";
 import { savedItemsRequestsTotal } from "./metrics/definitions.js";
 import type { ReshareContentType } from "./types/repost.types.js";
 
@@ -91,26 +89,22 @@ function rateLimited(res: Response, action: "list" | "save" | "unsave"): void {
  * this repo, extended here to return the resolved type itself rather
  * than just the author. Returns null if nothing matches.
  */
-async function resolveContentType(contentId: string, hint?: ReshareContentType): Promise<ReshareContentType | null> {
+async function resolveContentType(contentId: string, viewerUserId: string, hint?: ReshareContentType): Promise<ReshareContentType | null> {
   if (hint) {
-    const exists = await contentExistsForType(hint, contentId);
+    const exists = await contentExistsForType(hint, contentId, viewerUserId);
     return exists ? hint : null;
   }
-  if (await contentExistsForType("pulse_post", contentId)) return "pulse_post";
-  if (await contentExistsForType("spark", contentId)) return "spark";
-  if (await contentExistsForType("vibe", contentId)) return "vibe";
+  if (await contentExistsForType("pulse_post", contentId, viewerUserId)) return "pulse_post";
+  if (await contentExistsForType("spark", contentId, viewerUserId)) return "spark";
+  if (await contentExistsForType("vibe", contentId, viewerUserId)) return "vibe";
   return null;
 }
 
-async function contentExistsForType(contentType: ReshareContentType, contentId: string): Promise<boolean> {
-  switch (contentType) {
-    case "pulse_post":
-      return (await getPulsePost(contentId, null)).outcome === "found";
-    case "spark":
-      return (await getSpark(contentId, null)).outcome === "found";
-    case "vibe":
-      return (await getVibe(contentId, null)).outcome === "found";
-  }
+// Medium round 4 (PUL-B20): only content this person may see can be saved
+// (not sealed, not scheduled, no block either way, not a private account
+// they don't follow).
+async function contentExistsForType(contentType: ReshareContentType, contentId: string, viewerUserId: string): Promise<boolean> {
+  return (await resolveVisibleContentAuthor(contentType, contentId, viewerUserId)) !== null;
 }
 
 // -----------------------------------------------------------------------------
@@ -160,7 +154,7 @@ savedItemsRouter.post("/skrimchat-saved-items/save", requireJwtAuth, (req: Reque
       return;
     }
 
-    const contentType = await resolveContentType(postId, contentTypeHint);
+    const contentType = await resolveContentType(postId, callerUserId, contentTypeHint);
     if (!contentType) {
       savedItemsRequestsTotal.inc({ action: "save", outcome: "not_found" });
       res.status(404).json({ success: false, error: "Content not found." });
