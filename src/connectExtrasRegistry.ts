@@ -8,7 +8,7 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { conversationIdParamSchema } from "./validators/conversationSchemas.js";
 import {
-  getOnlineStatus, getShowOnlineStatus, setShowOnlineStatus, setChatPrefs,
+  getOnlineStatus, getShowOnlineStatus, setShowOnlineStatus, setChatPrefs, getChatPrefs,
   getInviteLink, previewInvite, joinByInvite, createVibeStory, deleteMyVibeStory, listVibeStories,
   listCallBookmarks, saveCallBookmark, deleteCallBookmark,
 } from "./services/connectExtrasService.js";
@@ -55,7 +55,9 @@ connectExtrasRouter.put("/users/me/online-status", requireJwtAuth, route(true, a
 }));
 
 // ---- Mute / pin / delete a chat (only for you) ----
-const prefsSchema = z.object({ muted: z.boolean().optional(), pinned: z.boolean().optional(), hidden: z.boolean().optional() }).strict();
+// muteForHours: 8 hours, 1 week, etc. (only with muted: true; leave out for "always").
+const prefsSchema = z.object({ muted: z.boolean().optional(), muteForHours: z.number().int().min(1).max(24 * 365).optional(), pinned: z.boolean().optional(), hidden: z.boolean().optional() }).strict()
+  .refine((b) => b.muteForHours === undefined || b.muted === true, { message: "muteForHours needs muted: true" });
 connectExtrasRouter.patch("/conversations/:conversationId/me", requireJwtAuth, route(true, async (req, res, userId) => {
   const p = conversationIdParamSchema.safeParse(req.params);
   if (!p.success) { sendValidationError(res, "Invalid conversationId"); return; }
@@ -64,6 +66,13 @@ connectExtrasRouter.patch("/conversations/:conversationId/me", requireJwtAuth, r
   const r = await setChatPrefs(p.data.conversationId, userId, b.data);
   if (r.outcome === "not_found") { res.status(404).json({ success: false, error: "Chat not found." }); return; }
   res.json({ success: true, ...r.prefs });
+}));
+connectExtrasRouter.get("/conversations/:conversationId/me", requireJwtAuth, route(false, async (req, res, userId) => {
+  const p = conversationIdParamSchema.safeParse(req.params);
+  if (!p.success) { sendValidationError(res, "Invalid conversationId"); return; }
+  const prefs = await getChatPrefs(p.data.conversationId, userId);
+  if (!prefs) { res.status(404).json({ success: false, error: "Chat not found." }); return; }
+  res.json({ success: true, ...prefs });
 }));
 
 // ---- Group invite links ----
