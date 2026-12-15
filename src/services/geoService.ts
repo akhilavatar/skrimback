@@ -153,6 +153,73 @@ export function nearestOffice(lat: number, lon: number): { pincode: string; vill
   return null;
 }
 
+/**
+ * Round 15 (CON-B32): the k nearest India Post offices within maxKm. A few
+ * offices in the India Post data sit at the wrong coordinates (one village
+ * in Vidisha is placed in the middle of Mumbai), so one nearest office can
+ * be badly wrong; reverseGeocode lets the nearby offices vote instead.
+ */
+export function nearestOffices(lat: number, lon: number, k: number, maxKm: number): Array<{ pincode: string; village: string; km: number }> {
+  const d = load();
+  const la = Math.round(lat * 1e4);
+  const lo = Math.round(lon * 1e4);
+  const cy = Math.floor(la / 1000);
+  const cx = Math.floor(lo / 1000);
+  // Grid cells are 0.1 degree (about 11 km); look far enough to cover maxKm.
+  const r = Math.min(6, Math.max(1, Math.ceil(maxKm / 11)));
+  const cos = Math.cos((lat * Math.PI) / 180);
+  const found: Array<{ i: number; dd: number }> = [];
+  for (let y = cy - r; y <= cy + r; y++) {
+    for (let x = cx - r; x <= cx + r; x++) {
+      for (const i of grid!.get(`${y}:${x}`) || []) {
+        const dy = d.lat[i] - la;
+        const dx = (d.lon[i] - lo) * cos;
+        found.push({ i, dd: dy * dy + dx * dx });
+      }
+    }
+  }
+  found.sort((a, b) => a.dd - b.dd);
+  const out: Array<{ pincode: string; village: string; km: number }> = [];
+  for (const { i, dd } of found) {
+    const km = (Math.sqrt(dd) / 1e4) * 111;
+    if (km > maxKm || out.length >= k) break;
+    out.push({ pincode: d.pin[i], village: d.office[i], km: Math.round(km * 10) / 10 });
+  }
+  return out;
+}
+
+/**
+ * Round 15 (CON-B32): the place for a location from the offline data, by a
+ * vote of the nearest offices. The district (and state) most of them share
+ * wins, and the name shown is the nearest office in that district. When the
+ * offices don't clearly agree, there is no trusted name and this returns null,
+ * so the app shows only the coordinates instead of a wrong place.
+ */
+export function offlineAreaByVote(lat: number, lon: number): Area | null {
+  const offices = nearestOffices(lat, lon, 15, 25);
+  if (offices.length === 0) return null;
+  const votes = new Map<string, number>();
+  const info = offices.map((o) => {
+    const p = lookupPincode(o.pincode);
+    const key = p ? `${p.state}|${p.district}` : "";
+    if (key) votes.set(key, (votes.get(key) || 0) + 1);
+    return { ...o, key, district: p?.district || "", state: p?.state || "" };
+  });
+  const ranked = [...votes.entries()].sort((a, b) => b[1] - a[1]);
+  const [bestKey, bestVotes] = ranked[0] || ["", 0];
+  const runnerUp = ranked[1]?.[1] || 0;
+  // With three or more offices nearby, the leading district needs at least 40%
+  // of them and a clear lead (mislocated offices come in small clusters). With
+  // fewer, the nearest office must be close and agree.
+  const enough =
+    offices.length >= 3
+      ? bestVotes * 5 >= offices.length * 2 && bestVotes >= runnerUp + 2
+      : info[0].km <= 10 && info[0].key === bestKey;
+  if (!bestKey || !enough) return null;
+  const pick = info.find((o) => o.key === bestKey)!;
+  return { village: pick.village, district: pick.district, state: pick.state, pincode: pick.pincode, source: "offline" };
+}
+
 // ---------------------------------------------------------------- reverse geocoding
 
 let modeOverride: "aws" | "offline" | null = null;
@@ -187,9 +254,5 @@ export async function reverseGeocode(lat: number, lon: number): Promise<Area | n
       logError("Location lookup failed, using India Post fallback", { message: err instanceof Error ? err.name : String(err) });
     }
   }
-  const near = nearestOffice(lat, lon);
-  if (!near || near.km > 60) return null;
-  const p = lookupPincode(near.pincode);
-  if (!p) return null;
-  return { village: near.village, district: p.district, state: p.state, pincode: near.pincode, source: "offline" };
+  return offlineAreaByVote(lat, lon);
 }
