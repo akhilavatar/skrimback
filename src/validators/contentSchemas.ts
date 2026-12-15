@@ -216,6 +216,35 @@ export const updatePulsePostSchema = z.object({
  */
 export const sparkVisibilitySchema = z.enum(["everyone", "followers", "close_friends"]);
 
+/**
+ * SPK-B01: what's drawn on top of a Spark. Everything is optional, every
+ * string is capped, and the whole thing is capped at 8 KB.
+ */
+const percent = z.number().min(0).max(100);
+export const sparkDecorationsSchema = z
+  .object({
+    textOverlay: z.object({ text: z.string().trim().min(1).max(200), x: percent, y: percent, color: z.enum(["white", "black", "purple"]) }).strict().optional(),
+    filter: z
+      .object({
+        preset: z.enum(["none", "vivid", "fade", "noir", "warm", "cool", "glow"]),
+        brightness: z.number().min(50).max(150),
+        contrast: z.number().min(50).max(150),
+        saturation: z.number().min(0).max(200),
+      })
+      .strict()
+      .optional(),
+    trim: z.object({ startS: z.number().min(0).max(600), endS: z.number().min(0).max(600) }).strict().refine((t) => t.endS > t.startS, "trim end must be after its start").optional(),
+    tags: z.array(z.object({ username: z.string().trim().min(1).max(40).regex(/^[A-Za-z0-9_.]+$/), x: percent, y: percent }).strict()).max(20).optional(),
+    isChallenge: z.boolean().optional(),
+    addYoursPrompt: z.string().trim().min(1).max(150).optional(),
+    addYoursChainId: z.string().trim().min(1).max(200).optional(),
+    link: z.object({ url: z.string().trim().max(2048).url().refine((u) => /^https:\/\//i.test(u), "link must start with https://"), label: z.string().trim().max(60) }).strict().optional(),
+    countdown: z.object({ label: z.string().trim().max(60), targetMs: z.number().int().positive() }).strict().optional(),
+  })
+  .strict()
+  .refine((d) => JSON.stringify(d).length <= 8000, "decorations are too large");
+export type SparkDecorations = z.infer<typeof sparkDecorationsSchema>;
+
 export const createSparkSchema = z
   .object({
     type: z.enum(["text", "image", "video"]),
@@ -229,6 +258,7 @@ export const createSparkSchema = z
     music: pulseMusicSchema.optional(),
     /** A video Spark's real length in seconds. */
     mediaDurationS: z.number().positive().max(600).optional(),
+    decorations: sparkDecorationsSchema.optional(),
     ...reshareFromFieldsSchema.shape,
   })
   .refine((v) => v.type !== "text" || (v.textContent && v.textContent.trim().length > 0), {
