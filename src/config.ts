@@ -61,7 +61,14 @@ export interface WsRateLimitConfig {
   offer: RateLimitRule;
   answer: RateLimitRule;
   candidate: RateLimitRule;
+  /**
+   * Fix round 11 (CALL-B07): every encrypted chat send is one frame per
+   * target device (the peer's devices plus the sender's other devices), so
+   * the old 30/min allowed only about 10 real messages a minute. Raised.
+   */
   chat: RateLimitRule;
+  /** Fix round 11 (CALL-B07): read receipts get their own bucket so opening a chat never uses up the chat bucket. */
+  receipt: RateLimitRule;
   reaction: RateLimitRule;
   heartbeat: RateLimitRule;
   /**
@@ -1407,6 +1414,8 @@ const envSchema = z
     RATE_LIMIT_WS_CANDIDATE_WINDOW_MS: z.string().optional(),
     RATE_LIMIT_WS_CHAT_MAX: z.string().optional(),
     RATE_LIMIT_WS_CHAT_WINDOW_MS: z.string().optional(),
+    RATE_LIMIT_WS_RECEIPT_MAX: z.string().optional(),
+    RATE_LIMIT_WS_RECEIPT_WINDOW_MS: z.string().optional(),
     RATE_LIMIT_WS_REACTION_MAX: z.string().optional(),
     RATE_LIMIT_WS_REACTION_WINDOW_MS: z.string().optional(),
     RATE_LIMIT_WS_HEARTBEAT_MAX: z.string().optional(),
@@ -2543,7 +2552,8 @@ export const config: AppConfig = {
     offer: rateLimitRuleFromEnv("RATE_LIMIT_WS_OFFER", 30, 60_000),
     answer: rateLimitRuleFromEnv("RATE_LIMIT_WS_ANSWER", 30, 60_000),
     candidate: rateLimitRuleFromEnv("RATE_LIMIT_WS_CANDIDATE", 120, 60_000),
-    chat: rateLimitRuleFromEnv("RATE_LIMIT_WS_CHAT", 30, 60_000),
+    chat: rateLimitRuleFromEnv("RATE_LIMIT_WS_CHAT", 120, 60_000),
+    receipt: rateLimitRuleFromEnv("RATE_LIMIT_WS_RECEIPT", 240, 60_000),
     reaction: rateLimitRuleFromEnv("RATE_LIMIT_WS_REACTION", 60, 60_000),
     heartbeat: rateLimitRuleFromEnv("RATE_LIMIT_WS_HEARTBEAT", 120, 60_000),
     // See WsRateLimitConfig's doc comments above for the reasoning behind

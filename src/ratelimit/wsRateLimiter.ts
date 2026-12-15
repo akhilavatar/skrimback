@@ -37,7 +37,9 @@ const TYPE_TO_RULE_KEY: Partial<Record<KnownMessageType, keyof WsRateLimitConfig
   // Feature: content-share reuses the same "chat" bucket — same abuse
   // profile as every other user-triggered 1:1/group chat action above.
   "content-share": "chat",
-  "message-read": "chat",
+  // Fix round 11 (CALL-B07): own bucket, so receipts sent on opening a
+  // chat never use up the bucket that real messages need.
+  "message-read": "receipt",
   reaction: "reaction",
   // Feature: per-message reactions — high-frequency by nature (a user can
   // tap/untap several emoji across several messages in quick succession),

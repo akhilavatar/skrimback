@@ -306,11 +306,14 @@ export const callBusyMessageSchema = relayEnvelopeSchema.extend({
  */
 export const callTimeoutMessageSchema = relayEnvelopeSchema.extend({
   type: z.literal("call-timeout"),
+  /** Audio or video, so the callee's missed-call notice can say which. */
+  callType: z.enum(["audio", "video"]).optional(),
 });
 
 /** Caller cancels before the callee answers; relayed to the callee. */
 export const callCancelMessageSchema = relayEnvelopeSchema.extend({
   type: z.literal("call-cancel"),
+  callType: z.enum(["audio", "video"]).optional(),
 });
 
 /**

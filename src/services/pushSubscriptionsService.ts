@@ -153,6 +153,8 @@ function buildPushContent(notification: Notification, actorName: string | null):
     case "new_message":
       // Deliberately no message content — see this function's doc comment.
       return { title: "New message", body: `${who} sent you a message.` };
+    case "missed_call":
+      return { title: "Missed call", body: `You missed a ${(metadata as any).callType === "video" ? "video call" : "call"} from ${who}.` };
     case "world_event":
       return { title: "New world event", body: `${worldName} posted a new event.` };
     case "world_announcement":
