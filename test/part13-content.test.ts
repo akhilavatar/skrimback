@@ -217,6 +217,8 @@ describe("Part 13 — Content persistence backend", () => {
       it("the invited partner can accept a pending collab, which notifies the initiator", async () => {
         const initiator = freshUserId("part13-collab-initiator");
         const partner = freshUserId("part13-collab-partner");
+        // Medium round 5 (SPK-B06): collab partners must be real users.
+        await pool.query(`INSERT INTO users (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, [partner]);
 
         const createRes = await postJson("/sparks", initiator, {
           type: "text",
@@ -246,6 +248,8 @@ describe("Part 13 — Content persistence backend", () => {
       it("the invited partner can decline a pending collab (no notification fired)", async () => {
         const initiator = freshUserId("part13-collab-decline-initiator");
         const partner = freshUserId("part13-collab-decline-partner");
+        // Medium round 5 (SPK-B06): collab partners must be real users.
+        await pool.query(`INSERT INTO users (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, [partner]);
 
         const createRes = await postJson("/sparks", initiator, {
           type: "text",
@@ -267,6 +271,8 @@ describe("Part 13 — Content persistence backend", () => {
       it("rejects a collab-respond from anyone other than the invited partner (403)", async () => {
         const initiator = freshUserId("part13-collab-forbidden-initiator");
         const partner = freshUserId("part13-collab-forbidden-partner");
+        // Medium round 5 (SPK-B06): collab partners must be real users.
+        await pool.query(`INSERT INTO users (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, [partner]);
         const outsider = freshUserId("part13-collab-forbidden-outsider");
 
         const createRes = await postJson("/sparks", initiator, {
@@ -292,6 +298,8 @@ describe("Part 13 — Content persistence backend", () => {
       it("rejects a second response to an already-responded collab (409)", async () => {
         const initiator = freshUserId("part13-collab-double-initiator");
         const partner = freshUserId("part13-collab-double-partner");
+        // Medium round 5 (SPK-B06): collab partners must be real users.
+        await pool.query(`INSERT INTO users (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, [partner]);
 
         const createRes = await postJson("/sparks", initiator, {
           type: "text",

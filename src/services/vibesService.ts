@@ -379,6 +379,8 @@ export async function deleteVibe(id: string, requesterId: string): Promise<Delet
   if (row.author_user_id !== requesterId) return { outcome: "forbidden" };
 
   await pool.query(`DELETE FROM vibes WHERE id = $1`, [id]);
+  // Medium round 5 (VIB-B15): notifications about a deleted item go too.
+  await pool.query(`DELETE FROM notifications WHERE content_type = $1 AND content_id = $2`, ["vibe", id]);
   await deleteS3ObjectForMediaUrl(row.video_url);
   await deleteS3ObjectForMediaUrl(row.thumbnail_url);
   await deleteS3ObjectForMediaUrl(row.image_url);

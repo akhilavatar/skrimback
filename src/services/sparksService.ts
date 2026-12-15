@@ -286,6 +286,17 @@ const DEFAULT_LIST_LIMIT = 20;
 const MAX_LIST_LIMIT = 50;
 
 /**
+ * Medium round 5 (SPK-B06): a collab invite that hasn't been accepted is
+ * only between the author and the invited partner. Everyone else sees a
+ * plain Spark, with no partner named, until the partner accepts.
+ */
+export function maskUnacceptedCollab(spark: SparkView, callerUserId: string): SparkView {
+  if (!spark.collabPartnerUserId || spark.collabStatus === "accepted") return spark;
+  if (callerUserId === spark.authorUserId || callerUserId === spark.collabPartnerUserId) return spark;
+  return { ...spark, collabPartnerUserId: null, collabStatus: null };
+}
+
+/**
  * Newest-first, lenient-clamped limit/offset (same convention as
  * notificationsService.ts's listNotifications).
  * `NOT_EXPIRED_OR_HIGHLIGHTED_CONDITION` is the one genuinely load-bearing
@@ -341,7 +352,7 @@ export async function listSparks(
     getUserReactionsBatch(REACTION_CONTENT_TYPE, ids, callerUserId),
     getCommentCountsBatch(REACTION_CONTENT_TYPE, ids),
   ]);
-  const mapped = result.rows.map((row) => mapRow(row, countsById[row.id], myReactionsById[row.id] ?? null, commentCountsById[row.id] ?? 0));
+  const mapped = result.rows.map((row) => maskUnacceptedCollab(mapRow(row, countsById[row.id], myReactionsById[row.id] ?? null, commentCountsById[row.id] ?? 0), callerUserId));
   // Hidden Words enforcement — see pulsePostsService.ts's listPulsePosts
   // doc comment for the full reasoning. A text/image/video spark with no
   // textContent (image/video sparks aren't required to have any) simply
@@ -408,7 +419,7 @@ export async function getSpark(id: string, callerUserId: string | null): Promise
     getUserReaction(REACTION_CONTENT_TYPE, id, callerUserId),
     getCommentCount(REACTION_CONTENT_TYPE, id),
   ]);
-  return { outcome: "found", spark: mapRow(row, reactionCounts, myReaction, commentCount) };
+  return { outcome: "found", spark: maskUnacceptedCollab(mapRow(row, reactionCounts, myReaction, commentCount), callerUserId) };
 }
 
 // -----------------------------------------------------------------------------
@@ -434,6 +445,8 @@ export async function deleteSpark(id: string, requesterId: string): Promise<Dele
   if (row.author_user_id !== requesterId) return { outcome: "forbidden" };
 
   await pool.query(`DELETE FROM sparks WHERE id = $1`, [id]);
+  // Medium round 5 (VIB-B15): notifications about a deleted item go too.
+  await pool.query(`DELETE FROM notifications WHERE content_type = $1 AND content_id = $2`, ["spark", id]);
   await deleteS3ObjectForMediaUrl(row.media_url);
   return { outcome: "deleted" };
 }
@@ -473,6 +486,11 @@ export async function respondToCollab(sparkId: string, responderId: string, acce
   if (!row.collab_partner_user_id || !row.collab_status) return { outcome: "not_a_collab" };
   if (row.collab_partner_user_id !== responderId) return { outcome: "forbidden" };
   if (row.collab_status !== "pending") return { outcome: "already_responded" };
+  // Medium round 5 (SPK-B07): an expired invite can't be accepted, and the
+  // partner must be able to see the Spark at all (its "who can see" and
+  // blocks), or accepting would attach them to something they can't open.
+  const visible = await getSpark(sparkId, responderId);
+  if (visible.outcome !== "found") return { outcome: "not_found" };
 
   const nextStatus: CollabStatus = accept ? "accepted" : "declined";
   const updateResult = await pool.query<SparkDbRow>(
