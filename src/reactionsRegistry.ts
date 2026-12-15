@@ -38,6 +38,7 @@
 // -----------------------------------------------------------------------------
 
 import { Router } from "express";
+import { redis } from "./redis/client.js";
 import type { NextFunction, Request, Response } from "express";
 import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
@@ -128,7 +129,14 @@ reactionsRouter.put("/reactions/:contentType/:contentId", requireJwtAuth, (req: 
       // reactor, is who gets credit for a reaction received — this is
       // what bumps the 'get_10_reactions' daily mission (see
       // userStatsService.ts's MISSION_KEY_BY_REASON doc comment).
-      await awardPulseScore(authorUserId, "reaction_received");
+      // Medium round 10 (MIS-B03): only a first reaction from someone else
+      // counts, once per person per item. Changing the reaction type,
+      // removing and re-adding it, or reacting to your own post no longer
+      // farms Pulse Score or the reactions mission.
+      if (previousReactionType === null && authorUserId !== userId) {
+        const fresh = await redis.set(`pulse-reaction:${userId}:${contentType}:${contentId}`, "1", "EX", 60 * 60 * 24 * 30, "NX");
+        if (fresh) await awardPulseScore(authorUserId, "reaction_received");
+      }
     }
 
     const reactionCounts = await getReactionCounts(contentType, contentId);

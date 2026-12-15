@@ -49,7 +49,7 @@ import { getSpark } from "./sparksService.js";
 import { getVibe } from "./vibesService.js";
 import { createOrder } from "./paymentsService.js";
 import type { CreatedOrder } from "./paymentsService.js";
-import { debitCoins, creditCoins, InsufficientCoinsError } from "./coinsService.js";
+import { debitCoinsTx, noteCoinsDebited, getBalance, InsufficientCoinsError } from "./coinsService.js";
 import type { CoinBalance } from "./coinsService.js";
 import type { EstimateReachInput, CreateCampaignInput } from "../validators/promoteSchemas.js";
 import { adImpressionsRecordedTotal } from "../metrics/definitions.js";
@@ -491,38 +491,52 @@ export async function payCampaign(userId: string, campaignId: string, paymentMet
   }
 
   const coinsNeeded = coinsNeededForPaise(campaign.total_paise);
+  // Medium round 10 (PRO-B12): the coin debit, the campaign going live and
+  // its payment record now commit together. If any step fails, nothing is
+  // charged and the campaign stays waiting for payment.
+  const reason = `ad_campaign_${campaignId}`;
+  const client = await pool.connect();
   let balance: CoinBalance;
+  let activatedRow: AdCampaignDbRow;
   try {
-    balance = await debitCoins(userId, coinsNeeded, `ad_campaign_${campaignId}`);
-  } catch (err) {
-    if (err instanceof InsufficientCoinsError) {
-      return { outcome: "insufficient_coins", coinsNeeded, balance: 0 };
+    await client.query("BEGIN");
+    try {
+      balance = await debitCoinsTx(client, userId, coinsNeeded, reason);
+    } catch (err) {
+      await client.query("ROLLBACK");
+      if (err instanceof InsufficientCoinsError) {
+        const current = await getBalance(userId);
+        return { outcome: "insufficient_coins", coinsNeeded, balance: current.balance };
+      }
+      throw err;
     }
+    const newStatus = activeOrPendingStart(campaign.start_date);
+    const activated = await client.query<AdCampaignDbRow>(
+      `UPDATE ad_campaigns SET status = $1 WHERE id = $2 AND creator_user_id = $3 AND status = 'pending_payment' RETURNING *`,
+      [newStatus, campaignId, userId],
+    );
+    if (activated.rowCount === 0) {
+      // Paid another way at the same moment: undo the debit, charge nothing.
+      await client.query("ROLLBACK");
+      logAudit("ad_campaign_coins_payment_raced", { actorUserId: userId, campaignId, coinsNeeded }, false);
+      return { outcome: "already_processed" };
+    }
+    activatedRow = activated.rows[0];
+    await client.query(
+      `INSERT INTO ad_campaign_payments (campaign_id, payment_id, amount_paise, paid_with) VALUES ($1, NULL, $2, 'skrim_coins')`,
+      [campaignId, campaign.total_paise],
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
     throw err;
+  } finally {
+    client.release();
   }
-
-  const newStatus = activeOrPendingStart(campaign.start_date);
-  const activated = await pool.query<AdCampaignDbRow>(
-    `UPDATE ad_campaigns SET status = $1 WHERE id = $2 AND creator_user_id = $3 AND status = 'pending_payment' RETURNING *`,
-    [newStatus, campaignId, userId],
-  );
-
-  if (activated.rowCount === 0) {
-    // Lost a race against another concurrent payment for the same
-    // campaign — refund immediately, never leave a user charged for a
-    // campaign this attempt didn't actually pay for.
-    balance = await creditCoins(userId, coinsNeeded, `ad_campaign_refund_race_${campaignId}`);
-    logAudit("ad_campaign_coins_refunded_race", { actorUserId: userId, campaignId, coinsNeeded }, false);
-    return { outcome: "already_processed" };
-  }
-
-  await pool.query(
-    `INSERT INTO ad_campaign_payments (campaign_id, payment_id, amount_paise, paid_with) VALUES ($1, NULL, $2, 'skrim_coins')`,
-    [campaignId, campaign.total_paise],
-  );
+  noteCoinsDebited(userId, coinsNeeded, reason);
 
   logAudit("ad_campaign_paid", { actorUserId: userId, campaignId, paidWith: "skrim_coins", coinsDebited: coinsNeeded }, true);
-  return { outcome: "coins_paid", campaign: mapCampaignRow(activated.rows[0]), coinsDebited: coinsNeeded, balance };
+  return { outcome: "coins_paid", campaign: mapCampaignRow(activatedRow), coinsDebited: coinsNeeded, balance };
 }
 
 // -----------------------------------------------------------------------------
@@ -858,7 +872,7 @@ export async function markAdImpression(
 // POST /ad-campaigns/:id/click
 // -----------------------------------------------------------------------------
 
-export type RecordAdClickOutcome = { outcome: "recorded" } | { outcome: "deduped" } | { outcome: "not_found" };
+export type RecordAdClickOutcome = { outcome: "recorded" } | { outcome: "deduped" } | { outcome: "not_found" } | { outcome: "not_counted" };
 
 /**
  * A real `ad_clicks` row is written UNLESS this same viewer already
@@ -873,22 +887,51 @@ export type RecordAdClickOutcome = { outcome: "recorded" } | { outcome: "deduped
  * financial one.
  */
 export async function recordAdClick(viewerUserId: string, campaignId: string): Promise<RecordAdClickOutcome> {
-  const campaignExists = await pool.query<{ id: string }>(`SELECT id FROM ad_campaigns WHERE id = $1`, [campaignId]);
-  if (campaignExists.rowCount === 0) return { outcome: "not_found" };
+  const campaignRow = await pool.query<{ status: string; creator_user_id: string }>(
+    `SELECT status, creator_user_id FROM ad_campaigns WHERE id = $1`,
+    [campaignId],
+  );
+  if (campaignRow.rowCount === 0) return { outcome: "not_found" };
+  const campaign = campaignRow.rows[0];
+
+  // Medium round 10 (PRO-B11): a click only counts on a live campaign, from
+  // someone other than its owner, who was actually shown the ad in the last
+  // day. The check and the insert run under one lock so a double tap can't
+  // count twice.
+  if (campaign.status !== "active" || campaign.creator_user_id === viewerUserId) return { outcome: "not_counted" };
 
   const dedupWindowSeconds = config.adClickDedupWindowMs / 1000;
-  const recent = await pool.query<{ id: string }>(
-    `SELECT id FROM ad_clicks
-     WHERE campaign_id = $1 AND viewer_user_id = $2 AND clicked_at > now() - make_interval(secs => $3)
-     LIMIT 1`,
-    [campaignId, viewerUserId, dedupWindowSeconds],
-  );
-  if ((recent.rowCount ?? 0) > 0) {
-    return { outcome: "deduped" };
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`ad-click:${campaignId}:${viewerUserId}`]);
+    const shown = await client.query(
+      `SELECT 1 FROM ad_impressions WHERE campaign_id = $1 AND viewer_user_id = $2 AND shown_at > now() - interval '1 day' LIMIT 1`,
+      [campaignId, viewerUserId],
+    );
+    if ((shown.rowCount ?? 0) === 0) {
+      await client.query("ROLLBACK");
+      return { outcome: "not_counted" };
+    }
+    const recent = await client.query(
+      `SELECT 1 FROM ad_clicks
+       WHERE campaign_id = $1 AND viewer_user_id = $2 AND clicked_at > now() - make_interval(secs => $3)
+       LIMIT 1`,
+      [campaignId, viewerUserId, dedupWindowSeconds],
+    );
+    if ((recent.rowCount ?? 0) > 0) {
+      await client.query("ROLLBACK");
+      return { outcome: "deduped" };
+    }
+    await client.query(`INSERT INTO ad_clicks (campaign_id, viewer_user_id) VALUES ($1, $2)`, [campaignId, viewerUserId]);
+    await client.query("COMMIT");
+    return { outcome: "recorded" };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
   }
-
-  await pool.query(`INSERT INTO ad_clicks (campaign_id, viewer_user_id) VALUES ($1, $2)`, [campaignId, viewerUserId]);
-  return { outcome: "recorded" };
 }
 
 // -----------------------------------------------------------------------------

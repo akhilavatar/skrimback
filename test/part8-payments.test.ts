@@ -143,7 +143,7 @@ describe("Part 8 — Payments (Razorpay)", () => {
     expect(row.rows[0].razorpay_payment_id).toBeNull();
   });
 
-  it("a replayed already-verified order is rejected (idempotency)", async () => {
+  it("a replayed already-verified order is not processed twice (idempotency)", async () => {
     const userId = freshUserId("part8-replay");
     const createRes = await createOrderAs(userId);
     const { orderId } = await createRes.json();
@@ -155,10 +155,19 @@ describe("Part 8 — Payments (Razorpay)", () => {
     const firstRes = await verifyAs(userId, verifyBody);
     expect(firstRes.status).toBe(200);
 
+    // Medium round 10 (COI-B07): the same payment sent again (a retry after
+    // a lost reply) gets a success that says it was already verified,
+    // instead of a 409 the app showed as "payment failed". Nothing is
+    // processed a second time.
     const replayRes = await verifyAs(userId, verifyBody);
-    expect(replayRes.status).toBe(409);
+    expect(replayRes.status).toBe(200);
     const replayBody = await replayRes.json();
-    expect(replayBody.success).toBe(false);
+    expect(replayBody.alreadyVerified).toBe(true);
+
+    // A different payment id for the same order is still refused.
+    const otherPayment = `pay_test_${randomUUID()}`;
+    const otherRes = await verifyAs(userId, { razorpay_order_id: orderId, razorpay_payment_id: otherPayment, razorpay_signature: realSignature(orderId, otherPayment) });
+    expect(otherRes.status).toBe(409);
   });
 
   it("a client-fabricated order_id with no matching DB row is rejected, even with a technically-correct signature", async () => {

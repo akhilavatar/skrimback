@@ -55,6 +55,7 @@
 // -----------------------------------------------------------------------------
 
 import { Router } from "express";
+import { redis } from "./redis/client.js";
 import type { NextFunction, Request, Response } from "express";
 import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
@@ -214,7 +215,13 @@ commentsRouter.post("/comments/:contentType/:contentId", requireJwtAuth, (req: R
     // Engagement stats: the COMMENTER, not the content's author, gets
     // credit here — this bumps the 'comment_5_times' daily mission (see
     // userStatsService.ts's MISSION_KEY_BY_REASON doc comment).
-    await awardPulseScore(authorUserId, "comment_created");
+    // Medium round 10 (MIS-B03): a comment on your own post doesn't count,
+    // and only the first comment per post per day counts toward the mission.
+    if (contentAuthorUserId !== authorUserId) {
+      const day = new Date().toISOString().slice(0, 10);
+      const fresh = await redis.set(`pulse-comment:${authorUserId}:${contentType}:${contentId}:${day}`, "1", "EX", 60 * 60 * 36, "NX");
+      if (fresh) await awardPulseScore(authorUserId, "comment_created");
+    }
 
     res.status(201).json({ success: true, comment: result.comment });
   })().catch(next);

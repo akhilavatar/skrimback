@@ -155,6 +155,8 @@ export type VerifyOutcome =
   | { outcome: "success"; amount: number; currency: string; purchaseType: string }
   | { outcome: "order_not_found" }
   | { outcome: "already_verified" }
+  /** Medium round 10 (COI-B07): the same payment sent again after it was already marked paid. */
+  | { outcome: "already_paid_same_payment"; amount: number; currency: string; purchaseType: string }
   | { outcome: "invalid_signature" };
 
 interface OrderRow {
@@ -163,6 +165,7 @@ interface OrderRow {
   currency: string;
   purchase_type: string;
   status: string;
+  razorpay_payment_id?: string | null;
 }
 
 /**
@@ -200,7 +203,7 @@ export async function verifyAndMarkPaid(
   try {
     await client.query("BEGIN");
     const result = await client.query<OrderRow>(
-      "SELECT id, amount, currency, purchase_type, status FROM payment_orders WHERE order_id = $1 AND user_id = $2 FOR UPDATE",
+      "SELECT id, amount, currency, purchase_type, status, razorpay_payment_id FROM payment_orders WHERE order_id = $1 AND user_id = $2 FOR UPDATE",
       [orderId, userId],
     );
 
@@ -212,6 +215,12 @@ export async function verifyAndMarkPaid(
     const order = result.rows[0];
     if (order.status !== "created") {
       await client.query("ROLLBACK");
+      // Medium round 10 (COI-B07): the app retrying the same successful
+      // payment (after a crash or a lost reply) gets the purchase finished
+      // again instead of a 409 that reads as "payment failed".
+      if (order.status === "paid" && order.razorpay_payment_id === paymentId && verifyPaymentSignature(orderId, paymentId, signature)) {
+        return { outcome: "already_paid_same_payment", amount: order.amount, currency: order.currency, purchaseType: order.purchase_type };
+      }
       return { outcome: "already_verified" };
     }
 

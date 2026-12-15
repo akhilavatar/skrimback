@@ -13,6 +13,7 @@
 // -----------------------------------------------------------------------------
 
 import { z } from "zod";
+import { isAppMediaUrl } from "../services/mediaUrl.js";
 import { AD_FORMATS, AD_REACH_SCOPES, AD_GOALS, AD_GENDERS, AD_DEVICE_TARGETS } from "../config.js";
 import { REACTION_CONTENT_TYPES } from "../types/reaction.types.js";
 
@@ -89,11 +90,26 @@ export const createCampaignSchema = targetingFieldsSchema
     format: z.enum(AD_FORMATS),
     contentType: z.enum(REACTION_CONTENT_TYPES).optional(),
     contentId: z.string().trim().min(1).max(128).optional(),
-    creativeUrl: z.string().trim().url().max(2048).optional(),
+    // Medium round 10 (PRO-B11): an uploaded creative must be in our own storage.
+    creativeUrl: z
+      .string()
+      .trim()
+      .url()
+      .max(2048)
+      .refine((u) => isAppMediaUrl(u), { message: "The ad image or video must be uploaded through the app." })
+      .optional(),
     headline: z.string().trim().max(60).optional(),
     ctaText: z.string().trim().max(40).optional(),
     goal: z.enum(AD_GOALS),
-    destinationValue: z.string().trim().max(256).optional(),
+    // Medium round 10 (PRO-B11): a destination written as a link must be http(s).
+    destinationValue: z
+      .string()
+      .trim()
+      .max(256)
+      .refine((v) => !/^[a-z][a-z0-9+.-]*:/i.test(v) || /^https?:\/\/[^\s]+$/i.test(v), {
+        message: "A link must start with http:// or https://",
+      })
+      .optional(),
     deviceTarget: z.enum(AD_DEVICE_TARGETS).default("all"),
     frequencyCapPerDay: z.number().int().min(1).max(20).default(3),
     startDate: z.string().regex(DATE_RE, "startDate must be an ISO yyyy-mm-dd date"),

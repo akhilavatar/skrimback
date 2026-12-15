@@ -32,10 +32,47 @@ export const usernameParamSchema = z.object({
     .transform((s) => s.toLowerCase()),
 });
 
+/**
+ * Medium round 10 (IDN-B03): a profile link must be a real web address.
+ * A bare "example.com" gets https:// in front; anything that isn't http or
+ * https after that (javascript:, data:, mailto: ...) is refused.
+ */
+export function normalizeProfileLinkUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  if (!parsed.hostname.includes(".") || parsed.username || parsed.password) return null;
+  return parsed.toString();
+}
+
 const profileLinkSchema = z.object({
-  label: z.string().min(1).max(60),
-  url: z.string().min(1).max(500),
+  label: z.string().trim().min(1).max(60),
+  url: z
+    .string()
+    .min(1)
+    .max(500)
+    .transform((s, ctx) => {
+      const normalized = normalizeProfileLinkUrl(s);
+      if (!normalized || normalized.length > 500) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Each link must be a web address starting with http:// or https://" });
+        return z.NEVER;
+      }
+      return normalized;
+    }),
 });
+
+/** Medium round 10 (IDN-B03): "" clears a photo; anything else must be an http(s) address (checked against our own storage in the service). */
+const profileImageUrlSchema = z
+  .string()
+  .max(2048)
+  .refine((s) => s === "" || /^https?:\/\//i.test(s), { message: "Photo address must start with https://" });
 
 /**
  * Feature: real Age Filter (Orbit) — `dateOfBirth` is a genuinely SENSITIVE
@@ -67,15 +104,15 @@ const dateOfBirthSchema = z.string().regex(DATE_OF_BIRTH_RE, "dateOfBirth must b
  */
 export const updateProfileSchema = z
   .object({
-    displayName: z.string().max(100).optional(),
+    displayName: z.string().trim().min(1, "Name can't be empty").max(100).optional(),
     username: z
       .string()
       .regex(USERNAME_RE, "username must be 3-30 characters, letters/digits/underscore only")
       .transform((s) => s.toLowerCase())
       .optional(),
     bio: z.string().max(500).optional(),
-    avatarUrl: z.string().max(2048).optional(),
-    coverUrl: z.string().max(2048).optional(),
+    avatarUrl: profileImageUrlSchema.optional(),
+    coverUrl: profileImageUrlSchema.optional(),
     location: z.string().max(120).optional(),
     links: z.array(profileLinkSchema).max(10).optional(),
     dateOfBirth: dateOfBirthSchema.optional(),

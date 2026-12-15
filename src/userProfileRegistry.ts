@@ -226,6 +226,16 @@ userProfileRouter.patch("/users/me", requireJwtAuth, (req: Request, res: Respons
       });
       return;
     }
+    if (result.outcome === "reserved_username") {
+      userProfileRequestsTotal.inc({ action: "update_me", outcome: "invalid" });
+      res.status(400).json({ success: false, code: "USERNAME_RESERVED", error: `The username '${bodyParsed.data.username}' isn't available.` });
+      return;
+    }
+    if (result.outcome === "bad_media_url") {
+      userProfileRequestsTotal.inc({ action: "update_me", outcome: "invalid" });
+      res.status(400).json({ success: false, code: "BAD_MEDIA_URL", error: "Profile photos and covers must be uploaded through the app." });
+      return;
+    }
     if (result.outcome === "conflict") {
       userProfileRequestsTotal.inc({ action: "update_me", outcome: "conflict" });
       res.status(409).json({ success: false, error: `Username '${bodyParsed.data.username}' is already taken.` });
@@ -515,6 +525,42 @@ userProfileRouter.get(
 );
 
 /**
+ * Medium round 10 (IDN-B02): POST /users/follow-status/batch
+ * { userIds: string[] (1-100) } → { statuses: { [userId]: {isFollowing, isFollowedBy} } }.
+ * One call for a whole list of suggested people instead of one call each,
+ * which used to run into the rate limit and show wrong Follow buttons.
+ */
+userProfileRouter.post("/users/follow-status/batch", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const bodyParsed = lookupUsersSchema.safeParse(req.body);
+  if (!bodyParsed.success) {
+    sendValidationError(res, bodyParsed.error.issues[0]?.message ?? "Invalid request body");
+    return;
+  }
+  const callerUserId = req.authUser!.userId;
+  const ids = [...new Set(bodyParsed.data.userIds)];
+
+  (async () => {
+    const allowed = await followsReadLimiter.consume(callerUserId, FOLLOWS_READ_RATE_LIMIT);
+    if (!allowed) {
+      logWarn("Follow-status batch read rate limited", { callerUserId });
+      followsRateLimited(res, "follow_status");
+      return;
+    }
+    const result = await pool.query<{ user_id: string; is_following: boolean; is_followed_by: boolean }>(
+      `SELECT u.id AS user_id,
+              EXISTS(SELECT 1 FROM follows WHERE follower_id = $1 AND followee_id = u.id) AS is_following,
+              EXISTS(SELECT 1 FROM follows WHERE follower_id = u.id AND followee_id = $1) AS is_followed_by
+       FROM unnest($2::text[]) AS u(id)`,
+      [callerUserId, ids],
+    );
+    const statuses: Record<string, { isFollowing: boolean; isFollowedBy: boolean }> = {};
+    for (const r of result.rows) statuses[r.user_id] = { isFollowing: r.is_following, isFollowedBy: r.is_followed_by };
+    followsRequestsTotal.inc({ action: "follow_status", outcome: "success" });
+    res.status(200).json({ success: true, statuses });
+  })().catch(next);
+});
+
+/**
  * POST /users/lookup — { userIds: string[] (1-100) } → public display info
  * (username, displayName, avatarUrl) for each id that has a profile. Lets
  * feeds show real author names instead of "Member #xxxxxx" placeholders.
@@ -563,7 +609,10 @@ userProfileRouter.get("/users/:username", requireJwtAuth, (req: Request, res: Re
     }
 
     const profile = await getProfileByUsername(username);
-    if (!profile) {
+    // Medium round 10 (IDN-B12): a block in either direction hides the
+    // profile completely, the same answer as a missing user, and no view is
+    // counted.
+    if (!profile || (profile.userId !== callerUserId && (await areBlockedEitherDirection(callerUserId, profile.userId)))) {
       userProfileRequestsTotal.inc({ action: "get_by_username", outcome: "not_found" });
       res.status(404).json({ success: false, error: `No user found with username '${username}'.` });
       return;

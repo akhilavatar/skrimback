@@ -619,17 +619,33 @@ export type ClaimMissionOutcome =
 export async function claimMission(userId: string, missionKey: MissionKey): Promise<ClaimMissionOutcome> {
   // Imported lazily (not at module top) to avoid a circular import —
   // coinsService.ts has no reason to import back from this file.
-  const { creditCoins } = await import("./coinsService.js");
+  const { creditCoinsTx, noteCoinsCredited } = await import("./coinsService.js");
   const todayStr = utcDateString(new Date());
+  const rewardCoins = MISSION_DEFINITIONS[missionKey].rewardCoins;
+  const reason = `daily_mission_${missionKey}`;
 
-  const updateResult = await pool.query<MissionProgressDbRow>(
-    `UPDATE daily_mission_progress SET claimed = true
-     WHERE user_id = $1 AND mission_date = $2::date AND mission_key = $3 AND completed = true AND claimed = false
-     RETURNING *`,
-    [userId, todayStr, missionKey],
-  );
+  // Medium round 10 (COI-B06): marking the mission claimed and paying its
+  // coins now commit together, so a crash can't leave it claimed and unpaid.
+  const client = await pool.connect();
+  let balance: Awaited<ReturnType<typeof creditCoinsTx>> | null = null;
+  try {
+    await client.query("BEGIN");
+    const updateResult = await client.query<MissionProgressDbRow>(
+      `UPDATE daily_mission_progress SET claimed = true
+       WHERE user_id = $1 AND mission_date = $2::date AND mission_key = $3 AND completed = true AND claimed = false
+       RETURNING *`,
+      [userId, todayStr, missionKey],
+    );
+    if ((updateResult.rowCount ?? 0) > 0) balance = await creditCoinsTx(client, userId, rewardCoins, reason);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 
-  if (updateResult.rowCount === 0) {
+  if (!balance) {
     const existing = await pool.query<MissionProgressDbRow>(
       `SELECT * FROM daily_mission_progress WHERE user_id = $1 AND mission_date = $2::date AND mission_key = $3`,
       [userId, todayStr, missionKey],
@@ -640,8 +656,7 @@ export async function claimMission(userId: string, missionKey: MissionKey): Prom
     return { outcome: "not_completed" };
   }
 
-  const rewardCoins = MISSION_DEFINITIONS[missionKey].rewardCoins;
-  const balance = await creditCoins(userId, rewardCoins, `daily_mission_${missionKey}`);
+  noteCoinsCredited(userId, rewardCoins, reason);
   logAudit("daily_mission_claimed", { actorUserId: userId, missionKey, rewardCoins }, true);
   return { outcome: "claimed", coinsCredited: rewardCoins, balance };
 }

@@ -209,21 +209,40 @@ identityExtrasRouter.delete("/users/me/portfolio/:id", requireJwtAuth, route("wr
 
 // ---- Creator payout method -------------------------------------------------
 
+/**
+ * Medium round 10 (CRT-B08): the full UPI id never goes back to the app;
+ * it shows as "ak***@okaxis" so a borrowed or stolen session can't read it.
+ */
+export function maskUpiId(upiId: string): string {
+  const at = upiId.indexOf("@");
+  if (at <= 0) return "***";
+  const name = upiId.slice(0, at);
+  const shown = name.length <= 2 ? name.slice(0, 1) : name.slice(0, 2);
+  return `${shown}***${upiId.slice(at)}`;
+}
+
 identityExtrasRouter.get("/creator/payout-method", requireJwtAuth, route("read", async (_req, res, me) => {
   const r = await pool.query(`SELECT upi_id, updated_at FROM creator_payout_methods WHERE user_id = $1`, [me]);
   const row = r.rows[0];
-  res.status(200).json({ success: true, payoutMethod: row ? { method: "upi", upiId: row.upi_id, updatedAt: row.updated_at } : null });
+  res.status(200).json({ success: true, payoutMethod: row ? { method: "upi", upiId: maskUpiId(row.upi_id), masked: true, updatedAt: row.updated_at } : null });
 }));
 
 identityExtrasRouter.put("/creator/payout-method", requireJwtAuth, route("write", async (req, res, me) => {
   const p = payoutSchema.safeParse(req.body);
   if (!p.success) return sendValidationError(res, p.error.issues[0]?.message ?? "Invalid request body");
+  const before = await pool.query<{ upi_id: string }>(`SELECT upi_id FROM creator_payout_methods WHERE user_id = $1`, [me]);
   const r = await pool.query(
     `INSERT INTO creator_payout_methods (user_id, upi_id) VALUES ($1, $2)
      ON CONFLICT (user_id) DO UPDATE SET upi_id = EXCLUDED.upi_id, updated_at = now() RETURNING upi_id, updated_at`,
     [me, p.data.upiId],
   );
-  res.status(200).json({ success: true, payoutMethod: { method: "upi", upiId: r.rows[0].upi_id, updatedAt: r.rows[0].updated_at } });
+  // Medium round 10 (CRT-B08): a payout change is an audited event.
+  logAudit(
+    before.rows[0] ? "creator_payout_method_changed" : "creator_payout_method_added",
+    { actorUserId: me, previous: before.rows[0] ? maskUpiId(before.rows[0].upi_id) : null, next: maskUpiId(r.rows[0].upi_id) },
+    true,
+  );
+  res.status(200).json({ success: true, payoutMethod: { method: "upi", upiId: maskUpiId(r.rows[0].upi_id), masked: true, updatedAt: r.rows[0].updated_at } });
 }));
 
 // ---- Books page: PDF publications + bookmarks -------------------------------

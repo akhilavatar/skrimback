@@ -90,8 +90,9 @@ describe("Part 38 — Identity fixes", () => {
 
   it("payout UPI is saved and validated", async () => {
     expect((await http("PUT", "/creator/payout-method", a, { upiId: "not-a-upi" })).status).toBe(400);
-    expect((await http("PUT", "/creator/payout-method", a, { upiId: "alpha@okaxis" })).j.payoutMethod.upiId).toBe("alpha@okaxis");
-    expect((await http("GET", "/creator/payout-method", a)).j.payoutMethod.upiId).toBe("alpha@okaxis");
+    expect((await http("PUT", "/creator/payout-method", a, { upiId: "alpha@okaxis" })).j.payoutMethod.upiId).toBe("al***@okaxis");
+    // Medium round 10 (CRT-B08): the full UPI id is never sent back.
+    expect((await http("GET", "/creator/payout-method", a)).j.payoutMethod.upiId).toBe("al***@okaxis");
     expect((await http("GET", "/creator/payout-method", b)).j.payoutMethod).toBeNull();
   });
 
