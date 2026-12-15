@@ -25,6 +25,8 @@ describe("Part 26 — offline delivery (encrypted inbox)", () => {
 
   beforeAll(async () => {
     server = await getTestServer();
+    // Groups only add real accounts (Medium round 2), so these test users get a profile row.
+    for (const u of [ann, bob, cat]) await pool.query(`INSERT INTO users (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, [u]);
     for (const [u, d] of [[ann, dev.ann], [bob, dev.bob], [cat, dev.cat]]) {
       await pool.query(`INSERT INTO devices (device_id, user_id, device_name, device_type, platform) VALUES ($1,$2,'t','web','web')`, [d, u]);
     }
