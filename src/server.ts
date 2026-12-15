@@ -1105,11 +1105,54 @@ async function handleRelay(socket: WebSocket, message: RelayMessage): Promise<vo
   // lookup. If unset, this falls back to a room-wide broadcast, which is
   // likewise scoped to the sender's own room.
   if (targetId) {
-    await relayToRoomMember(info.roomId, targetId, relayed);
+    const delivered = await relayToRoomMember(info.roomId, targetId, relayed);
+    if (type === "offer" && !delivered) {
+      // The person being called isn't connected anywhere, so nothing will
+      // ring. Tell the caller right away instead of letting them wait for
+      // the ring timeout, and leave the callee a missed-call notice.
+      send(socket, { type: "call-unavailable", targetId });
+      void recordMissedCall(info.userId, targetId, undefined);
+    } else if (type === "call-timeout" || type === "call-cancel") {
+      const callType = (message as { callType?: unknown }).callType;
+      void recordMissedCall(info.userId, targetId, callType === "audio" || callType === "video" ? callType : undefined);
+    }
     return;
   }
 
   await broadcastToRoom(info.roomId, relayed, info.userId);
+}
+
+/**
+ * Leaves the callee a "missed_call" notification (shown in their
+ * notifications and pushed to their phone when the app is closed), so a
+ * call that rang out, was cancelled, or couldn't ring at all isn't lost.
+ * At most one per caller/callee pair per 30 s: an unanswered call can send
+ * both "call-unavailable" (here) and a later call-timeout/call-cancel from
+ * the caller, and that is still one missed call. Never notifies across a
+ * block. Fire-and-forget: it must never delay or fail the relay itself.
+ */
+async function recordMissedCall(callerUserId: string, calleeUserId: string, callType: "audio" | "video" | undefined): Promise<void> {
+  if (callerUserId === calleeUserId) return;
+  try {
+    if (await areBlockedEitherDirection(callerUserId, calleeUserId)) return;
+    const fresh = await redis.set(`missed-call:${callerUserId}:${calleeUserId}`, "1", "EX", 30, "NX");
+    if (fresh !== "OK") return;
+    const conversationId = oneToOneConversationId(callerUserId, calleeUserId);
+    await createNotification({
+      recipientUserId: calleeUserId,
+      actorUserId: callerUserId,
+      type: "missed_call",
+      contentType: "conversation",
+      contentId: conversationId,
+      metadata: { conversationId, callType: callType ?? null },
+    });
+  } catch (err) {
+    logError("Failed to record missed call", {
+      callerUserId,
+      calleeUserId,
+      message: err instanceof Error ? err.message : String(err),
+    });
+  }
 }
 
 /**
