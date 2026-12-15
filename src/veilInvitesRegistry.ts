@@ -186,7 +186,9 @@ veilInvitesRouter.delete("/veil-invites/all", requireJwtAuth, (req: Request, res
       veilInvitesRateLimited(res, "clear_all");
       return;
     }
-    res.status(200).json({ success: true, ...(await clearAllVeilData(callerUserId)) });
+    const cleared = await clearAllVeilData(callerUserId);
+    logAudit("veil_all_data_cleared", { actorUserId: callerUserId, ...cleared }, true);
+    res.status(200).json({ success: true, ...cleared });
   })().catch(next);
 });
 
@@ -207,6 +209,7 @@ veilInvitesRouter.delete("/veil-invites/connections/:userId", requireJwtAuth, (r
       res.status(404).json({ success: false, error: "No Veil chat with that person." });
       return;
     }
+    logAudit("veil_connection_removed", { actorUserId: callerUserId, otherUserId: other }, true);
     res.status(200).json({ success: true });
   })().catch(next);
 });

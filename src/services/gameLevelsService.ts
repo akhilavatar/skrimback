@@ -7,6 +7,12 @@
 // finish the level right after their highest one (no skipping ahead).
 // -----------------------------------------------------------------------------
 import { pool } from "../db/pool.js";
+import { logAudit } from "../logger.js";
+
+/** The most a single level's score can count for; a higher score is kept out of "best score". */
+export const LEVEL_SCORE_CEILING = 1_000_000;
+/** A new level finished this soon after the last one, with a score, is treated as suspicious (score not counted). */
+export const MIN_SECONDS_BETWEEN_NEW_LEVELS = 3;
 
 export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   bubbleshooter: { maxLevel: 10_000 },
@@ -52,10 +58,21 @@ export async function completeLevel(userId: string, gameType: string, level: num
   try {
     await client.query("BEGIN");
     await client.query(`INSERT INTO game_level_progress (user_id, game_type) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [userId, gameType]);
-    const cur = (await client.query(`SELECT highest_level, stars, best_score FROM game_level_progress WHERE user_id=$1 AND game_type=$2 FOR UPDATE`, [userId, gameType])).rows[0];
+    const cur = (await client.query(
+      `SELECT highest_level, stars, best_score, EXTRACT(EPOCH FROM (now() - updated_at)) AS since_last
+         FROM game_level_progress WHERE user_id=$1 AND game_type=$2 FOR UPDATE`, [userId, gameType])).rows[0];
     if (level > cur.highest_level + 1) {
       await client.query("ROLLBACK");
       throw new LevelError(409, `Finish level ${cur.highest_level + 1} first.`);
+    }
+    // The phone decides stars and score; the server can't replay the level, so it
+    // keeps impossible scores out of "best score" and records anything odd.
+    let countedScore = Math.max(0, Math.floor(score || 0));
+    const isNewLevel = level === cur.highest_level + 1;
+    const tooFast = isNewLevel && countedScore > 0 && cur.highest_level > 0 && Number(cur.since_last) < MIN_SECONDS_BETWEEN_NEW_LEVELS;
+    if (countedScore > LEVEL_SCORE_CEILING || tooFast) {
+      logAudit("game_level_suspicious", { actorUserId: userId, gameType, level, stars, score: countedScore, reason: tooFast ? "too_fast" : "score_too_high" }, false);
+      countedScore = 0;
     }
     const s = (cur.stars as string).padEnd(level, "0").split("");
     s[level - 1] = String(Math.max(Number(s[level - 1]) || 0, stars));
@@ -65,7 +82,7 @@ export async function completeLevel(userId: string, gameType: string, level: num
       `UPDATE game_level_progress SET highest_level=GREATEST(highest_level,$3), stars=$4, total_stars=$5,
          best_score=GREATEST(best_score,$6), updated_at=now()
        WHERE user_id=$1 AND game_type=$2 RETURNING highest_level, stars, total_stars, best_score`,
-      [userId, gameType, level, packed, total, Math.max(0, Math.min(10_000_000, Math.floor(score || 0)))]);
+      [userId, gameType, level, packed, total, countedScore]);
     await client.query("COMMIT");
     return view(gameType, r.rows[0]);
   } catch (e) {

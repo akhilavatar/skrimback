@@ -216,6 +216,29 @@ function mapPlayerRow(row: RoomPlayerDbRow): MultiplayerRoomPlayer {
   return { userId: row.user_id, seat: row.seat as Seat, forfeit: row.forfeit };
 }
 
+/** What a player sees in place of the other player's real account id. */
+export const OPPONENT_ALIAS = "opponent";
+function maskUserId(id: string | null, viewerUserId: string): string | null {
+  return id && id !== viewerUserId ? OPPONENT_ALIAS : id;
+}
+
+/** A room with no move for this long is ended as abandoned (no winner, no coins). */
+export const ROOM_IDLE_MINUTES = 15;
+/** A matchmaking entry not renewed for this long is dropped (the phone renews it while waiting). */
+export const QUEUE_ENTRY_TTL_SECONDS = 120;
+
+/** Ends rooms nobody has moved in for ROOM_IDLE_MINUTES, so a player who closed the app doesn't leave the room open. */
+export async function abandonIdleRooms(): Promise<number> {
+  const r = await pool.query<{ id: string; game_type: string }>(
+    `UPDATE multiplayer_rooms SET status = 'abandoned', ended_at = now(), turn_user_id = NULL
+     WHERE status = 'active' AND COALESCE(last_move_at, created_at) < now() - make_interval(mins => $1)
+     RETURNING id, game_type`,
+    [ROOM_IDLE_MINUTES],
+  );
+  for (const row of r.rows) logAudit("multiplayer_room_abandoned_idle", { roomId: row.id, gameType: row.game_type }, true);
+  return r.rowCount ?? 0;
+}
+
 function buildRoomViewFromInternal(room: RoomInternal, viewerUserId: string): MultiplayerRoom {
   const player0 = room.players.find((p) => p.seat === 0);
   const player1 = room.players.find((p) => p.seat === 1);
@@ -226,9 +249,9 @@ function buildRoomViewFromInternal(room: RoomInternal, viewerUserId: string): Mu
     status: room.status,
     state: publicState,
     moveVersion: room.moveVersion,
-    turnUserId: room.turnUserId,
-    winnerUserId: room.winnerUserId,
-    players: room.players,
+    turnUserId: maskUserId(room.turnUserId, viewerUserId),
+    winnerUserId: maskUserId(room.winnerUserId, viewerUserId),
+    players: room.players.map((p) => ({ ...p, userId: maskUserId(p.userId, viewerUserId) as string })),
     createdAt: room.createdAt,
     endedAt: room.endedAt,
   };
@@ -312,16 +335,16 @@ function notifyMatchedFireAndForget(room: RoomInternal, player0Id: string, playe
     [player0Id, player1Id],
     [player1Id, player0Id],
   ];
-  for (const [selfId, opponentId] of pairs) {
+  for (const [selfId] of pairs) {
     const mySeat = room.players.find((p) => p.userId === selfId)?.seat ?? 0;
     void pushToUser(selfId, {
       type: "multiplayer:matched",
       roomId: room.id,
       gameType: room.gameType,
-      opponentUserId: opponentId,
+      opponentUserId: OPPONENT_ALIAS,
       seat: mySeat,
       moveVersion: room.moveVersion,
-      turnUserId: room.turnUserId,
+      turnUserId: maskUserId(room.turnUserId, selfId),
     }).catch((err: unknown) => {
       logError("Failed to push multiplayer:matched", { roomId: room.id, userId: selfId, message: err instanceof Error ? err.message : String(err) });
     });
@@ -337,9 +360,9 @@ function notifyStateUpdateFireAndForget(room: RoomInternal): void {
       gameType: room.gameType,
       state: view.state,
       moveVersion: room.moveVersion,
-      turnUserId: room.turnUserId,
+      turnUserId: view.turnUserId,
       status: room.status,
-      winnerUserId: room.winnerUserId,
+      winnerUserId: view.winnerUserId,
     }).catch((err: unknown) => {
       logError("Failed to push multiplayer:state_update", { roomId: room.id, userId: player.userId, message: err instanceof Error ? err.message : String(err) });
     });
@@ -431,11 +454,11 @@ async function attemptMatch(userId: string, gameType: MultiplayerGameType): Prom
 
     const candidateRow = await client.query<{ user_id: string }>(
       `SELECT user_id FROM multiplayer_matchmaking_queue
-       WHERE game_type = $1 AND user_id <> $2
+       WHERE game_type = $1 AND user_id <> $2 AND queued_at > now() - make_interval(secs => $3)
        ORDER BY queued_at ASC
        LIMIT 1
        FOR UPDATE SKIP LOCKED`,
-      [gameType, userId],
+      [gameType, userId, QUEUE_ENTRY_TTL_SECONDS],
     );
     const opponentId = candidateRow.rows[0]?.user_id;
     if (!opponentId) {
@@ -485,13 +508,16 @@ export type JoinQueueOutcome =
  * this check just avoids an unnecessary queue insert in the common case).
  */
 export async function joinQueue(userId: string, gameType: MultiplayerGameType): Promise<JoinQueueOutcome> {
+  await abandonIdleRooms();
+  await pool.query("DELETE FROM multiplayer_matchmaking_queue WHERE queued_at < now() - make_interval(secs => $1)", [QUEUE_ENTRY_TTL_SECONDS]);
   const existingRoomId = await findActiveRoomIdForUser(gameType, userId);
   if (existingRoomId) {
     const room = await buildRoomView(existingRoomId, userId);
     if (room) return { outcome: "already_in_room", room };
   }
 
-  await pool.query("INSERT INTO multiplayer_matchmaking_queue (user_id, game_type) VALUES ($1, $2) ON CONFLICT (user_id, game_type) DO NOTHING", [
+  // Joining again while already waiting renews the entry (the phone does this while it waits).
+  await pool.query("INSERT INTO multiplayer_matchmaking_queue (user_id, game_type) VALUES ($1, $2) ON CONFLICT (user_id, game_type) DO UPDATE SET queued_at = now()", [
     userId,
     gameType,
   ]);
@@ -535,6 +561,7 @@ export interface MultiplayerQueueStatus {
  * src/services/webPushClient.ts), not built here.
  */
 export async function getQueueStatus(userId: string): Promise<MultiplayerQueueStatus> {
+  await abandonIdleRooms();
   const queueRows = await pool.query<{ game_type: MultiplayerGameType }>(
     "SELECT game_type FROM multiplayer_matchmaking_queue WHERE user_id = $1",
     [userId],
@@ -549,7 +576,7 @@ export async function getQueueStatus(userId: string): Promise<MultiplayerQueueSt
   );
   return {
     queuedGameTypes: queueRows.rows.map((r) => r.game_type),
-    activeRooms: roomRows.rows.map((r) => ({ roomId: r.id, gameType: r.game_type, opponentUserId: r.opponent_user_id, moveVersion: r.move_version })),
+    activeRooms: roomRows.rows.map((r) => ({ roomId: r.id, gameType: r.game_type, opponentUserId: OPPONENT_ALIAS, moveVersion: r.move_version })),
   };
 }
 
@@ -657,6 +684,7 @@ export type GetRoomOutcome = { outcome: "success"; room: MultiplayerRoom } | { o
  * already passed, without needing a background sweep job.
  */
 export async function getRoom(roomId: string, userId: string): Promise<GetRoomOutcome> {
+  await abandonIdleRooms();
   const client = await pool.connect();
   let internalRoom: RoomInternal | null = null;
   let endedInfo: { winnerUserId: string | null; sourceChallengeId: string | null } | null = null;
@@ -745,6 +773,7 @@ export type SubmitMoveOutcome =
  * submitted move is ultimately rejected.
  */
 export async function submitMove(roomId: string, userId: string, moveVersion: number, move: Record<string, unknown>): Promise<SubmitMoveOutcome> {
+  await abandonIdleRooms();
   const client = await pool.connect();
   let internalRoom: RoomInternal | null = null;
   let outcome: SubmitMoveOutcome | null = null;
