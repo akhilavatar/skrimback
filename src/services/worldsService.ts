@@ -471,7 +471,11 @@ export type RequestJoinWorldOutcome =
   | { outcome: "joined"; isRejoin: boolean; member: WorldMemberRow }
   | { outcome: "pending"; request: WorldJoinRequestRow }
   | { outcome: "payment_required" }
+  | { outcome: "recently_denied"; retryAfter: string }
   | { outcome: "not_found" };
+
+/** Medium round 7 (WLD-B20): after a request is declined, the person can ask again after this long. */
+export const JOIN_REQUEST_COOLDOWN_DAYS = 7;
 
 /**
  * New (Phase 14 follow-up pass) — the real endpoint main-app's
@@ -528,6 +532,24 @@ export async function requestJoinWorld(worldId: string, userId: string): Promise
     }
     const member = await insertDirectMember(worldId, userId);
     return { outcome: "joined", isRejoin: false, member };
+  }
+
+  // Medium round 7 (WLD-B20): asking again while a request is waiting
+  // doesn't notify the managers again, and a declined person waits a week.
+  const prior = await pool.query<{ status: string; requested_at: string }>(
+    `SELECT status, requested_at FROM world_join_requests WHERE world_id = $1 AND requester_user_id = $2`,
+    [worldId, userId],
+  );
+  const before = prior.rows[0];
+  if (before?.status === "denied") {
+    const retryAt = new Date(new Date(before.requested_at).getTime() + JOIN_REQUEST_COOLDOWN_DAYS * 86_400_000);
+    if (retryAt.getTime() > Date.now()) return { outcome: "recently_denied", retryAfter: retryAt.toISOString() };
+  }
+  if (before?.status === "pending") {
+    return {
+      outcome: "pending",
+      request: { worldId, requesterUserId: userId, requestedAt: before.requested_at, status: "pending" },
+    };
   }
 
   const request = await upsertPendingJoinRequest(worldId, userId);
@@ -676,7 +698,7 @@ export async function approveJoinRequest(worldId: string, requesterId: string, t
   try {
     await client.query("BEGIN");
     const reqResult = await client.query(
-      `UPDATE world_join_requests SET status = 'approved' WHERE world_id = $1 AND requester_user_id = $2 RETURNING world_id`,
+      `UPDATE world_join_requests SET status = 'approved' WHERE world_id = $1 AND requester_user_id = $2 AND status = 'pending' RETURNING world_id`,
       [worldId, targetUserId],
     );
     if (reqResult.rowCount === 0) {
@@ -722,7 +744,10 @@ export async function denyJoinRequest(worldId: string, requesterId: string, targ
   if (!(await requireManager(worldId, requesterId))) return { outcome: "forbidden" };
 
   const result = await pool.query(
-    `UPDATE world_join_requests SET status = 'denied' WHERE world_id = $1 AND requester_user_id = $2 RETURNING world_id`,
+    // Medium round 7 (WLD-B20): only a waiting request can be declined; the
+    // time is kept so the person can ask again after a week.
+    `UPDATE world_join_requests SET status = 'denied', requested_at = now()
+      WHERE world_id = $1 AND requester_user_id = $2 AND status = 'pending' RETURNING world_id`,
     [worldId, targetUserId],
   );
   if (result.rowCount === 0) return { outcome: "not_found" };
@@ -932,6 +957,21 @@ export type GetMembershipStatusOutcome = { outcome: "found"; status: MembershipS
  * expects), included for forward-compatibility without breaking anything
  * main-app currently reads.
  */
+/**
+ * Medium round 7 (WLD-B18): a private World's price and coin payment are only
+ * for members and people with a waiting join request.
+ */
+export async function canSeePrivateWorld(worldId: string, userId: string): Promise<boolean> {
+  const r = await pool.query(
+    `SELECT 1 FROM world_members WHERE world_id = $1 AND user_id = $2
+     UNION ALL
+     SELECT 1 FROM world_join_requests WHERE world_id = $1 AND requester_user_id = $2 AND status = 'pending'
+     LIMIT 1`,
+    [worldId, userId],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
 export async function getMembershipStatus(worldId: string, userId: string): Promise<GetMembershipStatusOutcome> {
   const world = await getWorld(worldId);
   if (!world) return { outcome: "not_found" };
@@ -992,6 +1032,12 @@ export interface WorldEarnings {
   worldId: string;
   totalPaidMembers: number;
   grossRevenuePaise: number;
+  /**
+   * Medium round 7 (WLD-B40): entries paid with SkrimCoins are counted
+   * here, not in grossRevenuePaise, because no rupees reached the World
+   * for them (the coins were bought earlier, from the app).
+   */
+  coinEntries: number;
   members: WorldEarningsPaidMember[];
 }
 
@@ -1044,8 +1090,10 @@ export async function getWorldEarnings(worldId: string, requesterId: string): Pr
     [worldId, WORLD_SUBSCRIPTION_PURCHASE_TYPE],
   );
 
-  const revenueResult = await pool.query<{ gross: string }>(
-    `SELECT COALESCE(SUM(amount), 0) AS gross FROM payment_orders
+  const revenueResult = await pool.query<{ gross: string; coin_entries: string }>(
+    `SELECT COALESCE(SUM(amount) FILTER (WHERE order_id NOT LIKE 'coins\\_%'), 0) AS gross,
+            COUNT(*) FILTER (WHERE order_id LIKE 'coins\\_%') AS coin_entries
+     FROM payment_orders
      WHERE reference_id = $1 AND purchase_type = $2 AND status = 'paid'`,
     [worldId, WORLD_SUBSCRIPTION_PURCHASE_TYPE],
   );
@@ -1056,6 +1104,7 @@ export async function getWorldEarnings(worldId: string, requesterId: string): Pr
       worldId,
       totalPaidMembers: membersResult.rowCount ?? 0,
       grossRevenuePaise: Number(revenueResult.rows[0].gross),
+      coinEntries: Number(revenueResult.rows[0].coin_entries),
       members: membersResult.rows.map((row) => ({ userId: row.user_id, paidSince: row.paid_since })),
     },
   };

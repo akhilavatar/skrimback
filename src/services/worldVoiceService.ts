@@ -61,6 +61,8 @@ import { PostgresRoomAuthorizationService } from "./authorizationService.js";
 import { worldVoiceRoomId } from "../types/room.types.js";
 import { createLiveKitMediaServerAdapter, type LiveKitMediaServerAdapter } from "../media/mediaServerAdapter.js";
 import { getRoomMemberIds, broadcastToRoom } from "../redis/roomState.js";
+import { setHostMuted } from "../redis/roomModeration.js";
+import { muteInSfuRoom } from "../media/mediaServerAdapter.js";
 import { isSpeaker as isVoiceRoomSpeaker, addSpeaker as addVoiceRoomSpeaker, teardownVoiceRoomState } from "../redis/voiceRoomState.js";
 import type { RoomFormat } from "../validators/worldVoiceSchemas.js";
 
@@ -156,6 +158,7 @@ export type StartVoiceSessionOutcome =
   | { outcome: "not_found" }
   | { outcome: "not_member" }
   | { outcome: "locked" }
+  | { outcome: "removed" }
   | { outcome: "unavailable" }
   | { outcome: "already_active"; session: VoiceSessionRow }
   | { outcome: "started"; session: VoiceSessionRow; token: string; mediaServerEndpoint: string };
@@ -183,6 +186,7 @@ export async function startVoiceRoomSession(
   const access = await roomAuthorizationService.checkWorldVoiceRoomAccessForRest(worldId, userId);
   if (access === "not_member") return { outcome: "not_member" };
   if (access === "locked") return { outcome: "locked" };
+  if (access === "removed") return { outcome: "removed" };
 
   if (!liveKitMediaServerAdapter) return { outcome: "unavailable" };
 
@@ -237,7 +241,39 @@ export async function startVoiceRoomSession(
 export type GetActiveVoiceSessionOutcome =
   | { outcome: "not_found" }
   | { outcome: "not_member" }
-  | { outcome: "found"; session: VoiceSessionRow | null; participantCount: number; myRole: VoiceParticipantRole | null };
+  | { outcome: "found"; session: VoiceSessionRow | null; participantCount: number; myRole: VoiceParticipantRole | null; participants: VoiceRoomParticipant[] };
+
+/**
+ * Medium round 7 (WLD-B25): who is in the room right now, with their role
+ * and public profile names, so someone who joins late sees the host and
+ * real names instead of a "Member #…" placeholder. Only World members can
+ * ask (same gate as the rest of this lookup), and only for people who are
+ * live in the room, whose ids the room's own WS roster already shares.
+ */
+export interface VoiceRoomParticipant {
+  userId: string;
+  role: VoiceParticipantRole;
+  username: string | null;
+  displayName: string | null;
+  avatar: string | null;
+}
+
+export async function listVoiceRoomParticipants(roomId: string): Promise<VoiceRoomParticipant[]> {
+  const ids = [...new Set(await getRoomMemberIds(roomId))].slice(0, 200);
+  if (ids.length === 0) return [];
+  const [names, roles] = await Promise.all([
+    pool.query<{ user_id: string; username: string | null; display_name: string | null; avatar_url: string | null }>(
+      "SELECT user_id, username, display_name, avatar_url FROM users WHERE user_id = ANY($1::text[])",
+      [ids],
+    ),
+    Promise.all(ids.map((id) => resolveVoiceRoomParticipantRole(roomId, id))),
+  ]);
+  const byId = new Map(names.rows.map((r) => [r.user_id, r]));
+  return ids.map((id, i) => {
+    const u = byId.get(id);
+    return { userId: id, role: roles[i], username: u?.username ?? null, displayName: u?.display_name ?? null, avatar: u?.avatar_url ?? null };
+  });
+}
 
 /**
  * `participantCount` reflects LIVE, WS-connected participants ONLY (via
@@ -259,14 +295,15 @@ export async function getActiveVoiceRoomSession(worldId: string, callerUserId: s
   if (!member) return { outcome: "not_member" };
 
   const session = await getActiveSessionRowForWorld(worldId);
-  if (!session) return { outcome: "found", session: null, participantCount: 0, myRole: null };
+  if (!session) return { outcome: "found", session: null, participantCount: 0, myRole: null, participants: [] };
 
-  const [participantCount, myRole] = await Promise.all([
-    getRoomMemberIds(session.roomId).then((ids) => ids.length),
+  const [participants, myRole] = await Promise.all([
+    listVoiceRoomParticipants(session.roomId),
     resolveVoiceRoomParticipantRole(session.roomId, callerUserId),
   ]);
 
-  return { outcome: "found", session, participantCount, myRole };
+  // One person on two devices counts once.
+  return { outcome: "found", session, participantCount: participants.length, myRole, participants };
 }
 
 // -----------------------------------------------------------------------------
@@ -277,6 +314,7 @@ export type JoinVoiceSessionOutcome =
   | { outcome: "not_found" }
   | { outcome: "not_member" }
   | { outcome: "locked" }
+  | { outcome: "removed" }
   | { outcome: "unavailable" }
   | { outcome: "joined"; roomId: string; token: string; mediaServerEndpoint: string; role: VoiceParticipantRole };
 
@@ -308,6 +346,7 @@ export async function joinVoiceRoomSession(sessionId: string, userId: string): P
   const access = await roomAuthorizationService.checkWorldVoiceRoomAccessForRest(session.worldId, userId);
   if (access === "not_member") return { outcome: "not_member" };
   if (access === "locked") return { outcome: "locked" };
+  if (access === "removed") return { outcome: "removed" };
 
   if (!liveKitMediaServerAdapter) return { outcome: "unavailable" };
 
@@ -462,6 +501,8 @@ export async function muteParticipant(sessionId: string, actorUserId: string, ta
   if (!session || session.status !== "active") return "not_found";
 
   if (!(await roomAuthorizationService.isHostOrModerator(actorUserId, session.roomId))) return "forbidden";
+  // Medium round 7 (WLD-B33): only someone actually in the room can be muted.
+  if ((await roomAuthorizationService.getRoomMemberRole(session.roomId, targetUserId)) === null) return "not_found";
 
   logAudit(
     "world_voice_room_rest_participant_mute_changed",
@@ -474,6 +515,10 @@ export async function muteParticipant(sessionId: string, actorUserId: string, ta
   // (server.ts's handleHostMuteParticipant) — a client listening for
   // "participant-mute-changed" gets an identical signal regardless of
   // whether the mute was triggered via WS or this REST route.
+  // Medium round 7 (WLD-B33): a mute is enforced, not only announced: it
+  // lasts through a rejoin, and LiveKit stops their microphone track now.
+  await setHostMuted(session.roomId, targetUserId, muted);
+  if (muted) await muteInSfuRoom(session.roomId, targetUserId);
   await broadcastToRoom(session.roomId, { type: "participant-mute-changed", targetId: targetUserId, muted, changedBy: actorUserId });
 
   return "muted";
@@ -510,6 +555,9 @@ export async function promoteParticipant(sessionId: string, actorUserId: string,
   if (!session || session.status !== "active") return "not_found";
 
   if (!(await roomAuthorizationService.isHostOrModerator(actorUserId, session.roomId))) return "forbidden";
+  // Medium round 7 (WLD-B33): only a World member who is in the room can be made a speaker.
+  if (!(await getMember(session.worldId, targetUserId))) return "not_found";
+  if ((await roomAuthorizationService.getRoomMemberRole(session.roomId, targetUserId)) === null) return "not_found";
 
   await addVoiceRoomSpeaker(session.roomId, targetUserId);
 

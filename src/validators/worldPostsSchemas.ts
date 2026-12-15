@@ -61,6 +61,9 @@ export const createPostSchema = z.discriminatedUnion("type", [
     eventTitle: z.string().min(1).max(200),
     eventDate: z.string().regex(DATE_RE, "eventDate must be YYYY-MM-DD"),
     eventTime: z.string().regex(TIME_RE, "eventTime must be HH:MM").optional(),
+    // Medium round 7 (WLD-B03): the real moment the event starts, with the
+    // creator's time zone, so everyone sees it in their own local time.
+    eventStartsAt: z.string().datetime({ offset: true }).optional(),
     eventLocation: z.string().max(500).optional(),
     scheduledFor: z.string().datetime().optional(),
   }),

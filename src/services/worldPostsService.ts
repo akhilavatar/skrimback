@@ -169,7 +169,7 @@ export type CreatePostInput =
   | ({ type: "text" | "announcement" } & TextContent)
   | ({ type: "poll" } & { question: string; options: string[] })
   | ({ type: "achievement" } & AchievementContent)
-  | { type: "event"; eventTitle: string; eventDate: string; eventTime?: string; eventLocation?: string };
+  | { type: "event"; eventTitle: string; eventDate: string; eventTime?: string; eventStartsAt?: string; eventLocation?: string };
 
 interface WorldPostDbRow {
   id: string;
@@ -216,6 +216,8 @@ export interface WorldPostView {
   eventTitle?: string;
   eventDate?: string;
   eventTime?: string;
+  /** Medium round 7 (WLD-B03): the exact start, so each viewer can show it in their own time. Only when a time was given. */
+  eventStartsAt?: string;
   eventLocation?: string;
   attendeeCount?: number;
   rsvpd?: boolean;
@@ -325,10 +327,12 @@ export async function createPost(worldId: string, authorUserId: string, input: C
 
     let eventRow: WorldEventDbRow | undefined;
     if (input.type === "event") {
-      const startsAt = combineEventDateTime(input.eventDate, input.eventTime);
+      // Medium round 7 (WLD-B03): prefer the exact moment the app sends.
+      const hasTime = !!(input.eventTime && input.eventTime.length > 0);
+      const startsAt = hasTime && input.eventStartsAt ? new Date(input.eventStartsAt) : combineEventDateTime(input.eventDate, input.eventTime);
       const eventResult = await client.query<WorldEventDbRow>(
         `INSERT INTO world_events (post_id, title, starts_at, location, has_time) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-        [id, input.eventTitle, startsAt.toISOString(), input.eventLocation ?? null, !!(input.eventTime && input.eventTime.length > 0)],
+        [id, input.eventTitle, startsAt.toISOString(), input.eventLocation ?? null, hasTime],
       );
       eventRow = eventResult.rows[0];
     }
@@ -433,6 +437,7 @@ function mapPost(
     base.eventDate = eventDate;
     // No time was given when the event was created -> no time (not "00:00").
     base.eventTime = eventRow.has_time === false ? "" : eventTime;
+    if (eventRow.has_time !== false) base.eventStartsAt = new Date(eventRow.starts_at).toISOString();
     base.eventLocation = eventRow.location ?? undefined;
     base.attendeeCount = eventStats?.attendeeCount ?? 0;
     base.rsvpd = eventStats?.rsvpd ?? false;

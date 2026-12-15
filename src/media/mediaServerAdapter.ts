@@ -422,3 +422,24 @@ export async function kickFromSfuRoom(roomId: string, userId: string): Promise<v
     logWarn("Couldn't remove participant from LiveKit room", { roomId, userId, message: err instanceof Error ? err.message : String(err) });
   }
 }
+
+/**
+ * Medium round 7 (WLD-B33): a host mute also stops the person's microphone
+ * in LiveKit, so it isn't only a message their app may ignore. No-op when
+ * LiveKit isn't configured or they aren't publishing.
+ */
+export async function muteInSfuRoom(roomId: string, userId: string): Promise<void> {
+  const lk = config.livekit;
+  if (!lk) return;
+  try {
+    const { RoomServiceClient, TrackType } = await import("livekit-server-sdk");
+    const host = lk.url.replace(/^wss:/, "https:").replace(/^ws:/, "http:");
+    const client = new RoomServiceClient(host, lk.apiKey, lk.apiSecret);
+    const participant = await client.getParticipant(roomId, userId);
+    for (const track of participant.tracks ?? []) {
+      if (track.type === TrackType.AUDIO && !track.muted) await client.mutePublishedTrack(roomId, userId, track.sid, true);
+    }
+  } catch (err) {
+    logWarn("Couldn't mute participant in LiveKit room", { roomId, userId, message: err instanceof Error ? err.message : String(err) });
+  }
+}

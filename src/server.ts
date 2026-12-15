@@ -111,6 +111,7 @@ import {
 } from "./redis/roomState.js";
 import { isVeilRoomActive, veilPeerFromRoom, veilRoomId } from "./services/veilInvitesService.js";
 import { setRoomEvictionHandler } from "./redis/roomEviction.js";
+import { markRemovedFromRoom } from "./redis/roomModeration.js";
 import { canManageStreamChat, listStreamManagerIds } from "./services/streamAuthorizationService.js";
 import { broadcastViewerCount } from "./services/viewerCountBroadcaster.js";
 import {
@@ -2656,6 +2657,8 @@ async function handleHostRemoveParticipant(
     [info.roomId, message.targetId, ["pending", "accepted"]],
   ).catch(() => undefined);
   await kickFromSfuRoom(info.roomId, message.targetId);
+  // Medium round 7 (WLD-B33): a removed person can't walk straight back into a World voice room.
+  await markRemovedFromRoom(info.roomId, message.targetId).catch(() => undefined);
 
   // Reuses the SAME force-disconnect mechanism Phase 6d built for the
   // duplicate-connection-on-join fix (src/ws/duplicateJoinGuard.ts) — their

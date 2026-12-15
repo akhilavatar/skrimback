@@ -145,6 +145,7 @@ import {
   denyJoinRequest,
   listPendingRequests,
   getMembershipStatus,
+  canSeePrivateWorld,
   updateBranding,
   deleteWorld,
   changeRole,
@@ -233,11 +234,17 @@ worldsRouter.get("/skrimchat-world-members/communities", requireJwtAuth, (req: R
  * never taken from the app.
  */
 worldsRouter.get("/worlds/:worldId/coin-price", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
-  const worldId = String(req.params.worldId || "");
+  const paramsParsed = worldIdParamSchema.safeParse(req.params);
+  if (!paramsParsed.success) { sendValidationError(res, "Invalid worldId"); return; }
+  const { worldId } = paramsParsed.data;
   const userId = req.authUser!.userId;
   (async () => {
     const world = await getWorld(worldId);
-    if (!world) { res.status(404).json({ success: false, error: "World not found." }); return; }
+    // Medium round 7 (WLD-B18): a private World's price is only for members and people who asked to join.
+    if (!world || (world.isPrivate && !(await canSeePrivateWorld(worldId, userId)))) {
+      res.status(404).json({ success: false, error: "World not found." });
+      return;
+    }
     const balance = await getBalance(userId);
     const paid = await pool.query(
       `SELECT 1 FROM payment_orders WHERE user_id = $1 AND purchase_type = $2 AND reference_id = $3 AND status = 'paid' LIMIT 1`,
@@ -255,19 +262,28 @@ worldsRouter.get("/worlds/:worldId/coin-price", requireJwtAuth, (req: Request, r
 });
 
 worldsRouter.post("/worlds/:worldId/pay-with-coins", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
-  const worldId = String(req.params.worldId || "");
+  const paramsParsed = worldIdParamSchema.safeParse(req.params);
+  if (!paramsParsed.success) { sendValidationError(res, "Invalid worldId"); return; }
+  const { worldId } = paramsParsed.data;
   const userId = req.authUser!.userId;
   (async () => {
     const allowed = await manageLimiter.consume(userId, MANAGE_RATE_LIMIT);
     if (!allowed) { rateLimited(res, "pay_with_coins"); return; }
     const world = await getWorld(worldId);
-    if (!world) { res.status(404).json({ success: false, error: "World not found." }); return; }
+    // Medium round 7 (WLD-B18): no coins are taken for a private World you haven't asked to join.
+    if (!world || (world.isPrivate && !(await canSeePrivateWorld(worldId, userId)))) {
+      res.status(404).json({ success: false, error: "World not found." });
+      return;
+    }
     if (!world.isPaid || !world.pricePaise) { sendValidationError(res, "This World is free — just join it."); return; }
 
     const purchase = await purchaseWithCoins(userId, { purchaseType: WORLD_SUBSCRIPTION_PURCHASE_TYPE, referenceId: worldId, pricePaise: world.pricePaise });
     if (purchase.outcome === "insufficient") {
       res.status(402).json({ success: false, code: "INSUFFICIENT_COINS", error: `You need ${purchase.needed.toLocaleString("en-IN")} coins (you have ${purchase.balance.toLocaleString("en-IN")}).`, needed: purchase.needed, balance: purchase.balance });
       return;
+    }
+    if (purchase.outcome === "paid") {
+      logAudit("world_paid_with_coins", { worldId, actorUserId: userId, coinsSpent: purchase.coinsSpent }, true);
     }
     // Paid (now or before): join an open World right away; a private World
     // still needs the owner's approval, which now sees the payment.
@@ -373,6 +389,15 @@ worldsRouter.post("/skrimchat-world-members/request-join", requireJwtAuth, (req:
         logAudit("world_join_requested", { worldId, actorUserId: userId }, true);
         worldsRequestsTotal.inc({ action: "request_join", outcome: "pending" });
         res.status(202).json({ success: true, joined: false, pending: true });
+        return;
+      case "recently_denied":
+        worldsRequestsTotal.inc({ action: "request_join", outcome: "recently_denied" });
+        res.status(409).json({
+          success: false,
+          code: "JOIN_REQUEST_DECLINED",
+          error: "Your last request to join was declined. You can ask again in a few days.",
+          retryAfter: result.retryAfter,
+        });
         return;
       case "payment_required":
         // Fix: Phase 14 payment-enforcement gap — same open+paid-world
