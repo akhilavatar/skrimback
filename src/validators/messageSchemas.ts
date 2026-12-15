@@ -198,6 +198,8 @@ export const joinMessageSchema = z.object({
   // the room until a future join separately declares them, matching
   // `asHost`'s "optional, defaults to the pre-fix behavior" convention.
   inviteeIds: z.array(z.string().regex(USER_ID_RE)).max(MAX_INVITEE_IDS).optional(),
+  /** Group calls: audio or video, so the people being rung see which. */
+  callType: z.enum(["audio", "video"]).optional(),
 });
 
 export const leaveMessageSchema = z.object({

@@ -41,7 +41,7 @@ import { config } from "./config.js";
 import { logInfo, logWarn, logAudit } from "./logger.js";
 import { activeStreams, authorizationFailuresTotal, validationErrorsTotal } from "./metrics/definitions.js";
 import { pool } from "./db/pool.js";
-import { countRoleInRoom } from "./redis/roomState.js";
+import { countRoleInRoom, broadcastToRoom } from "./redis/roomState.js";
 import { broadcastViewerCount, broadcastPausedViewerCount } from "./services/viewerCountBroadcaster.js";
 import { canManageStreamHosts, isAcceptedStreamHost } from "./services/streamAuthorizationService.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
@@ -307,6 +307,22 @@ async function listTrendingStreams(query: {
   return { streams: page, total };
 }
 
+/**
+ * Round 12 (JRN-B53): the live list showed the raw room id as each card's
+ * title when a stream had none. Each stream now carries its host's public
+ * name so the app can show that instead.
+ */
+async function attachHostNames(streams: StreamRow[]): Promise<Array<StreamRow & { host_name: string | null }>> {
+  const hostIds = [...new Set(streams.map((s) => s.created_by))];
+  if (hostIds.length === 0) return [];
+  const result = await pool.query<{ user_id: string; display_name: string | null; username: string | null }>(
+    `SELECT user_id, display_name, username FROM users WHERE user_id = ANY($1::text[])`,
+    [hostIds],
+  );
+  const names = new Map(result.rows.map((r) => [r.user_id, r.display_name || r.username || null]));
+  return streams.map((s) => ({ ...s, host_name: names.get(s.created_by) ?? null }));
+}
+
 async function inviteCoHost(roomId: string, userId: string): Promise<void> {
   await pool.query(
     `INSERT INTO stream_hosts (room_id, user_id, role, invited_at, accepted_at)
@@ -506,6 +522,11 @@ function makeLifecycleHandler(action: "start" | "pause" | "resume" | "end") {
         broadcastViewerCount(roomId);
       }
 
+      // Tell everyone watching (viewers, guests on stage, co-hosts) the
+      // stream's new state right away. Without this, after the host ended a
+      // stream the others still saw LIVE, "You're on stage" and the poll.
+      await broadcastToRoom(roomId, { type: "stream-status", roomId, status: to }, callerUserId);
+
       res.json({ success: true, stream: updated });
     })().catch(next);
   };
@@ -538,7 +559,7 @@ streamRegistryRouter.get("/streams", rateLimiterMiddleware, requireJwtAuth, (req
         ? await listTrendingStreams({ category, page, pageSize, callerUserId, authorizedCreatorIds: authorizedList })
         : await listStreams({ category, status, page, pageSize, callerUserId, authorizedCreatorIds: authorizedList });
 
-    res.json({ success: true, streams, page, pageSize, total });
+    res.json({ success: true, streams: await attachHostNames(streams), page, pageSize, total });
   })().catch(next);
 });
 
