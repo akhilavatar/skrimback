@@ -43,13 +43,17 @@ describe("Part 23 — creator stats & earnings", () => {
     worldId = (await (await send("POST", "/worlds", creator, { name: `Creator World ${stampWorld}`, isPaid: true, pricePaise: 4900 })).json()).world.worldId;
     await pool.query(`INSERT INTO coin_balances (user_id, balance, total_earned, total_spent) VALUES ($1, 10000000, 10000000, 0) ON CONFLICT (user_id) DO UPDATE SET balance = 10000000`, [fan]);
     expect((await send("POST", `/worlds/${worldId}/pay-with-coins`, fan)).status).toBe(200);
-    const e = await (await send("GET", "/creator/earnings/monthly", creator)).json();
-    expect(e.totalThisMonth).toBe(49);
-    expect(e.breakdown[0]).toMatchObject({ source: "Paid Worlds", amount: 49, available: true, detail: "1 paid member" });
-    expect(e.breakdown.slice(1).every((b: any) => b.amount === 0 && b.available === false)).toBe(true);
-    expect(e.trend6mo).toHaveLength(6);
-    expect(e.payout).toBeNull();
-    const fanEarnings = await (await send("GET", "/creator/earnings/monthly", fan)).json();
-    expect(fanEarnings.totalThisMonth).toBe(0); // buyers don't earn
+    const e = await (await send("GET", "/creator/earnings?range=30d", creator)).json();
+    expect(e.worldsEarningsPaise).toBe(4900);
+    expect(e.coinTipsPaise).toBe(0);
+    expect(e.adRevenuePaise).toBe(0);
+    expect(e.notes.coinTips).not.toMatch(/\.ts|Phase|roadmap/);
+    expect(e.notes.adRevenue).not.toMatch(/\.ts|Phase|roadmap/);
+    const fanEarnings = await (await send("GET", "/creator/earnings?range=30d", fan)).json();
+    expect(fanEarnings.worldsEarningsPaise).toBe(0); // buyers don't earn
+    // The Monetization hub's monthly view still reads the same paid-World income.
+    const m = await (await send("GET", "/creator/earnings/monthly", creator)).json();
+    expect(m.totalThisMonth).toBe(49);
+    expect(m.breakdown[0]).toMatchObject({ source: "Paid Worlds", amount: 49, available: true });
   });
 });

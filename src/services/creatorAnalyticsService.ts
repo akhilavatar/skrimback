@@ -210,18 +210,28 @@ export interface CreatorContentItem {
   comments: number;
   /** Repost pointers (Phase 3, mechanism #1) PLUS sparks/vibes created as a reshare of this item (mechanism #2) — a real, combined count from both of this app's two reshare mechanisms, not just one. */
   reshares: number;
+  /** Low round 10 (CRT-B09): enough to draw the card, so the app needn't fetch each item again. */
+  thumbnail: string | null;
+  caption: string;
+  reactionCounts: Record<string, number>;
 }
 
 interface RawContentRow {
   id: string;
   author_user_id: string;
   created_at: string;
+  thumb: string | null;
+  caption: string | null;
 }
 
 async function fetchRawRows(contentType: ReshareContentType, authorUserId: string, fetchCount: number): Promise<RawContentRow[]> {
   const table = contentType === "pulse_post" ? "pulse_posts" : contentType === "spark" ? "sparks" : "vibes";
+  const cols =
+    contentType === "pulse_post" ? "media_url AS thumb, caption" :
+    contentType === "spark" ? "media_url AS thumb, text_content AS caption" :
+    "COALESCE(thumbnail_url, image_url) AS thumb, caption";
   const result = await pool.query<RawContentRow>(
-    `SELECT id, author_user_id, created_at FROM ${table} WHERE author_user_id = $1 ORDER BY created_at DESC LIMIT $2`,
+    `SELECT id, author_user_id, created_at, ${cols} FROM ${table} WHERE author_user_id = $1 ORDER BY created_at DESC LIMIT $2`,
     [authorUserId, fetchCount],
   );
   return result.rows;
@@ -305,6 +315,9 @@ export async function listCreatorContent(authorUserId: string, options: ListCrea
           sparks: reactionTotal,
           comments: commentCounts[row.id] ?? 0,
           reshares: (repostCounts[row.id] ?? 0) + (reshareFromCounts[row.id] ?? 0),
+          thumbnail: row.thumb ?? null,
+          caption: row.caption ?? "",
+          reactionCounts: reactionCounts[row.id] ?? {},
         };
       });
     }),
@@ -491,11 +504,10 @@ export interface CreatorEarnings {
   };
 }
 
-const COIN_TIPS_NOTE =
-  "No creator-tipping/gifting mechanism exists in this app yet — Coin Wallet (Phase 8A, coinsService.ts) only supports a single user's own balance (creditCoins/debitCoins), with no P2P transfer of coins from one user's balance to another's. Confirmed by reading coinsService.ts before this task: no such function exists.";
+// Low round 10 (CRT-B07): plain words for people, not notes for developers.
+const COIN_TIPS_NOTE = "Fans can't send you coin tips yet.";
 
-const AD_REVENUE_NOTE =
-  "Ad Revenue is not tracked — Promote/Ads campaigns have no real payment or spend-tracking backend yet (a separate, not-yet-built phase per this repo's roadmap). This will go real once that phase lands; showing a number here today would be fabricated.";
+const AD_REVENUE_NOTE = "Ad revenue sharing isn't available yet.";
 
 export async function getCreatorEarnings(userId: string, range: AnalyticsRangeQuery["range"]): Promise<CreatorEarnings> {
   const rangeStart = rangeStartDate(range).toISOString();
