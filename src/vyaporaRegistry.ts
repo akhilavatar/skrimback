@@ -35,7 +35,7 @@
 //   POST   /vyapora/reviews/:id/reply          {text} (the shop owner; "" clears it)
 //   POST   /vyapora/report                     {listingId|requirementId|reviewId|shopId, reason, details?, block?}
 //   POST   /vyapora/block                      {shopId} or {enquiryId} (the other person of that lead)
-//   GET    /vyapora/group-buys?mine&category&district
+//   GET    /vyapora/group-buys?mine&category&state&district
 //   POST   /vyapora/group-buys
 //   POST   /vyapora/group-buys/:id/join        {quantity} (0 = leave)
 //   POST   /vyapora/group-buys/:id/status      {status: closed|cancelled} (organiser)
@@ -352,7 +352,7 @@ vyaporaRouter.post("/vyapora/block", auth, route("write", async (req, res, me) =
 
 // ---- group buying
 vyaporaRouter.get("/vyapora/group-buys", auth, route("read", async (req, res, me) => {
-  res.json({ success: true, groupBuys: await vy.listGroupBuys(me, { mine: q(req, "mine") === "1", category: q(req, "category"), district: q(req, "district") }) });
+  res.json({ success: true, groupBuys: await vy.listGroupBuys(me, { mine: q(req, "mine") === "1", category: q(req, "category"), district: q(req, "district"), state: q(req, "state") }) });
 }));
 vyaporaRouter.post("/vyapora/group-buys", auth, route("write", async (req, res, me) => {
   const body = parse(groupSchema, req.body, res);
@@ -453,5 +453,11 @@ vyaporaRouter.post("/vyapora/category-suggestions", auth, route("write", async (
   res.status(201).json({ success: true, suggestions: await prefs.mySuggestions(me) });
 }));
 vyaporaRouter.get("/vyapora/category-suggestions", auth, route("read", async (_req, res, me) => {
+  res.json({ success: true, suggestions: await prefs.mySuggestions(me) });
+}));
+vyaporaRouter.delete("/vyapora/category-suggestions/:id", auth, route("write", async (req, res, me) => {
+  const id = idParam(req, res);
+  if (!id) return;
+  await prefs.deleteSuggestion(me, id);
   res.json({ success: true, suggestions: await prefs.mySuggestions(me) });
 }));

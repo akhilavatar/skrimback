@@ -197,6 +197,8 @@ export interface CommunityListItem {
   adminRules: string[];
   members: number;
   joined: boolean;
+  pending: boolean;
+  myRole: string | null;
   isOwner: boolean;
   owner: WorldOwnerPublic;
   createdAt: string;
@@ -205,6 +207,8 @@ export interface CommunityListItem {
 interface CommunityListDbRow extends WorldDbRow {
   member_count: string;
   is_member: boolean;
+  my_role: string | null;
+  is_pending: boolean;
   owner_username: string | null;
   owner_display_name: string | null;
   owner_avatar_url: string | null;
@@ -244,6 +248,8 @@ export async function listCommunities(callerUserId: string): Promise<CommunityLi
     `SELECT w.*,
             (SELECT COUNT(*) FROM world_members wm WHERE wm.world_id = w.world_id) AS member_count,
             EXISTS(SELECT 1 FROM world_members wm2 WHERE wm2.world_id = w.world_id AND wm2.user_id = $1) AS is_member,
+            (SELECT wm4.role FROM world_members wm4 WHERE wm4.world_id = w.world_id AND wm4.user_id = $1) AS my_role,
+            EXISTS(SELECT 1 FROM world_join_requests jr WHERE jr.world_id = w.world_id AND jr.requester_user_id = $1 AND jr.status = 'pending') AS is_pending,
             ou.username AS owner_username, ou.display_name AS owner_display_name, ou.avatar_url AS owner_avatar_url
      FROM worlds w
      LEFT JOIN users ou ON ou.user_id = w.owner_user_id
@@ -262,12 +268,16 @@ export async function listCommunities(callerUserId: string): Promise<CommunityLi
     cover: row.cover_url,
     isPrivate: row.is_private,
     paid: row.is_paid,
-    price: row.price_paise,
+    price: row.is_paid ? row.price_paise : null,
     channelMode: row.channel_mode,
     rules: row.member_rules ?? [],
     adminRules: row.admin_rules ?? [],
     members: Number(row.member_count),
     joined: row.is_member,
+    // Low round 5 (WLD-B09): each card's own status comes with the list, so
+    // the app doesn't ask the server once per World.
+    pending: !row.is_member && !!row.is_pending,
+    myRole: row.my_role ?? null,
     isOwner: row.owner_user_id === callerUserId,
     owner: { username: row.owner_username, displayName: row.owner_display_name, avatar: row.owner_avatar_url },
     createdAt: row.created_at,
@@ -751,6 +761,16 @@ export async function denyJoinRequest(worldId: string, requesterId: string, targ
     [worldId, targetUserId],
   );
   if (result.rowCount === 0) return { outcome: "not_found" };
+  // Low round 5 (WLD-B07): tell the person, the same way approval does.
+  // Best-effort: a failed notification doesn't undo the decision.
+  await createNotification({
+    recipientUserId: targetUserId,
+    actorUserId: requesterId,
+    type: "world_join_denied",
+    contentType: "world",
+    contentId: worldId,
+    metadata: { worldId, worldName: world.name },
+  }).catch(() => undefined);
   return { outcome: "denied" };
 }
 

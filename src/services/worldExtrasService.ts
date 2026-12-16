@@ -74,7 +74,7 @@ export async function getWorldSummary(worldId: string, userId: string): Promise<
     cover: world.coverUrl,
     isPrivate: world.isPrivate,
     paid: world.isPaid,
-    price: world.pricePaise,
+    price: world.isPaid ? world.pricePaise : null,
     channelMode: world.channelMode,
     rules: canSeeInside ? world.memberRules : [],
     adminRules: member && MANAGER_ROLES.includes(member.role) ? world.adminRules : [],
@@ -106,22 +106,30 @@ export interface WorldMemberItem {
   avatar: string | null;
 }
 
-export async function listWorldMembers(worldId: string, userId: string): Promise<{ outcome: "listed"; members: WorldMemberItem[] } | Err> {
+export async function listWorldMembers(worldId: string, userId: string, page: { offset?: number; limit?: number } = {}): Promise<{ outcome: "listed"; members: WorldMemberItem[]; total: number; nextOffset: number | null } | Err> {
   const world = await getWorld(worldId);
   if (!world) return { outcome: "not_found" };
   const me = await getMember(worldId, userId);
   if (!me) return { outcome: "forbidden" };
   const canManage = MANAGER_ROLES.includes(me.role);
+  const limit = Math.min(Math.max(Math.floor(page.limit ?? 500), 1), 500);
+  const offset = Math.max(Math.floor(page.offset ?? 0), 0);
   const result = await pool.query<{ user_id: string; role: WorldRole; joined_at: string; username: string | null; display_name: string | null; avatar_url: string | null }>(
     `SELECT wm.user_id, wm.role, wm.joined_at, u.username, u.display_name, u.avatar_url
      FROM world_members wm LEFT JOIN users u ON u.user_id = wm.user_id
      WHERE wm.world_id = $1
-     ORDER BY CASE wm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'moderator' THEN 2 ELSE 3 END, wm.joined_at ASC
-     LIMIT 500`,
-    [worldId],
+     ORDER BY CASE wm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'moderator' THEN 2 ELSE 3 END, wm.joined_at ASC, wm.user_id ASC
+     LIMIT $2 OFFSET $3`,
+    [worldId, limit, offset],
   );
+  // Low round 5 (WLD-B34): the real member count, and where the next page starts.
+  const totalRow = await pool.query<{ n: string }>(`SELECT count(*)::text AS n FROM world_members WHERE world_id = $1`, [worldId]);
+  const total = Number(totalRow.rows[0]?.n ?? 0);
+  const nextOffset = offset + result.rows.length < total ? offset + result.rows.length : null;
   return {
     outcome: "listed",
+    total,
+    nextOffset,
     members: result.rows.map((r) => ({
       ...(canManage ? { userId: r.user_id } : {}),
       isMe: r.user_id === userId,
@@ -272,14 +280,18 @@ export async function updateRules(worldId: string, userId: string, rules?: strin
   return { outcome: "updated", rules: r.rows[0]!.member_rules ?? [], adminRules: r.rows[0]!.admin_rules ?? [] };
 }
 
-export async function reportWorld(worldId: string, userId: string, reason: string, details?: string): Promise<{ outcome: "reported" } | { outcome: "not_found" }> {
+export async function reportWorld(worldId: string, userId: string, reason: string, details?: string): Promise<{ outcome: "reported" } | { outcome: "not_found" } | { outcome: "already_reported" } | { outcome: "own_world" }> {
   const world = await getWorld(worldId);
   if (!world) return { outcome: "not_found" };
-  await pool.query(
+  // Low round 5 (WLD-B41): one report per person per World, and not your own.
+  const mine = await getMember(worldId, userId);
+  if (mine?.role === "owner") return { outcome: "own_world" };
+  const r = await pool.query(
     `INSERT INTO world_reports (world_id, reporter_user_id, reason, details) VALUES ($1, $2, $3, $4)
-     ON CONFLICT (world_id, reporter_user_id) DO UPDATE SET reason = EXCLUDED.reason, details = EXCLUDED.details, created_at = now()`,
+     ON CONFLICT (world_id, reporter_user_id) DO NOTHING RETURNING world_id`,
     [worldId, userId, reason, details ?? null],
   );
+  if (r.rowCount === 0) return { outcome: "already_reported" };
   return { outcome: "reported" };
 }
 
@@ -291,7 +303,9 @@ export async function updatePricing(worldId: string, userId: string, isPaid: boo
     `UPDATE worlds SET is_paid = $2, price_paise = CASE WHEN $2 THEN $3::int ELSE price_paise END WHERE world_id = $1 RETURNING is_paid, price_paise`,
     [worldId, isPaid, pricePaise],
   );
-  return { outcome: "updated", paid: r.rows[0]!.is_paid, price: r.rows[0]!.price_paise };
+  // Low round 5 (WLD-B39): no price is shown while paid access is off.
+  const paid = r.rows[0]!.is_paid;
+  return { outcome: "updated", paid, price: paid ? r.rows[0]!.price_paise : null };
 }
 
 // ---- My membership -----------------------------------------------------------
