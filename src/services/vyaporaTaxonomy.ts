@@ -41,6 +41,14 @@ const TTL_MS = 60_000;
 
 export function clearTaxonomyCache() { cache = null; }
 
+/**
+ * VYA-B11: search text is compared without the Hindi nukta (so "सब्जि" finds
+ * "सब्ज़ियाँ") and in one Unicode form.
+ */
+export function normSearch(s: string): string {
+  return String(s || "").normalize("NFD").replace(/[\u093C\u09BC\u0A3C\u0ABC\u0B3C]/g, "").normalize("NFC").toLowerCase().trim();
+}
+
 export async function getTaxonomy(): Promise<Taxonomy> {
   if (cache && Date.now() - cache.at < TTL_MS) return cache.t;
   const [g, c, s, a, p, l] = await Promise.all([
@@ -57,8 +65,8 @@ export async function getTaxonomy(): Promise<Taxonomy> {
     (byRef.get(r.ref) || byRef.set(r.ref, {}).get(r.ref)!)[r.lang] = r.label;
   }
   const searchIndex: Taxonomy["searchIndex"] = [];
-  for (const [ref, names] of labels.get("category") || []) for (const v of Object.values(names)) searchIndex.push({ text: v.toLowerCase(), categoryId: ref });
-  for (const [ref, names] of labels.get("subcategory") || []) for (const v of Object.values(names)) searchIndex.push({ text: v.toLowerCase(), categoryId: ref.split(".")[0], subId: ref });
+  for (const [ref, names] of labels.get("category") || []) for (const v of Object.values(names)) searchIndex.push({ text: normSearch(v), categoryId: ref });
+  for (const [ref, names] of labels.get("subcategory") || []) for (const v of Object.values(names)) searchIndex.push({ text: normSearch(v), categoryId: ref.split(".")[0], subId: ref });
   const t: Taxonomy = {
     groups: g.rows, categories: c.rows, byId: new Map(c.rows.map((x) => [x.id, x])), subs: s.rows, subById: new Map(s.rows.map((x) => [x.id, x])),
     attrs: new Map(a.rows.map((x) => [x.key, x])), presets: p.rows, labels, searchIndex,
@@ -155,7 +163,7 @@ export async function validateListingTaxonomy(input: { category: string; listing
 
 /** Categories / sub-categories whose name in ANY language contains the search text. */
 export async function categoriesMatching(q: string): Promise<{ categories: string[]; subs: string[] }> {
-  const needle = q.trim().toLowerCase();
+  const needle = normSearch(q);
   if (needle.length < 2) return { categories: [], subs: [] };
   const t = await getTaxonomy();
   const categories = new Set<string>();

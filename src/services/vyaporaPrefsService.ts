@@ -8,6 +8,7 @@
 import { pool } from "../db/pool.js";
 import { getTaxonomy, normLang, requireCategory } from "./vyaporaTaxonomy.js";
 import { findBannedWord } from "./vyaporaCatalog.js";
+import { logAudit } from "../logger.js";
 
 export type Role = "buyer" | "seller";
 export class PrefsError extends Error {
@@ -119,10 +120,18 @@ export async function listFolders(userId: string) {
   const ids = f.map((x) => x.id);
   const items = ids.length
     ? (await pool.query<{ folder_id: string; item_type: "category" | "listing"; item_id: string; title: string | null; photos: { url: string; status: string }[] | null; status: string | null; unit: string | null; retail_price_paise: string | null; bulk_price_paise: string | null }>(
-        `SELECT i.folder_id, i.item_type, i.item_id, l.title, l.photos, l.status, l.unit, l.retail_price_paise, l.bulk_price_paise
+        // VYA-B24: a listing from a blocked person or a suspended shop shows as
+        // "no longer available", the same as a removed one.
+        `SELECT i.folder_id, i.item_type, i.item_id, l.title, l.photos,
+                CASE WHEN l.id IS NULL THEN NULL
+                     WHEN s.status IS DISTINCT FROM 'active' THEN 'unavailable'
+                     WHEN EXISTS (SELECT 1 FROM blocked_users b WHERE (b.blocker_id = $2 AND b.blocked_id = l.seller_id) OR (b.blocker_id = l.seller_id AND b.blocked_id = $2)) THEN 'unavailable'
+                     ELSE l.status END AS status,
+                l.unit, l.retail_price_paise, l.bulk_price_paise
          FROM vyapora_folder_items i
          LEFT JOIN vyapora_listings l ON i.item_type='listing' AND l.id::text = i.item_id
-         WHERE i.folder_id = ANY($1) ORDER BY i.added_at DESC`, [ids])).rows
+         LEFT JOIN vyapora_shops s ON s.user_id = l.seller_id
+         WHERE i.folder_id = ANY($1) ORDER BY i.added_at DESC`, [ids, userId])).rows
     : [];
   return f.map((x) => ({
     id: x.id, parentId: x.parent_id, name: x.name, createdAt: x.created_at,
@@ -178,7 +187,11 @@ export async function addFolderItem(userId: string, folderId: string, type: "cat
   await ownFolder(userId, folderId);
   if (type === "category") await requireCategory(itemId).catch(() => fail(400, "Choose a category from the list."));
   else {
-    const l = (await pool.query(`SELECT 1 FROM vyapora_listings WHERE id::text=$1 AND status IN ('active','sold_out')`, [itemId])).rowCount;
+    const l = (await pool.query(
+      `SELECT 1 FROM vyapora_listings l JOIN vyapora_shops s ON s.user_id = l.seller_id AND s.status = 'active'
+       WHERE l.id::text=$1 AND l.status IN ('active','sold_out')
+         AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.blocker_id = $2 AND b.blocked_id = l.seller_id) OR (b.blocker_id = l.seller_id AND b.blocked_id = $2))`,
+      [itemId, userId])).rowCount;
     if (!l) fail(404, "This listing isn't available any more.");
   }
   const n = Number((await pool.query<{ n: string }>(
@@ -194,17 +207,52 @@ export async function removeFolderItem(userId: string, folderId: string, type: "
 
 // ---------------------------------------------------------------- category suggestions
 
+const normName = (s: string) => s.normalize("NFC").replace(/\u093C/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * VYA-B29: a name that is already a category (in any language) or that this
+ * person already suggested is refused; the daily limit is checked inside a
+ * per-person lock so two quick taps can't both get past it.
+ */
 export async function suggestCategory(userId: string, name: string, note?: string) {
   const n = String(name || "").trim().slice(0, 60);
   if (n.length < 3) fail(400, "Tell us the category name.");
   const banned = findBannedWord(n, note || "");
-  if (banned) fail(400, `"${banned}" can't be sold on Vyapora.`);
-  const today = Number((await pool.query<{ n: string }>(
-    `SELECT count(*) n FROM vyapora_category_suggestions WHERE user_id=$1 AND created_at > now() - interval '24 hours'`, [userId])).rows[0].n);
-  if (today >= PREF_LIMITS.suggestionsPerDay) fail(429, "Thanks! You've sent enough suggestions for today.");
-  const r = await pool.query<{ id: string }>(
-    `INSERT INTO vyapora_category_suggestions (user_id, name, note) VALUES ($1,$2,$3) RETURNING id`, [userId, n, String(note || "").trim().slice(0, 300)]);
-  return r.rows[0].id;
+  if (banned) fail(400, `We can't add a category for "${banned}".`);
+  const key = normName(n);
+  const t = await getTaxonomy();
+  for (const kind of ["category", "subcategory"]) {
+    for (const names of (t.labels.get(kind) || new Map()).values()) {
+      if (Object.values(names as Record<string, string>).some((v) => normName(v) === key)) fail(409, "That category is already on Vyapora. Search for it in the list.");
+    }
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('vyapora_suggest:' || $1))`, [userId]);
+    const dup = await client.query(`SELECT 1 FROM vyapora_category_suggestions WHERE user_id=$1 AND lower(name)=lower($2)`, [userId, n]);
+    if (dup.rowCount) fail(409, "You've already suggested this category.");
+    const today = Number((await client.query<{ n: string }>(
+      `SELECT count(*) n FROM vyapora_category_suggestions WHERE user_id=$1 AND created_at > now() - interval '24 hours'`, [userId])).rows[0].n);
+    if (today >= PREF_LIMITS.suggestionsPerDay) fail(429, "Thanks! You've sent enough suggestions for today.");
+    const r = await client.query<{ id: string }>(
+      `INSERT INTO vyapora_category_suggestions (user_id, name, note) VALUES ($1,$2,$3) RETURNING id`, [userId, n, String(note || "").trim().slice(0, 300)]);
+    await client.query("COMMIT");
+    logAudit("vyapora_category_suggested", { actorUserId: userId, suggestionId: r.rows[0].id }, true);
+    return r.rows[0].id;
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+/** VYA-B29: take back a suggestion the team hasn't looked at yet. */
+export async function deleteSuggestion(userId: string, id: string) {
+  const r = await pool.query(`DELETE FROM vyapora_category_suggestions WHERE id=$1 AND user_id=$2 AND status='pending'`, [id, userId]);
+  if (!r.rowCount) fail(404, "Suggestion not found.");
+  logAudit("vyapora_category_suggestion_deleted", { actorUserId: userId, suggestionId: id }, true);
 }
 
 export async function mySuggestions(userId: string) {

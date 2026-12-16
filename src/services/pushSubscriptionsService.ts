@@ -182,6 +182,8 @@ function buildPushContent(notification: Notification, actorName: string | null):
       return { title: "New comment", body: `${who} commented on your post in ${worldName}.` };
     case "world_join_approved":
       return { title: "Request approved", body: `Your request to join ${worldName} was approved.` };
+    case "world_join_denied":
+      return { title: "Request declined", body: `Your request to join ${worldName} wasn't accepted this time.` };
     case "calendar_reminder": {
       const personName = typeof metadata.personName === "string" ? metadata.personName : "An event";
       return { title: "Reminder", body: `${personName} is coming up soon.` };

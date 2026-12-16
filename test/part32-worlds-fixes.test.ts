@@ -111,9 +111,9 @@ describe("Part 32 — Worlds fixes", () => {
 
   it("Report saves a real report (once per person)", async () => {
     expect((await http("POST", `/worlds/${openId}/report`, outsider, { reason: "spam", details: "ads" })).status).toBe(201);
-    expect((await http("POST", `/worlds/${openId}/report`, outsider, { reason: "scam" })).status).toBe(201);
+    expect((await http("POST", `/worlds/${openId}/report`, outsider, { reason: "scam" })).status).toBe(409); // Low WLD-B41: one report per person
     const rows = (await pool.query(`SELECT reason FROM world_reports WHERE world_id = $1`, [openId])).rows;
-    expect(rows).toEqual([{ reason: "scam" }]);
+    expect(rows).toEqual([{ reason: "spam" }]);
   });
 
   it("only the owner can set a one-time price", async () => {

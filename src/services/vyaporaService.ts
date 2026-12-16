@@ -17,6 +17,7 @@
 // -----------------------------------------------------------------------------
 import { pool } from "../db/pool.js";
 import { config } from "../config.js";
+import { redis } from "../redis/client.js";
 import { createNotification } from "./notificationsService.js";
 import { areBlockedEitherDirection } from "./privacyService.js";
 import { createMatchConversation } from "./conversationsService.js";
@@ -141,6 +142,7 @@ function shopCard(s: ShopRow, user: { username: string | null; avatar_url: strin
   return {
     // VYA-B03: the shop's own public id, never the owner's account id.
     shopId: s.public_id,
+    isMine: viewerIsOwner,
     name: s.name,
     sellerType: s.seller_type,
     about: s.about,
@@ -224,7 +226,8 @@ interface ListingRow {
 }
 
 function isOwnMedia(url: string, userId: string): boolean {
-  if (!config.s3) return true;
+  // VYA-B24: without S3 settings, only a dev or test server accepts any link.
+  if (!config.s3) return process.env.NODE_ENV !== "production";
   const key = extractS3KeyFromUrl(url);
   return !!key && key.startsWith(`vyapora-media/${userId}/`);
 }
@@ -386,7 +389,10 @@ export async function getListing(viewerId: string, id: string) {
     await assertNotBlocked(viewerId, l!.seller_id);
     const shop = await loadShop(l!.seller_id);
     if (!shop || shop.status !== "active") fail(404, "Listing not found.");
-    await pool.query(`UPDATE vyapora_listings SET views = views + 1 WHERE id = $1`, [id]);
+    // VYA-B15: one view per person per listing per day, so reopening it
+    // (or calling the API in a loop) doesn't inflate the count.
+    const fresh = await redis.set(`vy:view:${id}:${viewerId}`, "1", "EX", 86400, "NX").catch(() => "OK");
+    if (fresh) await pool.query(`UPDATE vyapora_listings SET views = views + 1 WHERE id = $1`, [id]);
   }
   return (await decorate(viewerId, [l!]))[0];
 }
@@ -519,9 +525,18 @@ export async function listEnquiries(userId: string, role: "seller" | "buyer") {
   });
 }
 
+/**
+ * VYA-B28: a lead moves forward (new → replied → closed); a closed lead can
+ * be reopened as replied. Going back to "new" isn't allowed.
+ */
+const LEAD_MOVES: Record<string, string[]> = { new: ["replied", "closed"], replied: ["closed"], closed: ["replied"] };
 export async function setEnquiryStatus(sellerId: string, id: string, status: "new" | "replied" | "closed") {
-  const r = await pool.query(`UPDATE vyapora_enquiries SET status=$3 WHERE id=$1 AND seller_id=$2`, [id, sellerId, status]);
-  if (!r.rowCount) fail(404, "Enquiry not found.");
+  const cur = (await pool.query<{ status: string }>(`SELECT status FROM vyapora_enquiries WHERE id=$1 AND seller_id=$2`, [id, sellerId])).rows[0];
+  if (!cur) fail(404, "Enquiry not found.");
+  if (cur!.status === status) return;
+  if (!(LEAD_MOVES[cur!.status] || []).includes(status)) fail(400, "This lead can't go back to that step.");
+  const r = await pool.query(`UPDATE vyapora_enquiries SET status=$3 WHERE id=$1 AND seller_id=$2 AND status=$4`, [id, sellerId, status, cur!.status]);
+  if (!r.rowCount) fail(409, "This lead just changed. Refresh and try again.");
   audit("enquiry_status", sellerId, { enquiryId: id, status });
 }
 
@@ -915,7 +930,7 @@ export async function createGroupBuy(userId: string, input: GroupBuyInput) {
   return (await groupViews(userId, [row!]))[0];
 }
 
-export async function listGroupBuys(viewerId: string, f: { mine?: boolean; category?: string; district?: string }) {
+export async function listGroupBuys(viewerId: string, f: { mine?: boolean; category?: string; district?: string; state?: string }) {
   const where = [
     `NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.blocker_id = $1 AND b.blocked_id = g.organizer_id) OR (b.blocker_id = g.organizer_id AND b.blocked_id = $1))`,
   ];
@@ -925,6 +940,7 @@ export async function listGroupBuys(viewerId: string, f: { mine?: boolean; categ
   else where.push(`g.status = 'open'`, `g.deadline >= ${p(todayIndia())}::date`);
   if (f.category) where.push(`g.category = ${p(f.category)}`);
   if (f.district) where.push(`${pk("g.district")} = ${p(placeParam(f.district, "district"))}`);
+  if (f.state) where.push(`${pk("g.state")} = ${p(placeParam(f.state, "state"))}`);
   const r = await pool.query<GroupRow>(`SELECT g.* FROM vyapora_group_buys g WHERE ${where.join(" AND ")} ORDER BY g.deadline ASC, g.created_at DESC LIMIT 100`, params);
   return groupViews(viewerId, r.rows);
 }
@@ -999,7 +1015,7 @@ export async function sellerStats(userId: string) {
   const r = await pool.query<{ listings: string; views: string; leads30: string; leads_new: string; quotes30: string }>(
     `SELECT
        (SELECT count(*) FROM vyapora_listings WHERE seller_id=$1 AND status IN ('active','paused','sold_out')) listings,
-       (SELECT COALESCE(sum(views),0) FROM vyapora_listings WHERE seller_id=$1) views,
+       (SELECT COALESCE(sum(views),0) FROM vyapora_listings WHERE seller_id=$1 AND status IN ('active','paused','sold_out')) views,
        (SELECT count(*) FROM vyapora_enquiries WHERE seller_id=$1 AND created_at > now() - interval '30 days') leads30,
        (SELECT count(*) FROM vyapora_enquiries WHERE seller_id=$1 AND status='new') leads_new,
        (SELECT count(*) FROM vyapora_quotes WHERE seller_id=$1 AND created_at > now() - interval '30 days') quotes30`, [userId]);

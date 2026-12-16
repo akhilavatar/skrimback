@@ -6,6 +6,16 @@
 // -----------------------------------------------------------------------------
 
 import { z } from "zod";
+import { config } from "../config.js";
+import { extractS3KeyFromUrl } from "../services/s3Client.js";
+
+// Low round 5 (WLD-B22): when uploads are set up, post media must be a file
+// in this app's own storage, so a post can't load a tracking image from
+// someone else's server for every viewer.
+const ownMediaLink = (field: string) =>
+  z.string().max(4096)
+    .regex(/^https:\/\//, `${field} must be an https link`)
+    .refine((u) => !config.s3 || extractS3KeyFromUrl(u) !== null, "Upload the file from the app.");
 
 const WORLD_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const POST_ID_RE = /^[A-Za-z0-9_.:-]{1,160}$/;
@@ -39,8 +49,8 @@ export const createPostSchema = z.discriminatedUnion("type", [
     text: z.string().min(1).max(4000),
     // Uploaded media only — https links (not device-only data:/blob: links
     // other members can't open).
-    imageUrl: z.string().max(4096).regex(/^https:\/\//, "imageUrl must be an https link").optional(),
-    videoUrl: z.string().max(4096).regex(/^https:\/\//, "videoUrl must be an https link").optional(),
+    imageUrl: ownMediaLink("imageUrl").optional(),
+    videoUrl: ownMediaLink("videoUrl").optional(),
     tag: z.string().max(64).optional(),
     scheduledFor: z.string().datetime().optional(),
   }),
