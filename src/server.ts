@@ -145,7 +145,7 @@ import { isChatMuted } from "./services/connectExtrasService.js";
 import { recordConversationActivity } from "./services/conversationStreakService.js";
 import { areBlockedEitherDirection } from "./services/privacyService.js";
 import { getGroupChat, getMember as getGroupMember } from "./services/groupChatService.js";
-import { isGroupMember } from "./services/groupsService.js";
+import { isGroupMember, recordMentions } from "./services/groupsService.js";
 import {
   startPairing,
   approvePairing,
@@ -301,6 +301,8 @@ interface GroupEnvelopesMessage {
   type: "group-envelopes";
   senderDeviceId: string;
   silent?: boolean;
+  /** Round 1 (CON-I27): user ids this message @mentions. */
+  mentions?: string[];
   envelopes: { targetUserId: string; targetDeviceId: string; envelope: Record<string, unknown> }[];
 }
 
@@ -1514,7 +1516,7 @@ const PAIR_BLOCK_SILENT_TYPES = new Set([
  * notification per group per cooldown (default 5 min), not one per message.
  * No content — just who and which group.
  */
-async function notifyOfflineGroupMembers(conversationId: string, senderUserId: string, userIds: string[]): Promise<void> {
+async function notifyOfflineGroupMembers(conversationId: string, senderUserId: string, userIds: string[], mentioned: Set<string> = new Set()): Promise<void> {
   // The group's name, so the notification says which group.
   let groupName: string | null = null;
   try {
@@ -1525,15 +1527,19 @@ async function notifyOfflineGroupMembers(conversationId: string, senderUserId: s
     if (userId === senderUserId) continue;
     try {
       if (await isChatMuted(conversationId, userId)) continue;
-      const fresh = await redis.set(`group-msg-notify:${conversationId}:${userId}`, "1", "EX", config.inbox.groupNotifyCooldownSeconds, "NX");
-      if (fresh !== "OK") continue;
+      // Round 1 (CON-I27): a mention is told even inside the quiet gap between group notifications.
+      const isMention = mentioned.has(userId);
+      if (!isMention) {
+        const fresh = await redis.set(`group-msg-notify:${conversationId}:${userId}`, "1", "EX", config.inbox.groupNotifyCooldownSeconds, "NX");
+        if (fresh !== "OK") continue;
+      }
       await createNotification({
         recipientUserId: userId,
         actorUserId: senderUserId,
         type: "new_message",
         contentType: "conversation",
         contentId: conversationId,
-        metadata: { conversationId, senderUserId, isGroup: true, ...(groupName ? { groupName: groupName.slice(0, 80) } : {}) },
+        metadata: { conversationId, senderUserId, isGroup: true, ...(isMention ? { mention: true } : {}), ...(groupName ? { groupName: groupName.slice(0, 80) } : {}) },
       });
     } catch (err) {
       logError("Failed to create group message notification", { conversationId, message: err instanceof Error ? err.message : String(err) });
@@ -1605,6 +1611,15 @@ async function handleGroupEnvelopes(socket: WebSocket, message: GroupEnvelopesMe
     (userId) => members.has(userId),
   );
   if (!message.silent) void bumpConversationActivity(info.roomId, info.userId);
+  // Round 1 (CON-I27): note who was @mentioned (only for a real new message).
+  let mentioned = new Set<string>();
+  if (!message.silent && message.mentions?.length) {
+    try {
+      mentioned = new Set(await recordMentions(info.roomId, info.userId, message.mentions));
+    } catch (err) {
+      logError("Failed to record mentions", { roomId: info.roomId, message: err instanceof Error ? err.message : String(err) });
+    }
+  }
 
   const byUser = new Map<string, (GroupEnvelopesMessage["envelopes"][number] & { inboxId?: string })[]>();
   for (const entry of message.envelopes) {
@@ -1627,7 +1642,7 @@ async function handleGroupEnvelopes(socket: WebSocket, message: GroupEnvelopesMe
   }
   const delivered = await relayToRoomMembers(info.roomId, payloads);
   const missed = Array.from(byUser.keys()).filter((u) => !delivered.includes(u));
-  if (missed.length && !message.silent) void notifyOfflineGroupMembers(info.roomId, info.userId, missed);
+  if (missed.length && !message.silent) void notifyOfflineGroupMembers(info.roomId, info.userId, missed, mentioned);
   // Small ack so the sender can show "sent" (and how many people were online).
   send(socket, { type: "group-envelopes-ack", roomId: info.roomId, deliveredTo: delivered.filter((u) => u !== info.userId).length, timestamp });
 }

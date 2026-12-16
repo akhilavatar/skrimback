@@ -48,7 +48,10 @@ export interface GroupView {
   members?: GroupMemberView[];
   /** Set after create / add: who wasn't added and why. */
   skipped?: SkippedMember[];
+  /** Round 1 (CON-I28): the one announcement pinned for everyone (its message id only). */
+  pinnedAnnouncement?: PinnedAnnouncement | null;
 }
+export interface PinnedAnnouncement { messageId: string; pinnedBy: string | null; pinnedByName: string | null; pinnedAt: string }
 
 export type GroupOutcome<T = GroupView> =
   | { outcome: "ok"; group: T }
@@ -216,8 +219,11 @@ export async function getGroup(conversationId: string, callerId: string): Promis
   // Low round 3 (CON-B118): the original creator's name, even after they left.
   const c = await pool.query(
     `SELECT c.conversation_id, c.name, c.avatar_url, c.description, c.rules, c.visibility, c.created_by, c.created_at,
-            COALESCE(u.display_name, u.username) AS created_by_name
+            COALESCE(u.display_name, u.username) AS created_by_name,
+            c.pinned_announcement_id, c.pinned_announcement_by, c.pinned_announcement_at,
+            COALESCE(pu.display_name, pu.username) AS pinned_by_name
        FROM conversations c LEFT JOIN users u ON u.user_id = c.created_by
+       LEFT JOIN users pu ON pu.user_id = c.pinned_announcement_by
       WHERE c.conversation_id = $1`,
     [conversationId],
   );
@@ -244,8 +250,69 @@ export async function getGroup(conversationId: string, callerId: string): Promis
       memberCount: m.rows.length,
       myRole: role,
       members: m.rows.map((x) => ({ userId: x.user_id, role: x.role, joinedAt: iso(x.joined_at), displayName: x.display_name, username: x.username, avatarUrl: x.avatar_url })),
+      pinnedAnnouncement: row.pinned_announcement_id
+        ? { messageId: row.pinned_announcement_id, pinnedBy: row.pinned_announcement_by ?? null, pinnedByName: row.pinned_by_name ?? null, pinnedAt: iso(row.pinned_announcement_at ?? row.created_at) }
+        : null,
     },
   };
+}
+
+/**
+ * Round 1 (CON-I28): owners and admins pin one announcement for the whole
+ * group (or clear it with null). Only the message id is stored; the text
+ * stays end-to-end encrypted on members' phones. Everyone in the group room
+ * is told right away.
+ */
+export async function setPinnedAnnouncement(conversationId: string, callerId: string, messageId: string | null): Promise<GroupOutcome<{ pinnedAnnouncement: PinnedAnnouncement | null }>> {
+  const role = await myRole(conversationId, callerId);
+  if (!role) {
+    const exists = await pool.query(`SELECT 1 FROM conversations WHERE conversation_id = $1 AND is_group`, [conversationId]);
+    return (exists.rowCount ?? 0) > 0 ? { outcome: "forbidden", reason: "You're not in this group." } : { outcome: "not_found" };
+  }
+  if (role === "member") return { outcome: "forbidden", reason: "Only the group's owner or admins can pin an announcement." };
+  const r = await pool.query<{ pinned_announcement_at: Date | null }>(
+    `UPDATE conversations
+        SET pinned_announcement_id = $2,
+            pinned_announcement_by = CASE WHEN $2::text IS NULL THEN NULL ELSE $3 END,
+            pinned_announcement_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END
+      WHERE conversation_id = $1 AND is_group
+      RETURNING pinned_announcement_at`,
+    [conversationId, messageId, callerId],
+  );
+  let pinned: PinnedAnnouncement | null = null;
+  if (messageId) {
+    const names = await namesOf([callerId]);
+    pinned = { messageId, pinnedBy: callerId, pinnedByName: names.get(callerId) ?? null, pinnedAt: iso(r.rows[0]?.pinned_announcement_at ?? new Date()) };
+  }
+  try {
+    await broadcastToRoom(conversationId, { type: "group-announcement-pinned", conversationId, pinnedAnnouncement: pinned });
+  } catch (err) {
+    logError("Failed to broadcast pinned announcement", { conversationId, message: err instanceof Error ? err.message : String(err) });
+  }
+  return { outcome: "ok", group: { pinnedAnnouncement: pinned } };
+}
+
+/**
+ * Round 1 (CON-I27): notes that these people were @mentioned in a group
+ * message just now. Only current members other than the sender count, and
+ * never someone who blocked the sender or whom the sender blocked. Returns
+ * who was noted.
+ */
+export async function recordMentions(conversationId: string, senderId: string, mentionedIds: string[]): Promise<string[]> {
+  const wanted = Array.from(new Set(mentionedIds.filter((id) => id && id !== senderId))).slice(0, 50);
+  if (!wanted.length) return [];
+  const r = await pool.query<{ user_id: string }>(
+    `UPDATE conversation_members m SET mention_at = now()
+      WHERE m.conversation_id = $1 AND m.user_id = ANY($2)
+        AND EXISTS (SELECT 1 FROM conversations c WHERE c.conversation_id = m.conversation_id AND c.is_group)
+        AND EXISTS (SELECT 1 FROM conversation_members s WHERE s.conversation_id = $1 AND s.user_id = $3)
+        AND NOT EXISTS (
+          SELECT 1 FROM blocked_users b
+           WHERE (b.blocker_id = $3 AND b.blocked_id = m.user_id) OR (b.blocker_id = m.user_id AND b.blocked_id = $3))
+      RETURNING m.user_id`,
+    [conversationId, wanted, senderId],
+  );
+  return r.rows.map((x) => x.user_id);
 }
 
 export async function listMyGroups(userId: string): Promise<GroupView[]> {

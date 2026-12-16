@@ -618,6 +618,11 @@ export const groupEnvelopesMessageSchema = z.object({
   senderDeviceId: z.string().regex(DEVICE_ID_RE),
   /** Not a new message (reaction, edit, read receipt, poll vote…): kept for offline devices, not counted as unread. */
   silent: z.boolean().optional(),
+  /**
+   * Round 1 (CON-I27): who this message @mentions (user ids only; the text
+   * stays encrypted). Used to show an @ on their chat list and to tell them.
+   */
+  mentions: z.array(z.string().regex(USER_ID_RE)).max(50).optional(),
   envelopes: z
     .array(
       z.object({
