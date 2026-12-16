@@ -199,7 +199,27 @@ export type SubmitScoreOutcome =
  *      always meant to count toward Daily Missions/Pulse Score.
  *   6. Real challenge-outcome verification (markChallengesWonIfBeaten).
  */
-export async function submitScore(userId: string, gameType: GameType, sessionToken: string, score: number): Promise<SubmitScoreOutcome> {
+/** Low round 9 (GAM-D01): the fixed coin reward for clearing a level, the same number the app shows before playing. */
+export function levelCoinReward(level: number): number {
+  const { levelRewardBase, levelRewardStep, maxCoinsPerSession } = config.gamesReward;
+  const lvl = Math.max(1, Math.floor(level));
+  return Math.min(levelRewardBase + levelRewardStep * (lvl - 1), maxCoinsPerSession);
+}
+
+/** Score game type -> the id its level progress is kept under (gameLevelsService.ts's LEVEL_GAMES). */
+const LEVEL_PROGRESS_ID: Partial<Record<GameType, string>> = {
+  snake: "snake", emoji_guess: "emoji_guess", gilli: "gilli", kancha: "kancha", lagori: "lagori",
+  ludo: "ludo", snakesladders: "snakesladders", tictactoe: "tictactoe", quiz: "quiz",
+  wordchain: "wordchain", bluff: "bluff", bubble: "bubbleshooter", truthdare: "truthdare",
+};
+
+export async function submitScore(
+  userId: string,
+  gameType: GameType,
+  sessionToken: string,
+  score: number,
+  levelInfo: { level?: number; won?: boolean } = {},
+): Promise<SubmitScoreOutcome> {
   const ceiling = SCORE_SANITY_CEILING[gameType];
   if (score > ceiling) {
     return { outcome: "invalid", reason: `Score exceeds the sanity ceiling for ${gameType} (max ${ceiling}).` };
@@ -221,7 +241,17 @@ export async function submitScore(userId: string, gameType: GameType, sessionTok
   );
   const scoreRecord = mapScoreRow(scoreResult.rows[0]);
 
-  const coinsAwarded = Math.min(score * config.gamesReward.coinsPerPoint, config.gamesReward.maxCoinsPerSession);
+  let coinsAwarded = Math.min(score * config.gamesReward.coinsPerPoint, config.gamesReward.maxCoinsPerSession);
+  const progressId = LEVEL_PROGRESS_ID[gameType];
+  if (levelInfo.level !== undefined && progressId) {
+    // A level the player hasn't reached yet pays nothing (the phone can't skip ahead).
+    const prog = await pool.query<{ highest_level: number }>(
+      `SELECT highest_level FROM game_level_progress WHERE user_id = $1 AND game_type = $2`,
+      [userId, progressId],
+    );
+    const highest = prog.rows[0]?.highest_level ?? 0;
+    coinsAwarded = levelInfo.won === true && levelInfo.level <= highest + 1 ? levelCoinReward(levelInfo.level) : 0;
+  }
   const balance = coinsAwarded > 0 ? await creditCoins(userId, coinsAwarded, `game_score_reward_${gameType}`) : await getBalance(userId);
 
   const pulseResult = await awardPulseScore(userId, "game_played", config.gamesReward.pulseScorePoints);
@@ -305,6 +335,53 @@ export async function getLeaderboard(
 
   return result.rows.map((row, i) => ({
     rank: offset + i + 1,
+    isMe: viewerUserId !== undefined && row.user_id === viewerUserId,
+    hasProfile: row.profile_user_id !== null,
+    displayName: row.display_name,
+    username: row.username,
+    avatarUrl: row.avatar_url,
+    score: row.score,
+    achievedAt: row.achieved_at,
+  }));
+}
+
+/**
+ * Low round 9 (GAM-B25): the "Overall" board in ONE request. Each player's
+ * best score in every game, added up. The app used to fetch all 13 game
+ * boards on open to work this out itself. `window` keeps only scores from
+ * today (India day) or the last 7 days.
+ */
+export async function getOverallLeaderboard(
+  options: { limit?: number; window?: "today" | "week" | "all" } = {},
+  viewerUserId?: string,
+): Promise<LeaderboardEntry[]> {
+  const limit = Math.min(Math.max(options.limit ?? DEFAULT_LEADERBOARD_LIMIT, 1), MAX_LEADERBOARD_LIMIT);
+  const since =
+    options.window === "today"
+      ? "(date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')"
+      : options.window === "week"
+        ? "now() - interval '7 days'"
+        : null;
+  const result = await pool.query<LeaderboardDbRow>(
+    `SELECT t.user_id, t.score, t.achieved_at,
+            u.user_id AS profile_user_id, u.display_name, u.username, u.avatar_url
+     FROM (
+       SELECT user_id, SUM(best)::int AS score, MAX(achieved_at) AS achieved_at
+       FROM (
+         SELECT DISTINCT ON (user_id, game_type) user_id, game_type, score AS best, created_at AS achieved_at
+         FROM game_scores
+         ${since ? `WHERE created_at >= ${since}` : ""}
+         ORDER BY user_id, game_type, score DESC, created_at DESC
+       ) b
+       GROUP BY user_id
+     ) t
+     LEFT JOIN users u ON u.user_id = t.user_id
+     ORDER BY t.score DESC, t.achieved_at ASC
+     LIMIT $1`,
+    [limit],
+  );
+  return result.rows.map((row, i) => ({
+    rank: i + 1,
     isMe: viewerUserId !== undefined && row.user_id === viewerUserId,
     hasProfile: row.profile_user_id !== null,
     displayName: row.display_name,

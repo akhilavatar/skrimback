@@ -32,7 +32,7 @@
 //     now persisted and rate-limited server-side instead of an unbounded
 //     client-only value. Response: {success, balance, totalEarned,
 //     totalSpent} — real client (addCoins) only reads `res.balance`.
-//   POST /skrimchat-coins/spend — {amount, reason}. A real debitCoins
+//   (Removed in Low round 9, COI-B08) POST /skrimchat-coins/spend — {amount, reason}. A real debitCoins
 //     call. An insufficient balance is reported as a normal `200
 //     {success: false}` response, NOT a 4xx — confirmed necessary by
 //     reading main-app's real client (coinsWallet.ts's spendCoins): its
@@ -53,7 +53,7 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logWarn, logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { listCoinTransactionsQuerySchema, coinAmountReasonSchema } from "./validators/coinsSchemas.js";
-import { getBalance, listTransactions, creditCoins, debitCoins, InsufficientCoinsError } from "./services/coinsService.js";
+import { getBalance, listTransactions, creditCoins } from "./services/coinsService.js";
 import { coinsRequestsTotal } from "./metrics/definitions.js";
 import { pool } from "./db/pool.js";
 import { MISSION_DEFINITIONS } from "./services/userStatsService.js";
@@ -126,6 +126,8 @@ coinsRouter.get("/skrimchat-coins/earn-rates", requireJwtAuth, (_req: Request, r
       dailyMissionsTotal: missions.reduce((n, m) => n + m.rewardCoins, 0),
       missions,
       soloGame: { coinsPerPoint: config.gamesReward.coinsPerPoint, maxCoinsPerGame: config.gamesReward.maxCoinsPerSession },
+      // Low round 9 (GAM-D01): fixed reward per level = base + step x (level - 1), at most max.
+      levelReward: { base: config.gamesReward.levelRewardBase, step: config.gamesReward.levelRewardStep, max: config.gamesReward.maxCoinsPerSession },
       twoPlayerGame: { coinsForWin: config.multiplayerReward.coinsForWin, coinsForDraw: config.multiplayerReward.coinsForDraw },
       gilliDanda: { maxPerHit: config.coinsClientEarn.maxPerCall, dailyCap: config.coinsClientEarn.dailyCap },
     },
@@ -183,42 +185,10 @@ coinsRouter.post("/skrimchat-coins/earn", requireJwtAuth, (req: Request, res: Re
   })().catch(next);
 });
 
-coinsRouter.post("/skrimchat-coins/spend", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
-  const bodyParsed = coinAmountReasonSchema.safeParse(req.body);
-  if (!bodyParsed.success) {
-    coinsRequestsTotal.inc({ action: "spend", outcome: "invalid" });
-    sendValidationError(res, bodyParsed.error.issues[0]?.message ?? "Invalid request body");
-    return;
-  }
-  const callerUserId = req.authUser!.userId;
-  const { amount, reason } = bodyParsed.data;
-
-  (async () => {
-    const allowed = await writeLimiter.consume(callerUserId, WRITE_RATE_LIMIT);
-    if (!allowed) {
-      logWarn("Coin spend rate limited", { callerUserId });
-      rateLimited(res, "spend");
-      return;
-    }
-
-    try {
-      const { balance, totalEarned, totalSpent } = await debitCoins(callerUserId, amount, reason);
-      coinsRequestsTotal.inc({ action: "spend", outcome: "success" });
-      logAudit("coins_spent", { actorUserId: callerUserId, amount, reason }, true);
-      res.status(200).json({ success: true, balance, totalEarned, totalSpent });
-    } catch (err) {
-      if (err instanceof InsufficientCoinsError) {
-        // Deliberately 200, not 4xx — see this file's module doc comment:
-        // main-app's real client falls back to a LOCAL spend on any
-        // non-2xx response, which would reintroduce the exact
-        // balance-divergence bug this feature exists to close.
-        coinsRequestsTotal.inc({ action: "spend", outcome: "insufficient_balance" });
-        res.status(200).json({ success: false });
-        return;
-      }
-      throw err;
-    }
-  })().catch(next);
-});
+// Low round 9 (COI-B08): POST /skrimchat-coins/spend was removed. The app
+// never called it, and it let any caller take any amount from their own
+// balance with a reason of their choice. Real coin spends (World
+// subscriptions, unlocks) go through their own routes, which price the item
+// on the server.
 
 export { coinsRouter };

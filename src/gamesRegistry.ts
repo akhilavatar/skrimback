@@ -32,7 +32,8 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logInfo, logWarn, logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { gameTypeParamSchema, submitScoreSchema, leaderboardQuerySchema } from "./validators/gamesSchemas.js";
-import { startGameSession, submitScore, getLeaderboard, getMyBest, getMyBests } from "./services/gamesService.js";
+import { startGameSession, submitScore, getLeaderboard, getOverallLeaderboard, getMyBest, getMyBests } from "./services/gamesService.js";
+import { z } from "zod";
 import { gamesRequestsTotal } from "./metrics/definitions.js";
 
 const startLimiter = new TokenBucketRateLimiter("http-games-start");
@@ -89,7 +90,7 @@ gamesRouter.post("/games/:gameType/submit-score", requireJwtAuth, (req: Request,
     return;
   }
   const { gameType } = paramsParsed.data;
-  const { sessionToken, score } = bodyParsed.data;
+  const { sessionToken, score, level, won } = bodyParsed.data;
   const userId = req.authUser!.userId;
 
   (async () => {
@@ -100,7 +101,7 @@ gamesRouter.post("/games/:gameType/submit-score", requireJwtAuth, (req: Request,
       return;
     }
 
-    const result = await submitScore(userId, gameType, sessionToken, score);
+    const result = await submitScore(userId, gameType, sessionToken, score, { level, won });
 
     if (result.outcome === "not_found") {
       gamesRequestsTotal.inc({ action: "submit_score", outcome: "not_found" });
@@ -137,6 +138,24 @@ gamesRouter.post("/games/:gameType/submit-score", requireJwtAuth, (req: Request,
       pulseScore: result.pulseScore,
       challengesWon: result.challengesWon,
     });
+  })().catch(next);
+});
+
+// Low round 9 (GAM-B25): every game added up, in one request. Registered
+// before /games/:gameType/leaderboard so "overall" is never read as a game type.
+const overallQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+  window: z.enum(["today", "week", "all"]).optional(),
+});
+gamesRouter.get("/games/overall/leaderboard", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const q = overallQuerySchema.safeParse(req.query);
+  if (!q.success) { sendValidationError(res, "Invalid limit/window"); return; }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, READ_RATE_LIMIT))) { rateLimited(res, "leaderboard"); return; }
+    const leaderboard = await getOverallLeaderboard(q.data, userId);
+    gamesRequestsTotal.inc({ action: "leaderboard", outcome: "success" });
+    res.status(200).json({ success: true, leaderboard });
   })().catch(next);
 });
 

@@ -995,6 +995,9 @@ export interface GamesRewardConfig {
   coinsPerPoint: number;
   maxCoinsPerSession: number;
   pulseScorePoints: number;
+  /** Low round 9 (GAM-D01): a level game pays a fixed reward per level, shown before playing: base + step x (level - 1), capped at maxCoinsPerSession. */
+  levelRewardBase: number;
+  levelRewardStep: number;
 }
 
 // -----------------------------------------------------------------------------
@@ -3007,6 +3010,8 @@ export const config: AppConfig = {
     coinsPerPoint: parsePositiveInt(process.env.GAMES_COINS_PER_POINT, 5),
     maxCoinsPerSession: parsePositiveInt(process.env.GAMES_MAX_COINS_PER_SESSION, 2_000),
     pulseScorePoints: parsePositiveInt(process.env.GAMES_PULSE_SCORE_POINTS, 3),
+    levelRewardBase: parsePositiveInt(process.env.GAMES_LEVEL_REWARD_BASE, 20),
+    levelRewardStep: parsePositiveInt(process.env.GAMES_LEVEL_REWARD_STEP, 2),
   },
   gamesSessionTtlSeconds: parsePositiveInt(process.env.GAMES_SESSION_TTL_SECONDS, 600),
   coinsClientEarn: {
