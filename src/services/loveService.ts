@@ -343,6 +343,24 @@ function cryptoId(): string {
 
 // ---------------------------------------------------------------- answers & picks
 
+/** Low round 7 (ORB-B26): names the first unknown question or answer, or null when all are known. */
+export function findUnknownAnswer(answers: { questionId: string; answer: string | null }[]): string | null {
+  for (const a of answers) {
+    const q = COMPAT_QUESTION_BY_ID.get(a.questionId);
+    if (!q) return `Unknown question: ${a.questionId.slice(0, 40)}`;
+    if (a.answer !== null && a.answer !== "" && !q.options.some((o) => o.id === a.answer)) return `Unknown answer for ${a.questionId}`;
+  }
+  return null;
+}
+
+/** Low round 7 (ORB-B26): names the first unknown Vibe Check pick, or null. */
+export function findUnknownVibePick(picks: Record<string, unknown>): string | null {
+  for (const k of Object.keys(picks)) {
+    if (!VIBE_PICKS.some((x) => x.id === k)) return `Unknown pick: ${k.slice(0, 40)}`;
+  }
+  return null;
+}
+
 export async function saveAnswers(userId: string, answers: { questionId: string; answer: string | null; importance?: number }[]): Promise<void> {
   const client = await pool.connect();
   try {

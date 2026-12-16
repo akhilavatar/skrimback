@@ -48,11 +48,12 @@ export const COMPAT_QUESTIONS: CompatQuestion[] = [
     { id: "keep_some", label: "I keep some", reason: "You both keep some traditions" },
     { id: "own_way", label: "I make my own", reason: "You both like doing things your own way" },
   ] },
-  { id: "g_looking", dimension: "goals", topic: "what you're looking for", ordinal: true, text: "What are you looking for?", options: [
-    { id: "marriage", label: "Marriage", reason: "You're both looking for marriage" },
-    { id: "long_term", label: "A long-term relationship", reason: "You both want something long-term" },
-    { id: "see", label: "Seeing where it goes", reason: "You're both open to seeing where it goes" },
-    { id: "friends", label: "New friends first", reason: "You both want to start as friends" },
+  { id: "g_looking", dimension: "goals", topic: "what you're looking for", ordinal: true, text: "A year from now, where would you like this to be?", options: [
+    // Low round 7 (ORB-B27): worded apart from the profile's "Looking for" chips.
+    { id: "marriage", label: "Married or about to be", reason: "You're both looking for marriage" },
+    { id: "long_term", label: "In a steady relationship", reason: "You both want something long-term" },
+    { id: "see", label: "Still getting to know each other", reason: "You're both open to seeing where it goes" },
+    { id: "friends", label: "Good friends, the rest can wait", reason: "You both want to start as friends" },
   ] },
   { id: "g_kids", dimension: "goals", topic: "children", ordinal: false, text: "Do you want children someday?", options: [
     { id: "yes", label: "Yes", reason: "You both want children" },

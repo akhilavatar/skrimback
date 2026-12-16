@@ -1081,11 +1081,19 @@ export function computeCompatibility(
   myMood: OrbitMood,
   other: { interests: string[]; mood: OrbitMood },
 ): CompatibilityResult {
-  const sharedInterests = other.interests.filter((i) => myInterests.includes(i));
-  const interestRatio = myInterests.length > 0 ? sharedInterests.length / Math.max(myInterests.length, other.interests.length) : 0;
-  const moodBonus = MOOD_AFFINITY[myMood]?.includes(other.mood) ? 0.15 : 0;
-  const raw = interestRatio * 0.75 + moodBonus;
-  const score = Math.round(Math.min(0.98, Math.max(0.2, raw)) * 100);
+  // Low round 7 (ORB-B16): the same score both ways. Interests are compared
+  // as shared / all distinct interests of the two people (Jaccard), the mood
+  // bonus counts when either mood suits the other, and there is no 20% floor.
+  const norm = (x: string) => x.trim().toLowerCase();
+  const mine = new Set(myInterests.map(norm).filter(Boolean));
+  const theirs = new Set(other.interests.map(norm).filter(Boolean));
+  const sharedInterests = other.interests.filter((i, idx, arr) => mine.has(norm(i)) && arr.findIndex((j) => norm(j) === norm(i)) === idx);
+  const union = new Set([...mine, ...theirs]).size;
+  const interestRatio = union > 0 ? sharedInterests.length / union : 0;
+  const moodsFit = (MOOD_AFFINITY[myMood]?.includes(other.mood) ?? false) || (MOOD_AFFINITY[other.mood]?.includes(myMood) ?? false);
+  const moodBonus = moodsFit ? 0.15 : 0;
+  const raw = interestRatio * 0.85 + moodBonus;
+  const score = Math.round(Math.min(0.98, Math.max(0, raw)) * 100);
   return { score, sharedInterests };
 }
 

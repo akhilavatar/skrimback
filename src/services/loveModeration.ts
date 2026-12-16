@@ -66,7 +66,8 @@ export function isAllowedMediaUrl(url: string): boolean {
  * reveals the real account). Nobody can use someone else's picture.
  */
 export function isOwnLoveMedia(url: string, publicId: string): boolean {
-  if (!config.s3) return true;
+  // Low round 7 (ORB-B25): without our storage, outside links are refused in production.
+  if (!config.s3) return process.env.NODE_ENV !== "production";
   const key = extractS3KeyFromUrl(url);
   return !!key && key.startsWith(`love-media/${publicId}/`);
 }

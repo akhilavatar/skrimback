@@ -133,7 +133,7 @@ describe("Part 39 — Love mode", () => {
     expect(card2.compatibility.score).toBe(100);
     expect(card2.compatibility.reasons.length).toBeGreaterThan(0);
     expect(JSON.stringify(card2)).not.toContain("long_term");
-    expect((await http("PUT", "/love/answers", ravi, { answers: [{ questionId: "caste", answer: "x" }] })).status).toBe(200);
+    expect((await http("PUT", "/love/answers", ravi, { answers: [{ questionId: "caste", answer: "x" }] })).status).toBe(400); // Low round 7: unknown questions are refused, not dropped
     expect((await pool.query(`SELECT 1 FROM love_answers WHERE question_id = 'caste'`)).rowCount).toBe(0);
   });
 
