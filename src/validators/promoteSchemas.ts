@@ -131,6 +131,26 @@ export const createCampaignSchema = targetingFieldsSchema
     if (val.endDate < val.startDate) {
       ctx.addIssue({ code: "custom", message: "endDate must not be before startDate", path: ["endDate"] });
     }
+
+    // Low round 10 (PRO-B06): no start date in the past, no run longer than
+    // the longest duration the cost check allows. "Past" allows a day of
+    // slack so a start date picked late at night anywhere in the world is
+    // still today for that person.
+    const DAY_MS = 86_400_000;
+    const start = Date.parse(`${val.startDate}T00:00:00Z`);
+    const end = Date.parse(`${val.endDate}T00:00:00Z`);
+    const real = (t: number, d: string) => !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === d;
+    if (!real(start, val.startDate) || !real(end, val.endDate)) {
+      ctx.addIssue({ code: "custom", message: "That date doesn't exist.", path: ["startDate"] });
+      return;
+    }
+    const todayUtc = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+    if (start < todayUtc - DAY_MS) {
+      ctx.addIssue({ code: "custom", message: "The start date can't be in the past.", path: ["startDate"] });
+    }
+    if ((end - start) / DAY_MS > DURATION_DAYS_MAX) {
+      ctx.addIssue({ code: "custom", message: `A campaign can run for at most ${DURATION_DAYS_MAX} days.`, path: ["endDate"] });
+    }
   });
 export type CreateCampaignInput = z.infer<typeof createCampaignSchema>;
 
