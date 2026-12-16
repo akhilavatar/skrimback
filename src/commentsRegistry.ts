@@ -88,7 +88,7 @@ const COMMENT_PREVIEW_LENGTH = 100;
 const commentsRouter = Router();
 
 async function notifyReplyAndMentions(
-  contentType: CommentContentType, contentId: string, contentAuthorUserId: string, authorUserId: string, text: string, replyToId?: string,
+  contentType: CommentContentType, contentId: string, contentAuthorUserId: string, authorUserId: string, text: string, replyToId?: string, commentId?: string,
 ): Promise<void> {
   const notified = new Set<string>([authorUserId, contentAuthorUserId]);
   const preview = text.slice(0, COMMENT_PREVIEW_LENGTH);
@@ -97,7 +97,7 @@ async function notifyReplyAndMentions(
     const parentAuthor = parent.rows[0]?.author_user_id;
     if (parentAuthor && !notified.has(parentAuthor) && !(await areBlockedEitherDirection(authorUserId, parentAuthor))) {
       notified.add(parentAuthor);
-      await createNotification({ recipientUserId: parentAuthor, actorUserId: authorUserId, type: "comment_reply", contentType, contentId, metadata: { commentPreview: preview } });
+      await createNotification({ recipientUserId: parentAuthor, actorUserId: authorUserId, type: "comment_reply", contentType, contentId, metadata: { commentPreview: preview, ...(commentId ? { commentId } : {}) } });
     }
   }
   const usernames = extractMentionUsernames(text);
@@ -106,7 +106,7 @@ async function notifyReplyAndMentions(
   for (const { user_id } of r.rows) {
     if (notified.has(user_id) || (await areBlockedEitherDirection(authorUserId, user_id))) continue;
     notified.add(user_id);
-    await createNotification({ recipientUserId: user_id, actorUserId: authorUserId, type: "mention", contentType, contentId, metadata: { preview, inComment: true } });
+    await createNotification({ recipientUserId: user_id, actorUserId: authorUserId, type: "mention", contentType, contentId, metadata: { preview, inComment: true, ...(commentId ? { commentId } : {}) } });
   }
 }
 
@@ -201,12 +201,12 @@ commentsRouter.post("/comments/:contentType/:contentId", requireJwtAuth, (req: R
       type: "comment",
       contentType,
       contentId,
-      metadata: { commentPreview: text.slice(0, COMMENT_PREVIEW_LENGTH), ...(contentType === "spark" ? { isSparkReply: true } : {}) },
+      metadata: { commentPreview: text.slice(0, COMMENT_PREVIEW_LENGTH), commentId: result.comment.id, ...(contentType === "spark" ? { isSparkReply: true } : {}) },
     });
 
     // A reply also tells the person you replied to ("Replies to your
     // comments" setting), and @mentions in a comment tell those people.
-    void notifyReplyAndMentions(contentType, contentId, contentAuthorUserId, authorUserId, text, replyToId).catch(() => {});
+    void notifyReplyAndMentions(contentType, contentId, contentAuthorUserId, authorUserId, text, replyToId, result.comment.id).catch(() => {});
 
     logInfo("Comment created", { commentId: result.comment.id, contentType, contentId, authorUserId });
     logAudit("comment_created", { commentId: result.comment.id, contentType, contentId, actorUserId: authorUserId }, true);
