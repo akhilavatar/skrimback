@@ -173,14 +173,14 @@ export async function updateInviteLink(
   return { outcome: "ok", link: toLinkView(await readLink(conversationId)) };
 }
 
-export interface InvitePreview { conversationId: string; name: string; avatarUrl: string | null; memberCount: number; alreadyMember: boolean }
+export interface InvitePreview { conversationId: string; name: string; avatarUrl: string | null; description: string | null; memberCount: number; alreadyMember: boolean }
 
-type InviteRow = { conversation_id: string; created_by: string; name: string | null; avatar_url: string | null; enabled: boolean; expires_at: Date | null; max_uses: number | null; uses: number };
+type InviteRow = { conversation_id: string; created_by: string; name: string | null; avatar_url: string | null; description: string | null; enabled: boolean; expires_at: Date | null; max_uses: number | null; uses: number };
 
 /** A link that is on, not expired and not used up. */
 async function findInvite(token: string): Promise<InviteRow | undefined> {
   const r = await pool.query(
-    `SELECT l.conversation_id, l.created_by, l.enabled, l.expires_at, l.max_uses, l.uses, c.name, c.avatar_url FROM group_invite_links l
+    `SELECT l.conversation_id, l.created_by, l.enabled, l.expires_at, l.max_uses, l.uses, c.name, c.avatar_url, c.description FROM group_invite_links l
      JOIN conversations c ON c.conversation_id = l.conversation_id WHERE l.token = $1`,
     [token],
   );
@@ -198,7 +198,7 @@ export async function previewInvite(token: string, userId: string): Promise<Invi
     pool.query<{ c: string }>(`SELECT COUNT(*) AS c FROM conversation_members WHERE conversation_id = $1`, [inv.conversation_id]),
     pool.query(`SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2`, [inv.conversation_id, userId]),
   ]);
-  return { conversationId: inv.conversation_id, name: inv.name || "Group", avatarUrl: inv.avatar_url, memberCount: Number(count.rows[0]!.c), alreadyMember: (me.rowCount ?? 0) > 0 };
+  return { conversationId: inv.conversation_id, name: inv.name || "Group", avatarUrl: inv.avatar_url, description: inv.description ?? null, memberCount: Number(count.rows[0]!.c), alreadyMember: (me.rowCount ?? 0) > 0 };
 }
 
 export async function joinByInvite(token: string, userId: string): Promise<{ outcome: "joined" | "already"; conversationId: string } | { outcome: "not_found" } | { outcome: "full" } | { outcome: "blocked" } | { outcome: "removed" }> {
