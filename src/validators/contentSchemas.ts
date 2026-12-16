@@ -9,6 +9,16 @@ import { z } from "zod";
 import { RESHARE_CONTENT_TYPES } from "../types/repost.types.js";
 import { REACTION_CONTENT_TYPES } from "../types/reaction.types.js";
 import { normalizeMood } from "../moods.js";
+import { config } from "../config.js";
+import { extractS3KeyFromUrl } from "../services/s3Client.js";
+
+/** Low round 6 (VIB-B12): a Vibe's media must be an https link to our own uploads (when uploads are set up). */
+const vibeMediaLink = z
+  .string()
+  .min(1)
+  .max(4096)
+  .regex(/^https:\/\//i, "Media must be an https link.")
+  .refine((u) => !config.s3 || extractS3KeyFromUrl(u) !== null, "Upload the file from the app.");
 
 /** A mood on new content: translated to the current set; unknown → no mood. */
 const moodInputSchema = z
@@ -302,10 +312,10 @@ export const createVibeSchema = z
   .object({
     // 'video' (default, legacy clients), 'image' or 'text'.
     vibeType: z.enum(["video", "image", "text"]).optional(),
-    videoUrl: z.string().min(1).max(4096).optional(),
-    imageUrl: z.string().min(1).max(4096).optional(),
-    bgColor: z.string().max(64).optional(),
-    thumbnailUrl: z.string().max(4096).optional(),
+    videoUrl: vibeMediaLink.optional(),
+    imageUrl: vibeMediaLink.optional(),
+    bgColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/, "bgColor must be a hex colour like #3B82F6").optional(),
+    thumbnailUrl: vibeMediaLink.optional(),
     caption: z.string().max(4000).optional(),
     audioContext: z.string().max(200).optional(),
     mood: moodInputSchema,
@@ -364,7 +374,14 @@ export const addChapterSchema = z.object({ postId: z.string().uuid() });
 
 /** Highlights are named collections (title + emoji + cover). */
 const highlightCollectionIdSchema = z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/, "Invalid collection id");
-const highlightCoverSchema = z.string().max(2048).refine((c) => !c.startsWith("data:"), "cover must be a link or colour, not inline data");
+// Low round 6 (SPK-B25): an https photo link, a hex colour, a theme name or a CSS gradient — nothing else.
+const highlightCoverSchema = z
+  .string()
+  .max(2048)
+  .refine(
+    (c) => /^https:\/\/[^\s"'<>]+$/i.test(c) || /^#[0-9A-Fa-f]{3,8}$/.test(c) || /^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(c) || (/^(linear|radial)-gradient\([^;{}<>"']*\)$/i.test(c) && !/url\(/i.test(c)),
+    "cover must be an https photo link or a colour",
+  );
 export const addHighlightBodySchema = z
   .object({
     collectionId: highlightCollectionIdSchema.optional(),

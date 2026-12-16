@@ -144,6 +144,7 @@ export async function listFeedReposts(callerUserId: string, options: { limit?: n
   const result = await pool.query<RepostDbRow>(
     `SELECT r.* FROM reposts r
       WHERE r.original_content_type = $4
+        AND NOT EXISTS (SELECT 1 FROM hidden_items hi WHERE hi.user_id = $1 AND hi.content_type = r.original_content_type AND hi.content_id = r.original_content_id)
         AND (r.reposter_user_id = $1 OR r.reposter_user_id IN (SELECT followee_id FROM follows WHERE follower_id = $1))
         AND NOT EXISTS (
           SELECT 1 FROM blocked_users b
@@ -155,6 +156,41 @@ export async function listFeedReposts(callerUserId: string, options: { limit?: n
 }
 
 // -----------------------------------------------------------------------------
+/**
+ * Low round 6 (PUL-B36, VIB-B04): the real repost count of each item and
+ * whether the caller reposted it, so the counter and the green button are
+ * the same after a reload and on every device.
+ */
+export async function withRepostInfo<T extends { id: string; repostCount?: number; repostedByMe?: boolean }>(
+  items: T[],
+  contentType: "pulse_post" | "vibe",
+  callerUserId: string | null,
+): Promise<T[]> {
+  if (items.length === 0) return items;
+  const ids = items.map((i) => i.id);
+  const r = await pool.query<{ id: string; n: string; mine: boolean }>(
+    `SELECT original_content_id AS id, count(*)::text AS n, bool_or(reposter_user_id = $3) AS mine
+       FROM reposts WHERE original_content_type = $1 AND original_content_id = ANY($2) GROUP BY original_content_id`,
+    [contentType, ids, callerUserId ?? ""],
+  );
+  const by = new Map(r.rows.map((x) => [x.id, x]));
+  for (const i of items) {
+    const row = by.get(i.id);
+    i.repostCount = row ? Number(row.n) : 0;
+    i.repostedByMe = !!row?.mine;
+  }
+  return items;
+}
+
+/** VIB-B04: undo my reshare of one item, however old it is. Returns how many were removed. */
+export async function deleteMyRepostsOf(requesterUserId: string, contentType: ReshareContentType, contentId: string): Promise<number> {
+  const r = await pool.query(
+    `DELETE FROM reposts WHERE reposter_user_id = $1 AND original_content_type = $2 AND original_content_id = $3 AND quote_text IS NULL`,
+    [requesterUserId, contentType, contentId],
+  );
+  return r.rowCount ?? 0;
+}
+
 // Delete — DELETE /reposts/:id
 // -----------------------------------------------------------------------------
 

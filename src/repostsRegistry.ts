@@ -47,14 +47,15 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logInfo, logWarn, logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { createRepostSchema, listRepostsQuerySchema, repostIdParamSchema } from "./validators/repostSchemas.js";
-import { createRepost, listReposts, deleteRepost, listFeedReposts } from "./services/repostsService.js";
+import { createRepost, listReposts, deleteRepost, listFeedReposts, deleteMyRepostsOf } from "./services/repostsService.js";
+import { HIDEABLE_TYPES, hideItem, unhideItem, listHiddenIds, type HideableType } from "./services/hiddenItemsService.js";
+import { RESHARE_CONTENT_TYPES, type ReshareContentType } from "./types/repost.types.js";
 import { getPulsePost } from "./services/pulsePostsService.js";
 import { areBlockedEitherDirection, getContentFeedExclusionIds } from "./services/privacyService.js";
 import { getSpark } from "./services/sparksService.js";
 import { getVibe } from "./services/vibesService.js";
 import { createNotification } from "./services/notificationsService.js";
 import { repostsRequestsTotal } from "./metrics/definitions.js";
-import type { ReshareContentType } from "./types/repost.types.js";
 
 const createLimiter = new TokenBucketRateLimiter("http-reposts-create");
 const interactLimiter = new TokenBucketRateLimiter("http-reposts-interact");
@@ -206,6 +207,88 @@ repostsRouter.get("/reposts/feed", requireJwtAuth, (req: Request, res: Response,
     }
     repostsRequestsTotal.inc({ action: "list", outcome: "success" });
     res.status(200).json({ success: true, items });
+  })().catch(next);
+});
+
+// Low round 6 (VIB-B04): DELETE /reposts/of/:contentType/:contentId undoes my
+// plain reshare of that item (quote reposts stay; they have their own words).
+repostsRouter.delete("/reposts/of/:contentType/:contentId", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const type = String(req.params.contentType);
+  const contentId = String(req.params.contentId);
+  if (!(RESHARE_CONTENT_TYPES as readonly string[]).includes(type) || !/^[A-Za-z0-9_-]{1,128}$/.test(contentId)) {
+    sendValidationError(res, "Invalid content");
+    return;
+  }
+  const requesterId = req.authUser!.userId;
+  (async () => {
+    if (!(await interactLimiter.consume(requesterId, INTERACT_RATE_LIMIT))) {
+      rateLimited(res, "delete");
+      return;
+    }
+    const removed = await deleteMyRepostsOf(requesterId, type as ReshareContentType, contentId);
+    if (removed > 0) logAudit("repost_deleted", { contentType: type, contentId, actorUserId: requesterId, removed }, true);
+    repostsRequestsTotal.inc({ action: "delete", outcome: removed ? "success" : "not_found" });
+    res.status(200).json({ success: true, removed });
+  })().catch(next);
+});
+
+// Low round 6 (PUL-B31): "Hide this post" per account.
+//   GET    /hidden-items?type=pulse_post|vibe — ids I hid
+//   POST   /hidden-items { contentType, contentId }
+//   DELETE /hidden-items/:contentType/:contentId — undo
+function parseHidden(type: unknown, id: unknown): { type: HideableType; id: string } | null {
+  const t = String(type ?? "");
+  const i = String(id ?? "");
+  if (!(HIDEABLE_TYPES as readonly string[]).includes(t) || !/^[A-Za-z0-9_-]{1,128}$/.test(i)) return null;
+  return { type: t as HideableType, id: i };
+}
+
+repostsRouter.get("/hidden-items", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const t = String(req.query.type ?? "pulse_post");
+  if (!(HIDEABLE_TYPES as readonly string[]).includes(t)) {
+    sendValidationError(res, "Invalid type");
+    return;
+  }
+  const requesterId = req.authUser!.userId;
+  (async () => {
+    const ids = await listHiddenIds(requesterId, t as HideableType);
+    res.status(200).json({ success: true, ids });
+  })().catch(next);
+});
+
+repostsRouter.post("/hidden-items", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = parseHidden(req.body?.contentType, req.body?.contentId);
+  if (!parsed) {
+    sendValidationError(res, "Invalid content");
+    return;
+  }
+  const requesterId = req.authUser!.userId;
+  (async () => {
+    if (!(await interactLimiter.consume(requesterId, INTERACT_RATE_LIMIT))) {
+      rateLimited(res, "create");
+      return;
+    }
+    await hideItem(requesterId, parsed.type, parsed.id);
+    logAudit("content_hidden", { contentType: parsed.type, contentId: parsed.id, actorUserId: requesterId }, true);
+    res.status(200).json({ success: true });
+  })().catch(next);
+});
+
+repostsRouter.delete("/hidden-items/:contentType/:contentId", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = parseHidden(req.params.contentType, req.params.contentId);
+  if (!parsed) {
+    sendValidationError(res, "Invalid content");
+    return;
+  }
+  const requesterId = req.authUser!.userId;
+  (async () => {
+    if (!(await interactLimiter.consume(requesterId, INTERACT_RATE_LIMIT))) {
+      rateLimited(res, "delete");
+      return;
+    }
+    const removed = await unhideItem(requesterId, parsed.type, parsed.id);
+    if (removed) logAudit("content_unhidden", { contentType: parsed.type, contentId: parsed.id, actorUserId: requesterId }, true);
+    res.status(200).json({ success: true, removed });
   })().catch(next);
 });
 

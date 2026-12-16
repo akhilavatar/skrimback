@@ -990,6 +990,12 @@ contentRouter.post("/sparks/:id/highlight", requireJwtAuth, (req: Request, res: 
         contentRequestsTotal.inc({ contentType: "spark", action: "highlight", outcome: "forbidden" });
         res.status(403).json({ success: false, error: "Only the spark's author can highlight it." });
         return;
+      case "too_many":
+        res.status(400).json({ success: false, error: "too_many", message: "You can keep up to 100 Sparks in Highlights. Remove one to add another." });
+        return;
+      case "too_many_collections":
+        res.status(400).json({ success: false, error: "too_many_collections", message: "You can have up to 20 Highlight collections. Add this to an existing one." });
+        return;
       case "added":
         logInfo("Spark highlighted", { id: paramsParsed.data.id, requesterId, isNew: result.isNew });
         logAudit("spark_highlighted", { sparkId: paramsParsed.data.id, actorUserId: requesterId, isNew: result.isNew }, true);
