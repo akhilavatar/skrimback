@@ -48,7 +48,7 @@
 
 import { pool } from "../db/pool.js";
 import { getRestrictedUserIdSet, getContentFeedExclusionIds } from "./privacyService.js";
-import { listKeywordFilters, containsAnyFilteredWord } from "./keywordFilterService.js";
+import { listAllFilteredWords, containsAnyFilteredWord } from "./keywordFilterService.js";
 import type { CommentContentType } from "../types/comment.types.js";
 
 export interface CommentView {
@@ -221,7 +221,7 @@ export async function listComments(
     comments = comments.filter((comment) => !blockedIds.has(comment.authorUserId));
   }
 
-  const filteredKeywords = await listKeywordFilters(requesterUserId);
+  const filteredKeywords = await listAllFilteredWords(requesterUserId);
   if (filteredKeywords.length > 0) {
     comments = comments.filter((comment) => !containsAnyFilteredWord(comment.text, filteredKeywords));
   }

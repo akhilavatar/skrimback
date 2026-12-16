@@ -113,7 +113,24 @@ export function containsAnyFilteredWord(text: string, words: string[]): boolean 
  */
 export function appendHiddenWordsCondition(params: unknown[], viewerUserId: string, textColumn: string): string {
   params.push(viewerUserId);
-  return `NOT EXISTS (SELECT 1 FROM hidden_words hw WHERE hw.user_id = $${params.length} AND position(hw.word IN lower(coalesce(${textColumn}, ''))) > 0)`;
+  const p = `$${params.length}`;
+  // Medium round 12 (JRN-B51): people expect either list to hide a word
+  // everywhere they read, so feed items are checked against both lists.
+  return `NOT EXISTS (SELECT 1 FROM (SELECT word FROM hidden_words WHERE user_id = ${p} UNION ALL SELECT keyword FROM keyword_filters WHERE user_id = ${p}) hw WHERE position(hw.word IN lower(coalesce(${textColumn}, ''))) > 0)`;
+}
+
+/**
+ * Medium round 12 (JRN-B51): every word the viewer asked not to see, from
+ * both Hidden Words and Keyword Filters. Both settings now apply to both
+ * comments and feed items, since testers set one and expected it to work on
+ * the other surface too.
+ */
+export async function listAllFilteredWords(userId: string): Promise<string[]> {
+  const result = await pool.query<{ word: string }>(
+    `SELECT word FROM hidden_words WHERE user_id = $1 UNION SELECT keyword FROM keyword_filters WHERE user_id = $1`,
+    [userId],
+  );
+  return result.rows.map((row) => row.word);
 }
 
 /**
@@ -129,7 +146,7 @@ export function appendHiddenWordsCondition(params: unknown[], viewerUserId: stri
  * has no hidden words configured — the common case.
  */
 export async function filterOutHiddenWordItems<T>(items: T[], viewerUserId: string, getText: (item: T) => string): Promise<T[]> {
-  const words = await listHiddenWords(viewerUserId);
+  const words = await listAllFilteredWords(viewerUserId);
   if (words.length === 0) return items;
   return items.filter((item) => !containsAnyFilteredWord(getText(item), words));
 }
