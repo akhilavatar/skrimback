@@ -126,7 +126,7 @@ connectExtrasRouter.post("/group-invites/:token/join", requireJwtAuth, route(tru
   const r = await joinByInvite(token, userId);
   if (r.outcome === "not_found") { res.status(404).json({ success: false, error: "This invite link doesn't work any more." }); return; }
   if (r.outcome === "full") { res.status(409).json({ success: false, error: "This group is full." }); return; }
-  if (r.outcome === "blocked") { res.status(403).json({ success: false, error: "You can't join this group." }); return; }
+  if (r.outcome === "blocked") { res.status(403).json({ success: false, error: "You can't join this group from this link. If you think that's a mistake, ask the person who shared it." }); return; }
   if (r.outcome === "removed") { res.status(403).json({ success: false, code: "REMOVED_FROM_GROUP", error: "An admin removed you from this group, so this link won't add you back." }); return; }
   if (r.outcome === "joined") logAudit("group_joined_by_link", { actorUserId: userId, conversationId: r.conversationId }, true);
   res.json({ success: true, conversationId: r.conversationId, alreadyMember: r.outcome === "already" });
