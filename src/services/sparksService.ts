@@ -448,6 +448,9 @@ export async function deleteSpark(id: string, requesterId: string): Promise<Dele
   if (row.author_user_id !== requesterId) return { outcome: "forbidden" };
 
   await pool.query(`DELETE FROM sparks WHERE id = $1`, [id]);
+  // Low round 6 (SPK-B27): the author's Highlight link to it goes too, so no
+  // collection points at a Spark that no longer exists.
+  await pool.query(`DELETE FROM spark_highlights WHERE spark_id = $1 AND user_id = $2`, [id, requesterId]);
   // Medium round 5 (VIB-B15): notifications about a deleted item go too.
   await pool.query(`DELETE FROM notifications WHERE content_type = $1 AND content_id = $2`, ["spark", id]);
   await deleteS3ObjectForMediaUrl(row.media_url);
@@ -528,7 +531,12 @@ export async function respondToCollab(sparkId: string, responderId: string, acce
 // interaction with this repo's "filter, don't delete" spark-expiry model.
 // -----------------------------------------------------------------------------
 
-export type AddHighlightOutcome = { outcome: "added"; isNew: boolean } | { outcome: "not_found" } | { outcome: "forbidden" };
+export type AddHighlightOutcome =
+  | { outcome: "added"; isNew: boolean }
+  | { outcome: "not_found" }
+  | { outcome: "forbidden" }
+  | { outcome: "too_many" }
+  | { outcome: "too_many_collections" };
 
 /**
  * Author-only, same posture as deleteSpark/respondToCollab's own
@@ -541,6 +549,8 @@ export type AddHighlightOutcome = { outcome: "added"; isNew: boolean } | { outco
  * an already-highlighted spark is a safe no-op (`isNew: false`), same
  * `ON CONFLICT DO NOTHING` convention as blockUser/muteUser/etc.
  */
+export const HIGHLIGHT_LIMITS = { sparks: 100, collections: 20 } as const;
+
 export interface HighlightCollectionInput {
   collectionId?: string;
   title?: string;
@@ -555,6 +565,18 @@ export async function addHighlight(sparkId: string, requesterId: string, collect
   if (row.author_user_id !== requesterId) return { outcome: "forbidden" };
 
   const collectionId = collection.collectionId ?? null;
+  // Low round 6 (SPK-B25): up to 100 highlighted Sparks and 20 collections each.
+  const caps = await pool.query<{ total: string; collections: string; already: boolean; has_collection: boolean }>(
+    `SELECT count(*)::text AS total,
+            count(DISTINCT COALESCE(collection_id, 'default'))::text AS collections,
+            bool_or(spark_id = $2) AS already,
+            bool_or(COALESCE(collection_id, 'default') = COALESCE($3, 'default')) AS has_collection
+       FROM spark_highlights WHERE user_id = $1`,
+    [requesterId, sparkId, collectionId],
+  );
+  const c = caps.rows[0];
+  if (!c?.already && Number(c?.total ?? 0) >= HIGHLIGHT_LIMITS.sparks) return { outcome: "too_many" };
+  if (!c?.has_collection && Number(c?.collections ?? 0) >= HIGHLIGHT_LIMITS.collections) return { outcome: "too_many_collections" };
   // Adding to an existing collection keeps that collection's current name/emoji.
   let title = collection.title ?? null;
   let emoji = collection.emoji ?? null;

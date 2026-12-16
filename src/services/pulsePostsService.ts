@@ -25,6 +25,8 @@
 // -----------------------------------------------------------------------------
 
 import { pool } from "../db/pool.js";
+import { notHiddenCondition } from "./hiddenItemsService.js";
+import { withRepostInfo } from "./repostsService.js";
 import {
   EMPTY_REACTION_COUNTS,
   getReactionCounts,
@@ -61,6 +63,9 @@ export interface ArticleCover {
 
 export interface PulsePostView {
   id: string;
+  /** Low round 6 (PUL-B36): how many times it was reposted, and by me. */
+  repostCount?: number;
+  repostedByMe?: boolean;
   authorUserId: string;
   caption: string;
   mediaUrl: string | null;
@@ -432,6 +437,8 @@ export async function listPulsePosts(
   conditions.push(appendViewerCanSeeAuthorCondition(params, callerUserId));
   // Medium round 11 (SET-B21): Hidden Words in the query itself.
   conditions.push(appendHiddenWordsCondition(params, callerUserId, "caption"));
+  // Low round 6 (PUL-B31): posts the caller hid stay hidden on every device.
+  conditions.push(notHiddenCondition(callerParam, "pulse_post", "pulse_posts.id::text"));
   if (options.hashtag) {
     // Hashtag page: whole-tag, case-insensitive. Never matches a sealed
     // Time Capsule (that would leak what's inside).
@@ -487,7 +494,7 @@ export async function listPulsePosts(
           ((SELECT count(*) FROM content_reactions cr WHERE cr.content_type = 'pulse_post' AND cr.content_id = pp.id::text)
            + 2 * (SELECT count(*) FROM content_comments cc WHERE cc.content_type = 'pulse_post' AND cc.content_id = pp.id::text)
           )::float8 AS engagement
-        FROM pulse_posts pp ${where.replace(/\b(author_user_id|mood|created_at|caption|unlock_at)\b/g, "pp.$1")}
+        FROM pulse_posts pp ${where.replace(/\b(author_user_id|mood|created_at|caption|unlock_at)\b/g, "pp.$1").replace(/\bpulse_posts\.id\b/g, "pp.id")}
       ) p
       WHERE p.engagement > 0
       ORDER BY (p.engagement + 1) / power(extract(epoch FROM (now() - p.created_at)) / 3600.0 + 2, 1.5) DESC, p.created_at DESC
@@ -502,7 +509,7 @@ export async function listPulsePosts(
     getPollDataBatch(ids.filter((_, i) => !!result.rows[i].poll), callerUserId),
   ]);
   const mapped = result.rows.map((row) => mapRow(row, countsById[row.id], myReactionsById[row.id] ?? null, commentCountsById[row.id] ?? 0, callerUserId, pollById[row.id] ?? null));
-  return withBookTitles(await filterOutHiddenWordItems(mapped, callerUserId, (post) => post.caption));
+  return withRepostInfo(await withBookTitles(await filterOutHiddenWordItems(mapped, callerUserId, (post) => post.caption)), "pulse_post", callerUserId);
 }
 
 /** How far back Trending looks. */
@@ -587,7 +594,7 @@ export async function getPulsePost(id: string, callerUserId: string | null): Pro
     getCommentCount(REACTION_CONTENT_TYPE, id),
     row.poll ? getPollDataBatch([id], callerUserId) : Promise.resolve({} as Record<string, PollData>),
   ]);
-  const [post] = await withBookTitles([mapRow(row, reactionCounts, myReaction, commentCount, callerUserId, pollData[id] ?? null)]);
+  const [post] = await withRepostInfo(await withBookTitles([mapRow(row, reactionCounts, myReaction, commentCount, callerUserId, pollData[id] ?? null)]), "pulse_post", callerUserId);
   return { outcome: "found", post };
 }
 

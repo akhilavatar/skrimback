@@ -29,6 +29,8 @@ import { createNotification } from "./notificationsService.js";
 import { logError } from "../logger.js";
 import { redis } from "../redis/client.js";
 import { pool } from "../db/pool.js";
+import { notHiddenCondition } from "./hiddenItemsService.js";
+import { withRepostInfo } from "./repostsService.js";
 import {
   EMPTY_REACTION_COUNTS,
   getReactionCounts,
@@ -46,6 +48,9 @@ import type { ReshareContentType } from "../types/repost.types.js";
 const REACTION_CONTENT_TYPE = "vibe" as const;
 
 export interface VibeView {
+  /** Low round 6 (VIB-B04): how many times it was reshared, and by me. */
+  repostCount?: number;
+  repostedByMe?: boolean;
   id: string;
   /** The real track to play (link + which part), or null. */
   music: { url: string; title: string; startMs?: number; durationS?: number } | null;
@@ -276,6 +281,9 @@ export async function listVibes(
     // Medium round 11 (SET-B21): Hidden Words in the query itself.
     appendHiddenWordsCondition(params, callerUserId, "caption"),
   ];
+  // Low round 6 (PUL-B31): Vibes the caller hid stay hidden on every device.
+  params.push(callerUserId);
+  conditions.push(notHiddenCondition(`$${params.length}`, "vibe", "vibes.id::text"));
   if (filter.includeAuthorIds) {
     params.push(filter.includeAuthorIds);
     conditions.push(`author_user_id = ANY($${params.length})`);
@@ -314,7 +322,7 @@ export async function listVibes(
           ((SELECT count(*) FROM content_reactions cr WHERE cr.content_type = 'vibe' AND cr.content_id = vv.id::text)
            + 2 * (SELECT count(*) FROM content_comments cc WHERE cc.content_type = 'vibe' AND cc.content_id = vv.id::text)
           )::float8 AS engagement
-        FROM vibes vv ${where.replace(/\b(author_user_id|created_at|caption)\b/g, "vv.$1")}
+        FROM vibes vv ${where.replace(/\b(author_user_id|created_at|caption)\b/g, "vv.$1").replace(/\bvibes\.id\b/g, "vv.id")}
       ) v
       WHERE v.engagement > 0
       ORDER BY (v.engagement + 1) / power(extract(epoch FROM (now() - v.created_at)) / 3600.0 + 2, 1.5) DESC, v.created_at DESC
@@ -330,7 +338,7 @@ export async function listVibes(
   const mapped = result.rows.map((row) => mapRow(row, countsById[row.id], myReactionsById[row.id] ?? null, commentCountsById[row.id] ?? 0));
   // Hidden Words enforcement — see pulsePostsService.ts's listPulsePosts
   // doc comment for the full reasoning.
-  return filterOutHiddenWordItems(mapped, callerUserId, (vibe) => vibe.caption);
+  return withRepostInfo(await filterOutHiddenWordItems(mapped, callerUserId, (vibe) => vibe.caption), "vibe", callerUserId);
 }
 
 export type GetVibeOutcome = { outcome: "found"; vibe: VibeView } | { outcome: "not_found" };
@@ -360,7 +368,8 @@ export async function getVibe(id: string, callerUserId: string | null): Promise<
     getUserReaction(REACTION_CONTENT_TYPE, id, callerUserId),
     getCommentCount(REACTION_CONTENT_TYPE, id),
   ]);
-  return { outcome: "found", vibe: mapRow(row, reactionCounts, myReaction, commentCount) };
+  const [vibe] = await withRepostInfo([mapRow(row, reactionCounts, myReaction, commentCount)], "vibe", callerUserId);
+  return { outcome: "found", vibe };
 }
 
 // -----------------------------------------------------------------------------
