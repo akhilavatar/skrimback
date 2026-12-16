@@ -1408,6 +1408,10 @@ const envSchema = z
     RATE_LIMIT_WS_CONNECT_MAX: z.string().optional(),
     RATE_LIMIT_WS_CONNECT_WINDOW_MS: z.string().optional(),
     RATE_LIMIT_WS_CONNECT_IP_MAX: z.string().optional(),
+    // Medium round 11 (TRM-B11): how many proxies (the ALB) sit in front of
+    // this service. The real client IP is the X-Forwarded-For entry that
+    // many places from the right; "0" means no proxy (use the socket).
+    TRUSTED_PROXY_HOPS: z.string().optional(),
     RATE_LIMIT_WS_CONNECT_IP_WINDOW_MS: z.string().optional(),
     RATE_LIMIT_WS_JOIN_MAX: z.string().optional(),
     RATE_LIMIT_WS_JOIN_WINDOW_MS: z.string().optional(),
@@ -2193,6 +2197,8 @@ export interface AppConfig {
   wsIdleTimeoutMs: number;
   wsMaxPayloadBytes: number;
   wsMaxConnectionsPerUser: number;
+  /** Medium round 11 (TRM-B11): proxies in front of this service (0 = none). */
+  trustedProxyHops: number;
   wsMaxRateLimitViolations: number;
   wsRateLimits: WsRateLimitConfig;
 
@@ -2553,6 +2559,10 @@ export const config: AppConfig = {
   wsIdleTimeoutMs: parsePositiveInt(env.WS_IDLE_TIMEOUT_MS, 60_000),
   wsMaxPayloadBytes: parsePositiveInt(env.WS_MAX_PAYLOAD_BYTES, 65_536),
   wsMaxConnectionsPerUser: parsePositiveInt(env.WS_MAX_CONNECTIONS_PER_USER, 5),
+  trustedProxyHops: (() => {
+    const n = Number(env.TRUSTED_PROXY_HOPS ?? "1");
+    return Number.isInteger(n) && n >= 0 && n <= 5 ? n : 1;
+  })(),
   wsMaxRateLimitViolations: parsePositiveInt(env.WS_MAX_RATE_LIMIT_VIOLATIONS, 5),
 
   wsRateLimits: {

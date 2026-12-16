@@ -37,7 +37,7 @@ import {
 } from "./reactionsService.js";
 import { getCommentCount, getCommentCountsBatch } from "./commentsService.js";
 import { resolveContentAuthorFilter, areBlockedEitherDirection, appendViewerCanSeeAuthorCondition } from "./privacyService.js";
-import { filterOutHiddenWordItems } from "./keywordFilterService.js";
+import { appendHiddenWordsCondition, filterOutHiddenWordItems } from "./keywordFilterService.js";
 import { deleteS3ObjectForMediaUrl } from "./s3Client.js";
 import type { ReshareContentType } from "../types/repost.types.js";
 
@@ -344,6 +344,9 @@ export async function listSparks(
   // Fix round 1 (SET-B08): the unfiltered Spark circle row now hides
   // private accounts the caller doesn't follow, like the other feeds.
   conditions.push(appendViewerCanSeeAuthorCondition(params, callerUserId));
+  // Medium round 11 (SET-B21): Hidden Words in the query, on the Spark's
+  // text, which is also the caption of a photo or video Spark.
+  conditions.push(appendHiddenWordsCondition(params, callerUserId, "text_content"));
 
   const result = await pool.query<SparkDbRow>(`SELECT * FROM sparks WHERE ${conditions.join(" AND ")} ORDER BY created_at DESC LIMIT $1 OFFSET $2`, params);
   const ids = result.rows.map((row) => row.id);

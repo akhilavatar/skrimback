@@ -566,6 +566,8 @@ export async function respondToFollowRequest(requestId: string, callerId: string
 export interface FollowStatus {
   isFollowing: boolean;
   isFollowedBy: boolean;
+  /** Medium round 11 (SET-B09): you asked to follow and they haven't answered. */
+  isRequested: boolean;
 }
 
 export interface FollowCounts {
@@ -596,13 +598,14 @@ export async function getFollowCounts(userId: string): Promise<FollowCounts> {
 }
 
 export async function getFollowStatus(callerId: string, targetUserId: string): Promise<FollowStatus> {
-  const result = await pool.query<{ is_following: boolean; is_followed_by: boolean }>(
+  const result = await pool.query<{ is_following: boolean; is_followed_by: boolean; is_requested: boolean }>(
     `SELECT
        EXISTS(SELECT 1 FROM follows WHERE follower_id = $1 AND followee_id = $2) AS is_following,
-       EXISTS(SELECT 1 FROM follows WHERE follower_id = $2 AND followee_id = $1) AS is_followed_by`,
+       EXISTS(SELECT 1 FROM follows WHERE follower_id = $2 AND followee_id = $1) AS is_followed_by,
+       EXISTS(SELECT 1 FROM follow_requests WHERE requester_id = $1 AND target_id = $2 AND status = 'pending') AS is_requested`,
     [callerId, targetUserId],
   );
-  return { isFollowing: result.rows[0].is_following, isFollowedBy: result.rows[0].is_followed_by };
+  return { isFollowing: result.rows[0].is_following, isFollowedBy: result.rows[0].is_followed_by, isRequested: result.rows[0].is_requested };
 }
 
 const DEFAULT_LIST_LIMIT = 20;

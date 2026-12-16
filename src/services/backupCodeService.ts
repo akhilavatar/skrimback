@@ -154,6 +154,23 @@ interface BackupCodeRow {
  * normal, expected outcome (wrong code), not an error.
  */
 export async function redeemBackupCode(userId: string, candidateCode: string): Promise<boolean> {
+  return (await redeemBackupCodeReturningId(userId, candidateCode)) !== null;
+}
+
+/**
+ * Medium round 11 (TRM-B10): gives a code back if the password reset that
+ * used it failed for a reason that's the server's to judge (a weak new
+ * password), so the person isn't left one code short. Only the row that was
+ * just used, and only if it was used in the last few minutes.
+ */
+export async function releaseBackupCode(userId: string, codeId: number): Promise<void> {
+  await pool.query(
+    "UPDATE backup_codes SET used_at = NULL WHERE id = $1 AND user_id = $2 AND used_at > now() - interval '5 minutes'",
+    [codeId, userId],
+  );
+}
+
+export async function redeemBackupCodeReturningId(userId: string, candidateCode: string): Promise<number | null> {
   const normalized = normalizeCode(candidateCode);
   const client = await pool.connect();
   try {
@@ -173,12 +190,12 @@ export async function redeemBackupCode(userId: string, candidateCode: string): P
 
     if (matchedId === null) {
       await client.query("ROLLBACK");
-      return false;
+      return null;
     }
 
     await client.query("UPDATE backup_codes SET used_at = now() WHERE id = $1", [matchedId]);
     await client.query("COMMIT");
-    return true;
+    return matchedId;
   } catch (err) {
     await client.query("ROLLBACK");
     throw err;

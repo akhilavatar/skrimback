@@ -43,6 +43,7 @@ import { logWarn } from "./logger.js";
 import { userResolveQuerySchema } from "./validators/userResolveSchemas.js";
 import { resolveCognitoUser } from "./services/cognitoAdminService.js";
 import { userResolveRequestsTotal } from "./metrics/definitions.js";
+import { clientIpFrom } from "./http/clientIp.js";
 
 // Deliberately separate from keyRegistry.ts's shared "http-keyregistry"
 // bucket (10 req/min, sized for already-authenticated device-management
@@ -55,14 +56,8 @@ const RESOLVE_USER_RATE_LIMIT = config.userResolveRateLimits.user;
 
 /** Mirrors keyRegistry.ts's/backupCodeRegistry.ts's private getClientIp — same X-Forwarded-For-first, remoteAddress-fallback logic, duplicated locally per this codebase's existing convention for this small, self-contained helper. */
 function getClientIp(req: Request): string {
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.length > 0) {
-    return forwarded.split(",")[0].trim();
-  }
-  if (Array.isArray(forwarded) && forwarded.length > 0) {
-    return forwarded[0];
-  }
-  return req.socket.remoteAddress || "anonymous";
+  // Medium round 11 (TRM-B11): the proxy-added entry, not a client-written one.
+  return clientIpFrom(req);
 }
 
 const GENERIC_RESOLVE_FAILURE = "No such user, or lookup unavailable.";

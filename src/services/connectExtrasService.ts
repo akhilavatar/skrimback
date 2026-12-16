@@ -12,14 +12,18 @@ import { blockedWith, blockedWithAny, recordGroupEvents, MAX_GROUP_MEMBERS } fro
 // ---- Online status -----------------------------------------------------------
 
 export async function getShowOnlineStatus(userId: string): Promise<boolean> {
-  const r = await pool.query<{ show_online_status: boolean }>(`SELECT show_online_status FROM users WHERE user_id = $1`, [userId]);
+  // SET-B13: one setting; hidden if either old column is off.
+  const r = await pool.query<{ show_online_status: boolean }>(
+    `SELECT (show_online_status AND show_activity_status) AS show_online_status FROM users WHERE user_id = $1`,
+    [userId],
+  );
   return r.rows[0]?.show_online_status ?? true;
 }
 
 export async function setShowOnlineStatus(userId: string, visible: boolean): Promise<void> {
   await pool.query(
-    `INSERT INTO users (user_id, show_online_status) VALUES ($1, $2)
-     ON CONFLICT (user_id) DO UPDATE SET show_online_status = $2, updated_at = now()`,
+    `INSERT INTO users (user_id, show_online_status, show_activity_status) VALUES ($1, $2, $2)
+     ON CONFLICT (user_id) DO UPDATE SET show_online_status = $2, show_activity_status = $2, updated_at = now()`,
     [userId, visible],
   );
 }
