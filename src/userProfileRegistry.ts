@@ -116,6 +116,7 @@ import {
 import { createNotification } from "./services/notificationsService.js";
 import { recordProfileView } from "./services/userStatsService.js";
 import { areBlockedEitherDirection, isPrivateAndLockedForViewer } from "./services/privacyService.js";
+import { listPeopleAlsoFollow } from "./services/alsoFollowService.js";
 import { getCognitoVerificationStatus } from "./services/cognitoAdminService.js";
 import { updateOrbitVerifiedFlag } from "./services/orbitService.js";
 import { listConversationPartnerUserIds, shareAnyConversation } from "./services/conversationsService.js";
@@ -450,6 +451,38 @@ userProfileRouter.get(
       const followers = await listFollowers(userId, queryParsed.data);
       followsRequestsTotal.inc({ action: "followers_list", outcome: "success" });
       res.status(200).json({ success: true, followers });
+    })().catch(next);
+  },
+);
+
+// Low round 4 (IDN-B17): accounts this person's followers also follow.
+userProfileRouter.get(
+  "/users/:userId/also-follow",
+  requireJwtAuth,
+  (req: Request, res: Response, next: NextFunction) => {
+    const paramsParsed = userIdParamSchema.safeParse(req.params);
+    if (!paramsParsed.success) {
+      sendValidationError(res, "Invalid userId");
+      return;
+    }
+    const { userId } = paramsParsed.data;
+    const callerUserId = req.authUser!.userId;
+    (async () => {
+      if (!(await followsReadLimiter.consume(callerUserId, FOLLOWS_READ_RATE_LIMIT))) {
+        followsRateLimited(res, "followers_list");
+        return;
+      }
+      if (userId !== callerUserId) {
+        if (await areBlockedEitherDirection(callerUserId, userId)) {
+          res.status(404).json({ success: false, error: "User not found." });
+          return;
+        }
+        if (await isPrivateAndLockedForViewer(userId, callerUserId)) {
+          res.status(200).json({ success: true, people: [], isPrivateAndLocked: true });
+          return;
+        }
+      }
+      res.status(200).json({ success: true, people: await listPeopleAlsoFollow(userId, callerUserId) });
     })().catch(next);
   },
 );

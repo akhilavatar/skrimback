@@ -32,6 +32,28 @@ export async function setIsPrivate(userId: string, isPrivate: boolean): Promise<
      ON CONFLICT (user_id) DO UPDATE SET is_private = $2, updated_at = now()`,
     [userId, isPrivate],
   );
+  // Low round 4 (SET-B10): going public lets anyone follow, so the requests
+  // still waiting are accepted (except people blocked either way, whose
+  // requests are closed as denied) instead of being left behind.
+  if (!isPrivate) {
+    await pool.query(
+      `WITH pending AS (
+         UPDATE follow_requests fr SET
+           status = CASE WHEN EXISTS (
+             SELECT 1 FROM blocked_users b
+             WHERE (b.blocker_id = fr.requester_id AND b.blocked_id = fr.target_id)
+                OR (b.blocker_id = fr.target_id AND b.blocked_id = fr.requester_id)
+           ) THEN 'denied' ELSE 'approved' END,
+           responded_at = now()
+         WHERE fr.target_id = $1 AND fr.status = 'pending'
+         RETURNING fr.requester_id, fr.status
+       )
+       INSERT INTO follows (follower_id, followee_id)
+       SELECT requester_id, $1 FROM pending WHERE status = 'approved'
+       ON CONFLICT (follower_id, followee_id) DO NOTHING`,
+      [userId],
+    );
+  }
 }
 
 // -----------------------------------------------------------------------------
