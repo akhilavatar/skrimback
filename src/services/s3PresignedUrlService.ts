@@ -93,7 +93,7 @@
 // configures real S3.
 // -----------------------------------------------------------------------------
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { config } from "../config.js";
@@ -235,6 +235,11 @@ export class InvalidMediaPathError extends Error {
  * sanitization the client already claims to have done; never trust that
  * server-side).
  */
+/** CON-B63: the key folder for chat media: "h" + the first 32 hex of sha256(account id). */
+export function mediaOwnerSegment(userId: string): string {
+  return `h${createHash("sha256").update(userId).digest("hex").slice(0, 32)}`;
+}
+
 function validateAndAuthorizePath(path: string, requesterUserId: string, loveOwnerId?: string | null): void {
   if (path.length === 0 || path.length > MAX_PATH_LENGTH) {
     throw new InvalidMediaPathError(`path must be between 1 and ${MAX_PATH_LENGTH} characters.`);
@@ -262,7 +267,11 @@ function validateAndAuthorizePath(path: string, requesterUserId: string, loveOwn
   // the anonymous Love profile id (love_profiles.public_id) — never the real
   // account id, which would reveal who the profile belongs to.
   const expectedOwner = category === "love-media" ? loveOwnerId : requesterUserId;
-  if (!expectedOwner || pathUserId !== expectedOwner) {
+  // Low round 2 (CON-B63): chat files and voice notes are seen by everyone in
+  // the chat, so the app puts a one-way hash of the account id in the key
+  // instead of the id itself. The plain id still works for older apps.
+  const hashedOk = (category === "chat-media" || category === "voice-notes") && pathUserId === mediaOwnerSegment(requesterUserId);
+  if (!hashedOk && (!expectedOwner || pathUserId !== expectedOwner)) {
     throw new InvalidMediaPathError(category === "love-media"
       ? "Love mode uploads must use your Love profile id (turn on Love mode first)."
       : "path's userId segment must match the authenticated requester's own userId.");
@@ -334,6 +343,10 @@ export async function generatePresignedUploadUrl(path: string, contentType: stri
     if (contentLength > BOOK_PDF_MAX_BYTES) throw new InvalidMediaPathError("Book PDFs can be up to 50 MB.");
   }
 
+  // CON-B63: chat files and voice notes must say their size, so it is signed into the link.
+  if ((path.startsWith("chat-media/") || path.startsWith("voice-notes/")) && !contentLength) {
+    throw new InvalidMediaPathError("contentLength is required for chat uploads.");
+  }
   if (!extensionMatchesType(path, contentType)) {
     throw new InvalidMediaPathError("The file's name doesn't match its type.");
   }

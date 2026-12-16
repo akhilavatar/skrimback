@@ -42,7 +42,7 @@ describe("Part 27 — silent copies & history sync", () => {
     clients.push(a);
     a.send({ type: "live-chat-message", envelope: env("hello"), id: "m1", senderDeviceId: dev.ann1, targetDeviceId: dev.bob, recipientUserId: bob });
     a.send({ type: "message-reaction-added", envelope: env("react"), senderDeviceId: dev.ann1, targetDeviceId: dev.bob });
-    a.send({ type: "live-chat-attachment", envelope: env("vote"), id: "v1", silent: true, senderDeviceId: dev.ann1, targetDeviceId: dev.bob, recipientUserId: bob });
+    a.send({ type: "live-chat-attachment", envelope: env("vote"), id: "pv_1", silent: true, senderDeviceId: dev.ann1, targetDeviceId: dev.bob, recipientUserId: bob });
     expect(await until(async () => (await count(bob, dev.bob)) === 3)).toBe(true);
     const summary = (await (await http("GET", `/inbox/summary?deviceId=${dev.bob}`, bob)).json()).rooms;
     expect(summary[room]).toBe(1); // only the real message

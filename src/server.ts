@@ -1,4 +1,5 @@
 import { retryAfterHeader } from "./middleware/retryAfter.js";
+import { allowSilentAttachment } from "./services/silentAttachmentGuard.js";
 import "dotenv/config";
 import cors from "cors";
 import express from "express";
@@ -1839,6 +1840,7 @@ async function handleLiveChatAttachment(socket: WebSocket, message: LiveChatAtta
     return;
   }
 
+  const silent = allowSilentAttachment(info.userId, message);
   await relayChatToRoom(info.roomId, {
     type: "live-chat-attachment",
     userId: info.userId,
@@ -1849,11 +1851,11 @@ async function handleLiveChatAttachment(socket: WebSocket, message: LiveChatAtta
     ...(message.expiresInSeconds !== undefined ? { expiresInSeconds: message.expiresInSeconds } : {}),
     ...(message.senderDeviceId !== undefined ? { senderDeviceId: message.senderDeviceId } : {}),
     ...(message.targetDeviceId !== undefined ? { targetDeviceId: message.targetDeviceId } : {}),
-    ...(message.silent ? { silent: true } : {}),
+    ...(silent ? { silent: true } : {}),
     timestamp: new Date().toISOString(),
   });
 
-  if (message.silent) return; // e.g. a poll vote: not a new message
+  if (silent) return; // e.g. a poll vote: not a new message
   void maybeNotifyNewMessage(info.userId, message.recipientUserId);
   maybeRecordConversationActivity(info.userId, message.recipientUserId);
 }
