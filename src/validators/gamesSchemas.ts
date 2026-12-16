@@ -70,6 +70,10 @@ const SESSION_TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
 export const submitScoreSchema = z.object({
   sessionToken: z.string().regex(SESSION_TOKEN_RE, "sessionToken is malformed"),
   score: z.number().int().nonnegative("score must be a non-negative integer"),
+  // Low round 9 (GAM-D01): a level game sends the level and whether it was won;
+  // the coins are then the fixed reward for that level (0 for a lost level).
+  level: z.number().int().min(1).max(10_000).optional(),
+  won: z.boolean().optional(),
 });
 
 export const leaderboardQuerySchema = z.object({
