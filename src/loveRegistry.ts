@@ -204,6 +204,8 @@ loveRouter.delete("/love/video", requireJwtAuth, route("write", async (_req, res
 loveRouter.put("/love/answers", requireJwtAuth, route("write", async (req, res, me) => {
   const parsed = answersSchema.safeParse(req.body);
   if (!parsed.success) return sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid request");
+  const unknownAnswer = love.findUnknownAnswer(parsed.data.answers);
+  if (unknownAnswer) return sendValidationError(res, unknownAnswer);
   await love.saveAnswers(me, parsed.data.answers);
   res.json({ success: true, profile: await love.getMyProfile(me) });
 }));
@@ -211,6 +213,8 @@ loveRouter.put("/love/answers", requireJwtAuth, route("write", async (req, res, 
 loveRouter.put("/love/vibe-picks", requireJwtAuth, route("write", async (req, res, me) => {
   const parsed = picksSchema.safeParse(req.body);
   if (!parsed.success) return sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid request");
+  const unknownPick = love.findUnknownVibePick(parsed.data.picks);
+  if (unknownPick) return sendValidationError(res, unknownPick);
   await love.saveVibePicks(me, parsed.data.picks);
   res.json({ success: true, profile: await love.getMyProfile(me) });
 }));

@@ -124,11 +124,13 @@ export async function searchUsers(viewerUserId: string, query: string, options: 
 
   // Fix round 1 (IDN-B42): blocked people never show up, and private
   // accounts show only their public basics (see mapProfileRowForViewer).
+  // Low round 7 (DIS-B10): you never show up in your own People results.
   const result = await pool.query<UserDbRow & { viewer_follows: boolean }>(
     `SELECT u.user_id, u.display_name, u.username, u.bio, u.avatar_url, u.cover_url, u.location, u.links, u.created_at, u.updated_at, u.is_private,
             EXISTS (SELECT 1 FROM follows vf WHERE vf.follower_id = $1 AND vf.followee_id = u.user_id) AS viewer_follows
      FROM users u
      WHERE (u.username ILIKE $2 OR u.display_name ILIKE $2)
+       AND u.user_id <> $1
        AND ${NOT_BLOCKED_WITH_VIEWER}
      ORDER BY u.username ASC NULLS LAST, u.display_name ASC NULLS LAST
      LIMIT $3 OFFSET $4`,
