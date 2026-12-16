@@ -40,6 +40,8 @@ export interface GroupView {
   rules: string | null;
   visibility: GroupVisibility;
   createdBy: string | null;
+  /** The creator's name (also after they left); only on single-group reads. */
+  createdByName?: string | null;
   createdAt: string;
   memberCount: number;
   myRole: GroupRole;
@@ -211,7 +213,14 @@ export async function getGroup(conversationId: string, callerId: string): Promis
     const exists = await pool.query(`SELECT 1 FROM conversations WHERE conversation_id = $1 AND is_group`, [conversationId]);
     return (exists.rowCount ?? 0) > 0 ? { outcome: "forbidden", reason: "You're not in this group." } : { outcome: "not_found" };
   }
-  const c = await pool.query(`SELECT conversation_id, name, avatar_url, description, rules, visibility, created_by, created_at FROM conversations WHERE conversation_id = $1`, [conversationId]);
+  // Low round 3 (CON-B118): the original creator's name, even after they left.
+  const c = await pool.query(
+    `SELECT c.conversation_id, c.name, c.avatar_url, c.description, c.rules, c.visibility, c.created_by, c.created_at,
+            COALESCE(u.display_name, u.username) AS created_by_name
+       FROM conversations c LEFT JOIN users u ON u.user_id = c.created_by
+      WHERE c.conversation_id = $1`,
+    [conversationId],
+  );
   const m = await pool.query<{ user_id: string; role: GroupRole; joined_at: Date; display_name: string | null; username: string | null; avatar_url: string | null }>(
     `SELECT cm.user_id, cm.role, cm.joined_at, u.display_name, u.username, u.avatar_url
        FROM conversation_members cm LEFT JOIN users u ON u.user_id = cm.user_id
@@ -230,6 +239,7 @@ export async function getGroup(conversationId: string, callerId: string): Promis
       rules: row.rules ?? null,
       visibility: row.visibility === "public" ? "public" : "private",
       createdBy: row.created_by,
+      createdByName: row.created_by_name ?? null,
       createdAt: iso(row.created_at),
       memberCount: m.rows.length,
       myRole: role,
