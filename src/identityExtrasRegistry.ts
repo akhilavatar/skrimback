@@ -158,12 +158,21 @@ identityExtrasRouter.post("/users/me/portfolio", requireJwtAuth, route("write", 
     `INSERT INTO portfolio_entries (user_id, title, description, media_url, external_link, position) VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, ''), $6) RETURNING *`,
     [me, p.data.title, p.data.description ?? "", p.data.mediaUrl ?? "", p.data.externalLink ?? "", pos],
   );
+  logAudit("portfolio_entry_created", { actorUserId: me, entryId: r.rows[0].id }, true);
   res.status(201).json({ success: true, entry: mapEntry(r.rows[0]) });
 }));
 
 identityExtrasRouter.put("/users/me/portfolio/order", requireJwtAuth, route("write", async (req, res, me) => {
   const p = orderSchema.safeParse(req.body);
   if (!p.success) return sendValidationError(res, p.error.issues[0]?.message ?? "Invalid request body");
+  // Low round 4 (IDN-B48): the new order must list every entry exactly once,
+  // so no two entries end up sharing a position.
+  const mine = await pool.query<{ id: string }>(`SELECT id FROM portfolio_entries WHERE user_id = $1`, [me]);
+  const have = new Set(mine.rows.map((x) => String(x.id)));
+  const sent = new Set(p.data.orderedIds.map(String));
+  if (sent.size !== p.data.orderedIds.length || sent.size !== have.size || [...sent].some((id) => !have.has(id))) {
+    return sendValidationError(res, "Send every portfolio entry once, in the new order.");
+  }
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -177,6 +186,7 @@ identityExtrasRouter.put("/users/me/portfolio/order", requireJwtAuth, route("wri
   } finally {
     client.release();
   }
+  logAudit("portfolio_reordered", { actorUserId: me, count: p.data.orderedIds.length }, true);
   const r = await pool.query(`SELECT * FROM portfolio_entries WHERE user_id = $1 ORDER BY position ASC, created_at ASC`, [me]);
   res.status(200).json({ success: true, entries: r.rows.map(mapEntry) });
 }));
@@ -197,6 +207,7 @@ identityExtrasRouter.patch("/users/me/portfolio/:id", requireJwtAuth, route("wri
     [req.params.id, me, d.title ?? null, d.description ?? null, d.mediaUrl ?? null, d.externalLink ?? null],
   );
   if (!r.rows[0]) return void notFound(res);
+  logAudit("portfolio_entry_updated", { actorUserId: me, entryId: req.params.id }, true);
   res.status(200).json({ success: true, entry: mapEntry(r.rows[0]) });
 }));
 
@@ -204,6 +215,7 @@ identityExtrasRouter.delete("/users/me/portfolio/:id", requireJwtAuth, route("wr
   if (!UUID_RE.test(String(req.params.id))) return void notFound(res);
   const r = await pool.query(`DELETE FROM portfolio_entries WHERE id = $1 AND user_id = $2`, [req.params.id, me]);
   if (!r.rowCount) return void notFound(res);
+  logAudit("portfolio_entry_deleted", { actorUserId: me, entryId: req.params.id }, true);
   res.status(200).json({ success: true });
 }));
 

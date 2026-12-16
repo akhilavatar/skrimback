@@ -93,6 +93,16 @@ const dateOfBirthSchema = z.string().regex(DATE_OF_BIRTH_RE, "dateOfBirth must b
     return parsed.getTime() <= now && parsed.getTime() >= minMs;
   },
   { message: "dateOfBirth must be a real past date, no more than 120 years ago" },
+).refine(
+  // Low round 4 (SET-B01): same rule as the app's date picker, 13 or older.
+  (val) => {
+    const [y, m, d] = val.split("-").map(Number);
+    const now = new Date();
+    let age = now.getUTCFullYear() - y!;
+    if (now.getUTCMonth() + 1 < m! || (now.getUTCMonth() + 1 === m! && now.getUTCDate() < d!)) age -= 1;
+    return age >= 13;
+  },
+  { message: "You need to be 13 or older." },
 );
 
 /**
@@ -104,7 +114,9 @@ const dateOfBirthSchema = z.string().regex(DATE_OF_BIRTH_RE, "dateOfBirth must b
  */
 export const updateProfileSchema = z
   .object({
-    displayName: z.string().trim().min(1, "Name can't be empty").max(100).optional(),
+    // Low round 4 (SET-B01): same rules as the app's name box: 2+ characters, no control characters.
+    displayName: z.string().trim().min(2, "Name needs at least 2 characters").max(100)
+      .refine((v) => !/[\u0000-\u001F\u007F]/.test(v), "Name can't contain hidden characters").optional(),
     username: z
       .string()
       .regex(USERNAME_RE, "username must be 3-30 characters, letters/digits/underscore only")
