@@ -2523,6 +2523,11 @@ const localTestLoginEnabled = boolFromEnv(env.LOCAL_TEST_LOGIN, false);
 if (localTestLoginEnabled && !env.COGNITO_USER_POOL_ID.startsWith("local")) {
   throw new Error("LOCAL_TEST_LOGIN=true needs a local COGNITO_USER_POOL_ID (starting with \"local\", e.g. local_test) — it must never be used with a real Cognito user pool.");
 }
+// Low TRM-B27: the test login (sign in as anyone, no password) is also refused
+// whenever the server runs as production, whatever the pool id says.
+if (localTestLoginEnabled && nodeEnv === "production") {
+  throw new Error("LOCAL_TEST_LOGIN=true is not allowed when NODE_ENV=production.");
+}
 
 export const config: AppConfig = {
   localTestLogin: { enabled: localTestLoginEnabled, keyFile: env.LOCAL_TEST_LOGIN_KEY_FILE || "./local-test-login-key.pem" },

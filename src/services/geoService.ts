@@ -89,10 +89,57 @@ function load(): PinData {
   return data;
 }
 
-/** All states / UTs with their districts (India Post spelling). */
-export function statesWithDistricts(): { name: string; districts: string[] }[] {
+/**
+ * Low SYS-B06: each state / UT also carries its Hindi name and its name in the
+ * state's own main language, so a picker can show "उत्तर प्रदेश" or
+ * "తెలంగాణ" to people who read those scripts. Keyed by key(englishName).
+ */
+const STATE_NAMES: Record<string, { hi: string; local: string }> = {
+  andhrapradesh: { hi: "आंध्र प्रदेश", local: "ఆంధ్రప్రదేశ్" },
+  arunachalpradesh: { hi: "अरुणाचल प्रदेश", local: "अरुणाचल प्रदेश" },
+  assam: { hi: "असम", local: "অসম" },
+  bihar: { hi: "बिहार", local: "बिहार" },
+  chhattisgarh: { hi: "छत्तीसगढ़", local: "छत्तीसगढ़" },
+  goa: { hi: "गोवा", local: "गोंय" },
+  gujarat: { hi: "गुजरात", local: "ગુજરાત" },
+  haryana: { hi: "हरियाणा", local: "हरियाणा" },
+  himachalpradesh: { hi: "हिमाचल प्रदेश", local: "हिमाचल प्रदेश" },
+  jharkhand: { hi: "झारखंड", local: "झारखंड" },
+  karnataka: { hi: "कर्नाटक", local: "ಕರ್ನಾಟಕ" },
+  kerala: { hi: "केरल", local: "കേരളം" },
+  madhyapradesh: { hi: "मध्य प्रदेश", local: "मध्य प्रदेश" },
+  maharashtra: { hi: "महाराष्ट्र", local: "महाराष्ट्र" },
+  manipur: { hi: "मणिपुर", local: "মণিপুর" },
+  meghalaya: { hi: "मेघालय", local: "मेघालय" },
+  mizoram: { hi: "मिज़ोरम", local: "मिज़ोरम" },
+  nagaland: { hi: "नागालैंड", local: "नागालैंड" },
+  odisha: { hi: "ओडिशा", local: "ଓଡ଼ିଶା" },
+  punjab: { hi: "पंजाब", local: "ਪੰਜਾਬ" },
+  rajasthan: { hi: "राजस्थान", local: "राजस्थान" },
+  sikkim: { hi: "सिक्किम", local: "सिक्किम" },
+  tamilnadu: { hi: "तमिलनाडु", local: "தமிழ்நாடு" },
+  telangana: { hi: "तेलंगाना", local: "తెలంగాణ" },
+  tripura: { hi: "त्रिपुरा", local: "ত্রিপুরা" },
+  uttarpradesh: { hi: "उत्तर प्रदेश", local: "उत्तर प्रदेश" },
+  uttarakhand: { hi: "उत्तराखंड", local: "उत्तराखंड" },
+  westbengal: { hi: "पश्चिम बंगाल", local: "পশ্চিমবঙ্গ" },
+  andamanandnicobarislands: { hi: "अंडमान और निकोबार द्वीपसमूह", local: "अंडमान और निकोबार द्वीपसमूह" },
+  chandigarh: { hi: "चंडीगढ़", local: "चंडीगढ़" },
+  dadraandnagarhavelianddamananddiu: { hi: "दादरा और नगर हवेली और दमन और दीव", local: "दादरा और नगर हवेली और दमन और दीव" },
+  delhi: { hi: "दिल्ली", local: "दिल्ली" },
+  jammuandkashmir: { hi: "जम्मू और कश्मीर", local: "जम्मू और कश्मीर" },
+  ladakh: { hi: "लद्दाख", local: "लद्दाख" },
+  lakshadweep: { hi: "लक्षद्वीप", local: "लक्षद्वीप" },
+  puducherry: { hi: "पुडुचेरी", local: "புதுச்சேரி" },
+};
+
+/** All states / UTs with their districts (India Post spelling), plus Hindi and local names where known. */
+export function statesWithDistricts(): { name: string; nameHi?: string; nameLocal?: string; districts: string[] }[] {
   const d = load();
-  return [...d.states].sort().map((name) => ({ name, districts: districtsByState!.get(name) || [] }));
+  return [...d.states].sort().map((name) => {
+    const n = STATE_NAMES[key(name)];
+    return { name, ...(n ? { nameHi: n.hi, nameLocal: n.local } : {}), districts: districtsByState!.get(name) || [] };
+  });
 }
 
 const titleCase = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase().replace(/(^|[\s-])([a-z])/g, (m) => m.toUpperCase());

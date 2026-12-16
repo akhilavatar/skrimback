@@ -155,6 +155,44 @@ const ALLOWED_UPLOAD_CONTENT_TYPES = new Set<string>([
   "application/octet-stream",
 ]);
 
+/**
+ * Low SYS-B05: a file's extension must match the type it claims (no
+ * `x.exe` sent as image/png), and every upload has a size cap that is signed
+ * into the link so S3 itself refuses a bigger file. `application/octet-stream`
+ * stays open to any name: end-to-end encrypted chat files are sent that way and
+ * keep their original name.
+ */
+const EXTENSIONS_BY_TYPE: Record<string, string[]> = {
+  "image/jpeg": ["jpg", "jpeg", "jfif", "pjpeg"],
+  "image/png": ["png"],
+  "image/webp": ["webp"],
+  "image/gif": ["gif"],
+  "video/mp4": ["mp4", "m4v"],
+  "video/webm": ["webm"],
+  "video/quicktime": ["mov", "qt"],
+  "audio/mpeg": ["mp3", "mpeg", "mpga"],
+  "audio/webm": ["webm", "weba"],
+  "audio/mp4": ["m4a", "mp4", "aac"],
+  "audio/wav": ["wav"],
+  "audio/ogg": ["ogg", "oga", "opus"],
+  "application/pdf": ["pdf"],
+};
+const MB = 1024 * 1024;
+export function maxUploadBytesFor(contentType: string): number {
+  if (contentType.startsWith("image/")) return 25 * MB;
+  if (contentType.startsWith("audio/")) return 100 * MB;
+  if (contentType === "application/pdf") return 50 * MB;
+  return 500 * MB; // video and encrypted files
+}
+export function extensionMatchesType(path: string, contentType: string): boolean {
+  const allowed = EXTENSIONS_BY_TYPE[contentType];
+  if (!allowed) return true; // application/octet-stream
+  const name = path.split("/").pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return true; // no extension at all
+  return allowed.includes(name.slice(dot + 1).toLowerCase());
+}
+
 /** Short-lived — this is only for the client's own immediate PUT, not a durable link. */
 const PRESIGNED_URL_EXPIRY_SECONDS = 300;
 
@@ -163,7 +201,8 @@ const MAX_PATH_LENGTH = 512;
 
 export class S3NotConfiguredError extends Error {
   constructor() {
-    super("Media upload is not configured in this environment (S3_BUCKET_NAME/S3_REGION are not set).");
+    // Low SYS-B05: the reply never names the server's settings.
+    super("Media upload isn't set up on this server yet.");
     this.name = "S3NotConfiguredError";
   }
 }
@@ -295,12 +334,20 @@ export async function generatePresignedUploadUrl(path: string, contentType: stri
     if (contentLength > BOOK_PDF_MAX_BYTES) throw new InvalidMediaPathError("Book PDFs can be up to 50 MB.");
   }
 
+  if (!extensionMatchesType(path, contentType)) {
+    throw new InvalidMediaPathError("The file's name doesn't match its type.");
+  }
+  const maxBytes = maxUploadBytesFor(contentType);
+  if (contentLength && contentLength > maxBytes) {
+    throw new InvalidMediaPathError(`This file is too big. The limit is ${Math.round(maxBytes / MB)} MB.`);
+  }
+
   if (!config.s3) {
     throw new S3NotConfiguredError();
   }
 
-  // For books the size is part of the signature, so S3 refuses a bigger file.
-  const command = new PutObjectCommand({ Bucket: config.s3.bucketName, Key: path, ContentType: contentType, ...(isBook ? { ContentLength: contentLength } : {}) });
+  // When the size is given it is part of the signature, so S3 refuses a bigger file.
+  const command = new PutObjectCommand({ Bucket: config.s3.bucketName, Key: path, ContentType: contentType, ...(contentLength ? { ContentLength: contentLength } : {}) });
   const uploadUrl = await getSignedUrl(getS3Client(), command, { expiresIn: PRESIGNED_URL_EXPIRY_SECONDS });
 
   return { uploadUrl, publicUrl: buildPublicUrl(path), key: path };
