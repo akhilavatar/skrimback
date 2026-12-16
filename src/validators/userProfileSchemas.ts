@@ -130,6 +130,20 @@ export const updateProfileSchema = z
     dateOfBirth: dateOfBirthSchema.optional(),
     bannerTheme: z.string().max(40).regex(/^[a-z0-9_-]*$/i, "bannerTheme must be a theme id").optional(),
     statusMessage: z.string().max(60).optional(),
+    // Improvements round 2 (IDN-I05): when the status clears itself. Must be
+    // in the future and no more than 8 days away; null means "never".
+    statusExpiresAt: z
+      .string()
+      .datetime({ offset: true })
+      .refine((v) => {
+        const t = Date.parse(v);
+        return t > Date.now() && t <= Date.now() + 8 * 24 * 60 * 60 * 1000;
+      }, "statusExpiresAt must be within the next 8 days")
+      .nullable()
+      .optional(),
+  })
+  .refine((val) => val.statusExpiresAt === undefined || val.statusMessage !== undefined, {
+    message: "statusExpiresAt needs statusMessage",
   })
   .refine(
     (val) =>

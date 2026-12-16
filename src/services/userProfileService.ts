@@ -45,6 +45,8 @@ export interface UserProfile {
   bannerTheme: string | null;
   /** Short "away" status shown on your profile (null = none). */
   statusMessage: string | null;
+  /** When the status clears itself (null = it stays until changed). */
+  statusExpiresAt?: string | null;
 }
 
 interface UserDbRow {
@@ -61,6 +63,22 @@ interface UserDbRow {
   is_private: boolean;
   banner_theme?: string | null;
   status_message?: string | null;
+  status_expires_at?: string | Date | null;
+}
+
+/**
+ * Improvements round 2 (IDN-I05): a status with a clear time that has
+ * passed reads as no status at all.
+ */
+export function liveStatus(message: string | null | undefined, expiresAt: string | Date | null | undefined, now: Date = new Date()): string | null {
+  if (!message) return null;
+  if (expiresAt && new Date(expiresAt).getTime() <= now.getTime()) return null;
+  return message;
+}
+
+function liveStatusExpiry(message: string | null | undefined, expiresAt: string | Date | null | undefined): string | null {
+  if (!liveStatus(message, expiresAt) || !expiresAt) return null;
+  return new Date(expiresAt).toISOString();
 }
 
 function mapProfile(row: UserDbRow): UserProfile {
@@ -78,7 +96,8 @@ function mapProfile(row: UserDbRow): UserProfile {
     updatedAt: row.updated_at,
     isPrivate: row.is_private,
     bannerTheme: row.banner_theme || null,
-    statusMessage: row.status_message || null,
+    statusMessage: liveStatus(row.status_message, row.status_expires_at),
+    statusExpiresAt: liveStatusExpiry(row.status_message, row.status_expires_at),
   };
 }
 
@@ -98,6 +117,7 @@ function defaultProfile(userId: string): UserProfile {
     isPrivate: false,
     bannerTheme: null,
     statusMessage: null,
+    statusExpiresAt: null,
   };
 }
 
@@ -108,7 +128,7 @@ function defaultProfile(userId: string): UserProfile {
 /** Never 404s — a caller with no saved profile yet gets a default shape (hasProfile: false), never persisted, matching this task's own explicit instruction ("sensible default shape if the row doesn't exist yet"). */
 export async function getOwnProfile(userId: string): Promise<UserProfile> {
   const result = await pool.query<UserDbRow>(
-    `SELECT user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private, banner_theme, status_message
+    `SELECT user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private, banner_theme, status_message, status_expires_at
      FROM users WHERE user_id = $1`,
     [userId],
   );
@@ -146,7 +166,7 @@ export async function lookupUserSummaries(userIds: string[]): Promise<PublicUser
 /** `username` is already lowercased by the zod layer (userProfileSchemas.ts) before reaching here. Returns undefined (mapped to 404 by the registry) if no user has saved this username — this is a real lookup-miss, unlike getOwnProfile's own-profile default shape. */
 export async function getProfileByUsername(username: string): Promise<UserProfile | undefined> {
   const result = await pool.query<UserDbRow>(
-    `SELECT user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private, banner_theme, status_message
+    `SELECT user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private, banner_theme, status_message, status_expires_at
      FROM users WHERE username = $1`,
     [username],
   );
@@ -186,6 +206,8 @@ export interface UpdateProfileInput {
   bannerTheme?: string;
   /** "" clears it. */
   statusMessage?: string;
+  /** With statusMessage: when it clears itself (null or omitted = never). */
+  statusExpiresAt?: string | null;
 }
 
 export type UpsertProfileOutcome =
@@ -279,8 +301,8 @@ export async function upsertProfile(userId: string, input: UpdateProfileInput): 
       // below — see UpdateProfileInput's dateOfBirth doc comment: this
       // sensitive field is write-only, never read back by this function's
       // own return value either.
-      `INSERT INTO users (user_id, display_name, username, bio, avatar_url, cover_url, location, links, date_of_birth, banner_theme, status_message)
-       VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, ''), $7, COALESCE($8, '[]'::jsonb), $9, NULLIF($10, ''), NULLIF($11, ''))
+      `INSERT INTO users (user_id, display_name, username, bio, avatar_url, cover_url, location, links, date_of_birth, banner_theme, status_message, status_expires_at)
+       VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, ''), $7, COALESCE($8, '[]'::jsonb), $9, NULLIF($10, ''), NULLIF($11, ''), CASE WHEN NULLIF($11, '') IS NULL THEN NULL ELSE $12::timestamptz END)
        ON CONFLICT (user_id) DO UPDATE SET
          display_name = COALESCE($2, users.display_name),
          username = COALESCE($3, users.username),
@@ -294,8 +316,13 @@ export async function upsertProfile(userId: string, input: UpdateProfileInput): 
          date_of_birth = COALESCE(users.date_of_birth, $9),
          banner_theme = CASE WHEN $10::text IS NULL THEN users.banner_theme ELSE NULLIF($10, '') END,
          status_message = CASE WHEN $11::text IS NULL THEN users.status_message ELSE NULLIF($11, '') END,
+         -- Improvements round 2 (IDN-I05): a new status brings its own clear
+         -- time (none = it stays); saving other fields leaves it alone.
+         status_expires_at = CASE WHEN $11::text IS NULL THEN users.status_expires_at
+                                  WHEN NULLIF($11, '') IS NULL THEN NULL
+                                  ELSE $12::timestamptz END,
          updated_at = now()
-       RETURNING user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private, banner_theme, status_message`,
+       RETURNING user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private, banner_theme, status_message, status_expires_at`,
       [
         userId,
         input.displayName ?? null,
@@ -308,6 +335,7 @@ export async function upsertProfile(userId: string, input: UpdateProfileInput): 
         input.dateOfBirth ?? null,
         input.bannerTheme ?? null,
         input.statusMessage === undefined ? null : input.statusMessage.trim(),
+        input.statusExpiresAt ?? null,
       ],
     );
     return { outcome: "updated", profile: mapProfile(result.rows[0]) };
@@ -671,7 +699,7 @@ function mapFollowListRow(row: FollowListDbRow): UserProfile {
 export async function listFollowers(userId: string, options: { limit?: number; offset?: number } = {}): Promise<UserProfile[]> {
   const { limit, offset } = clampPagination(options);
   const result = await pool.query<FollowListDbRow>(
-    `SELECT f.follower_id AS user_id, u.display_name, u.username, u.bio, u.avatar_url, u.cover_url, u.location, u.links, u.created_at, u.updated_at, u.is_private, u.banner_theme, u.status_message
+    `SELECT f.follower_id AS user_id, u.display_name, u.username, u.bio, u.avatar_url, u.cover_url, u.location, u.links, u.created_at, u.updated_at, u.is_private, u.banner_theme, u.status_message, u.status_expires_at
      FROM follows f
      LEFT JOIN users u ON u.user_id = f.follower_id
      WHERE f.followee_id = $1
@@ -686,7 +714,7 @@ export async function listFollowers(userId: string, options: { limit?: number; o
 export async function listFollowing(userId: string, options: { limit?: number; offset?: number } = {}): Promise<UserProfile[]> {
   const { limit, offset } = clampPagination(options);
   const result = await pool.query<FollowListDbRow>(
-    `SELECT f.followee_id AS user_id, u.display_name, u.username, u.bio, u.avatar_url, u.cover_url, u.location, u.links, u.created_at, u.updated_at, u.is_private, u.banner_theme, u.status_message
+    `SELECT f.followee_id AS user_id, u.display_name, u.username, u.bio, u.avatar_url, u.cover_url, u.location, u.links, u.created_at, u.updated_at, u.is_private, u.banner_theme, u.status_message, u.status_expires_at
      FROM follows f
      LEFT JOIN users u ON u.user_id = f.followee_id
      WHERE f.follower_id = $1

@@ -223,41 +223,77 @@ export async function searchContent(viewerUserId: string, query: string, options
 // Suggested creators
 // -----------------------------------------------------------------------------
 
+/**
+ * Improvements round 2 (IDN-I14): why someone is suggested.
+ *  - followed_by: someone you follow follows them (reasonName is that
+ *    person's name, mutualCount how many of the people you follow do)
+ *  - same_city: their profile city matches yours (only for public profiles,
+ *    so a private account's city is never hinted at)
+ *  - popular: neither of the above; ordered by follower count
+ */
+export type SuggestionReason = "followed_by" | "same_city" | "popular";
+
 export interface SuggestedCreator extends UserProfile {
   followerCount: number;
+  reason: SuggestionReason;
+  reasonName: string | null;
+  mutualCount: number;
 }
 
 interface SuggestedCreatorDbRow extends UserDbRow {
   follower_count: string;
+  mutual_count: string;
+  mutual_name: string | null;
+  same_city: boolean;
 }
 
 const DEFAULT_SUGGESTED_LIMIT = 20;
 const MAX_SUGGESTED_LIMIT = 20;
 
 /**
- * "Popular accounts you don't follow yet" — an intentionally simple
- * heuristic (real follower count, descending), NOT a real recommendation
- * engine (no interest/affinity/mutual-connection scoring). That's out of
- * scope for this pass; this exists to make main-app's Discover screen show
- * something real instead of a hardcoded mock list. Excludes the caller
- * themselves and anyone already followed. Capped at 20 — a fixed
- * discovery shelf, not a paginated feed, so there's no `offset` param.
+ * "People you may know": accounts you don't follow yet, best reason first
+ * (followed by people you follow, then same city, then popular), and
+ * within each reason by follower count. Excludes the caller, anyone
+ * already followed and anyone blocked either way. Capped at 20: a fixed
+ * shelf, not a paginated feed.
  */
 export async function getSuggestedCreators(callerUserId: string, options: { limit?: number } = {}): Promise<SuggestedCreator[]> {
   const limit = Math.min(Math.max(options.limit ?? DEFAULT_SUGGESTED_LIMIT, 1), MAX_SUGGESTED_LIMIT);
 
   const result = await pool.query<SuggestedCreatorDbRow>(
-    `SELECT u.user_id, u.display_name, u.username, u.bio, u.avatar_url, u.cover_url, u.location, u.links, u.created_at, u.updated_at, u.is_private,
-            COUNT(f2.follower_id) AS follower_count
-     FROM users u
-     LEFT JOIN follows f2 ON f2.followee_id = u.user_id
-     WHERE u.user_id <> $1
-       AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followee_id = u.user_id)
-       AND ${NOT_BLOCKED_WITH_VIEWER}
-     GROUP BY u.user_id
-     ORDER BY follower_count DESC, u.created_at DESC
+    `SELECT * FROM (
+       SELECT u.user_id, u.display_name, u.username, u.bio, u.avatar_url, u.cover_url, u.location, u.links, u.created_at, u.updated_at, u.is_private,
+              (SELECT COUNT(*) FROM follows f2 WHERE f2.followee_id = u.user_id) AS follower_count,
+              (SELECT COUNT(*) FROM follows mf
+                 JOIN follows mine ON mine.follower_id = $1 AND mine.followee_id = mf.follower_id
+                WHERE mf.followee_id = u.user_id) AS mutual_count,
+              (SELECT COALESCE(NULLIF(mu.display_name, ''), mu.username) FROM follows mf
+                 JOIN follows mine ON mine.follower_id = $1 AND mine.followee_id = mf.follower_id
+                 JOIN users mu ON mu.user_id = mf.follower_id
+                WHERE mf.followee_id = u.user_id
+                ORDER BY mf.created_at DESC LIMIT 1) AS mutual_name,
+              (NOT u.is_private
+                 AND NULLIF(lower(trim(u.location)), '') IS NOT NULL
+                 AND lower(trim(u.location)) = (SELECT NULLIF(lower(trim(me.location)), '') FROM users me WHERE me.user_id = $1)) AS same_city
+       FROM users u
+       WHERE u.user_id <> $1
+         AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followee_id = u.user_id)
+         AND ${NOT_BLOCKED_WITH_VIEWER}
+     ) s
+     ORDER BY CASE WHEN s.mutual_count > 0 THEN 0 WHEN s.same_city THEN 1 ELSE 2 END,
+              s.mutual_count DESC, s.follower_count DESC, s.created_at DESC
      LIMIT $2`,
     [callerUserId, limit],
   );
-  return result.rows.map((row) => ({ ...mapProfileRowForViewer(row, callerUserId), followerCount: Number(row.follower_count) }));
+  return result.rows.map((row) => {
+    const mutualCount = Number(row.mutual_count);
+    const reason: SuggestionReason = mutualCount > 0 ? "followed_by" : row.same_city ? "same_city" : "popular";
+    return {
+      ...mapProfileRowForViewer(row, callerUserId),
+      followerCount: Number(row.follower_count),
+      reason,
+      reasonName: reason === "followed_by" ? row.mutual_name : null,
+      mutualCount,
+    };
+  });
 }
