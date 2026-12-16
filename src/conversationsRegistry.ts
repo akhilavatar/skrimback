@@ -56,7 +56,7 @@ import {
   respondToMessageRequest,
   checkConversationMembership,
 } from "./services/conversationsService.js";
-import { getConversationStreak } from "./services/conversationStreakService.js";
+import { getConversationStreak, listMyConversationStreaks } from "./services/conversationStreakService.js";
 import { conversationsRequestsTotal, messageRequestsRequestsTotal } from "./metrics/definitions.js";
 
 const conversationsReadLimiter = new TokenBucketRateLimiter("http-conversations-read");
@@ -84,6 +84,21 @@ function messageRequestsRateLimited(res: Response, action: string): void {
 // -----------------------------------------------------------------------------
 // GET /conversations
 // -----------------------------------------------------------------------------
+
+// Low CON-B07: the caller's live 1:1 streaks in one call, for the chat list.
+conversationsRouter.get("/conversations/streaks", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const callerUserId = req.authUser!.userId;
+  (async () => {
+    const allowed = await conversationsReadLimiter.consume(callerUserId, CONVERSATIONS_READ_RATE_LIMIT);
+    if (!allowed) {
+      conversationsRateLimited(res, "list_streaks");
+      return;
+    }
+    const streaks = await listMyConversationStreaks(callerUserId);
+    conversationsRequestsTotal.inc({ action: "list_streaks", outcome: "success" });
+    res.status(200).json({ success: true, streaks });
+  })().catch(next);
+});
 
 conversationsRouter.get("/conversations", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
   const callerUserId = req.authUser!.userId;

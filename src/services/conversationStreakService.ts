@@ -144,3 +144,29 @@ export async function getConversationStreak(conversationId: string): Promise<Con
     doneToday,
   };
 }
+
+/**
+ * Low CON-B07: the chat list showed streaks from a local cache, so a row could
+ * show no flame while the chat itself showed "🔥 1". This gives the list the
+ * same server numbers for every 1:1 chat the caller is in, in one query.
+ * Only live streaks (done today or at risk) are returned.
+ */
+export async function listMyConversationStreaks(userId: string): Promise<Record<string, { currentStreakDays: number; isAtRisk: boolean; doneToday: boolean }>> {
+  const result = await pool.query<{ conversation_id: string; current_streak_days: number; last_activity_date: string | null }>(
+    `SELECT s.conversation_id, s.current_streak_days, TO_CHAR(s.last_activity_date, 'YYYY-MM-DD') AS last_activity_date
+     FROM conversation_streaks s
+     JOIN conversation_members cm ON cm.conversation_id = s.conversation_id AND cm.user_id = $1
+     WHERE s.current_streak_days > 0`,
+    [userId],
+  );
+  const todayStr = utcDateString(new Date());
+  const yesterdayStr = utcDateString(new Date(Date.now() - 86_400_000));
+  const out: Record<string, { currentStreakDays: number; isAtRisk: boolean; doneToday: boolean }> = {};
+  for (const r of result.rows) {
+    const doneToday = r.last_activity_date === todayStr;
+    const isAtRisk = r.last_activity_date === yesterdayStr;
+    if (!doneToday && !isAtRisk) continue;
+    out[r.conversation_id] = { currentStreakDays: r.current_streak_days, isAtRisk, doneToday };
+  }
+  return out;
+}
