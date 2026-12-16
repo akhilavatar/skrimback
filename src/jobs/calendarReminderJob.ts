@@ -60,9 +60,20 @@ export async function runDailyReminderCheck(now: Date = new Date(), opts: { igno
   if (!opts.ignoreHour && calendarLocalHour(now) < config.calendarReminderHour) return { checked: 0, remindersFired: 0 };
   const today = calendarToday(now);
   const result = await pool.query<ReminderCandidateRow & { push_enabled: boolean }>(
+    // Low round 7/8 (CAL-B09): only rows whose day is today, or whose
+    // "N days before" lands today, come back from the database. Feb 29
+    // birthdays always come back so the JS check below can handle non-leap
+    // years the same way the rest of the calendar does.
     `SELECT id, owner_user_id, event_type, person_name, note, event_month, event_day, remind_days_before, push_enabled
        FROM calendar_events
-      WHERE reminder_muted = false`,
+      WHERE reminder_muted = false
+        AND (
+              (event_month = $2 AND event_day = $3)
+           OR (event_month = EXTRACT(MONTH FROM ($1::date + remind_days_before))::int
+               AND event_day = EXTRACT(DAY FROM ($1::date + remind_days_before))::int)
+           OR (event_month = 2 AND event_day = 29)
+        )`,
+    [today.toISOString().slice(0, 10), today.getUTCMonth() + 1, today.getUTCDate()],
   );
 
   let remindersFired = 0;
