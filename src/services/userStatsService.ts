@@ -499,7 +499,8 @@ export async function recordDailyActivity(userId: string): Promise<{ blazeRunDay
 
 export interface UserStatsSummary {
   pulseScore: number;
-  rank: number;
+  /** Null until the person has some Pulse (Low TRM-B18): with 0 Pulse everyone ties, so a number like #3 would mislead. */
+  rank: number | null;
   blazeRunDays: number;
   isAtRisk: boolean;
   badges: BadgeKey[];
@@ -540,10 +541,13 @@ export async function getUserStatsSummary(userId: string): Promise<UserStatsSumm
   const totalRatings = row ? Number(row.vibe_rating_count) : 0;
   const averageRating = totalRatings > 0 ? Number(row!.vibe_rating_sum) / totalRatings : null;
 
-  const rankResult = await pool.query<{ higher_count: string }>(`SELECT COUNT(*)::bigint AS higher_count FROM user_stats WHERE pulse_score > $1`, [
-    pulseScore,
-  ]);
-  const rank = Number(rankResult.rows[0]?.higher_count ?? 0) + 1;
+  let rank: number | null = null;
+  if (pulseScore > 0) {
+    const rankResult = await pool.query<{ higher_count: string }>(`SELECT COUNT(*)::bigint AS higher_count FROM user_stats WHERE pulse_score > $1`, [
+      pulseScore,
+    ]);
+    rank = Number(rankResult.rows[0]?.higher_count ?? 0) + 1;
+  }
 
   const todayStr = utcDateString(new Date());
   const yesterdayStr = utcDateString(new Date(Date.now() - 86_400_000));
