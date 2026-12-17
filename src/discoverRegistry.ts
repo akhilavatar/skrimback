@@ -28,10 +28,10 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logWarn } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { discoverSearchQuerySchema, suggestedCreatorsQuerySchema, discoverHomeQuerySchema } from "./validators/discoverSchemas.js";
+import { discoverSearchQuerySchema, suggestedCreatorsQuerySchema, discoverHomeQuerySchema, trendingHashtagsQuerySchema } from "./validators/discoverSchemas.js";
 import { listVibes } from "./services/vibesService.js";
 import { listPulsePosts } from "./services/pulsePostsService.js";
-import { searchUsers, searchContent, getSuggestedCreators } from "./services/discoverService.js";
+import { searchUsers, searchContent, getSuggestedCreators, getTrendingHashtags } from "./services/discoverService.js";
 import { discoverRequestsTotal } from "./metrics/definitions.js";
 
 const searchLimiter = new TokenBucketRateLimiter("http-discover-search");
@@ -40,10 +40,12 @@ const SEARCH_RATE_LIMIT = config.discoverRateLimits.search;
 const SUGGESTED_CREATORS_RATE_LIMIT = config.discoverRateLimits.suggestedCreators;
 const homeLimiter = new TokenBucketRateLimiter("http-discover-home");
 const HOME_RATE_LIMIT = config.discoverRateLimits.home;
+const hashtagsLimiter = new TokenBucketRateLimiter("http-discover-hashtags");
+const HASHTAGS_RATE_LIMIT = config.discoverRateLimits.hashtags;
 
 const discoverRouter = Router();
 
-function rateLimited(res: Response, action: "search" | "suggested_creators" | "home"): void {
+function rateLimited(res: Response, action: "search" | "suggested_creators" | "home" | "hashtags"): void {
   discoverRequestsTotal.inc({ action, outcome: "rate_limited" });
   res.status(429).json({ success: false, error: "Too many requests. Try again later." });
 }
@@ -81,7 +83,7 @@ discoverRouter.get(
   (req: Request, res: Response, next: NextFunction) => {
     const queryParsed = suggestedCreatorsQuerySchema.safeParse(req.query);
     if (!queryParsed.success) {
-      sendValidationError(res, "Invalid limit");
+      sendValidationError(res, queryParsed.error.issues[0]?.message ?? "Invalid query");
       return;
     }
     const callerUserId = req.authUser!.userId;
@@ -94,7 +96,11 @@ discoverRouter.get(
         return;
       }
 
-      const creators = await getSuggestedCreators(callerUserId, { limit: queryParsed.data.limit });
+      const creators = await getSuggestedCreators(callerUserId, {
+        limit: queryParsed.data.limit,
+        filter: queryParsed.data.filter,
+        lang: queryParsed.data.lang,
+      });
       discoverRequestsTotal.inc({ action: "suggested_creators", outcome: "success" });
       res.status(200).json({ success: true, creators });
     })().catch(next);
@@ -132,6 +138,31 @@ discoverRouter.get("/discover/home", requireJwtAuth, (req: Request, res: Respons
     discoverRequestsTotal.inc({ action: "home", outcome: "success" });
     res.setHeader("Cache-Control", "private, max-age=60, stale-while-revalidate=300");
     res.status(200).json({ success: true, creators, trending, latest, posts, generatedAt: new Date().toISOString() });
+  })().catch(next);
+});
+
+// Improvements round 7 (DIS-I09): trending hashtags counted on the server
+// from the last 24 hours of Pulses and Vibes, refreshed every 5 minutes
+// (the app used to count tags in the newest 100 posts itself).
+discoverRouter.get("/discover/hashtags", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const queryParsed = trendingHashtagsQuerySchema.safeParse(req.query);
+  if (!queryParsed.success) {
+    sendValidationError(res, "Invalid limit");
+    return;
+  }
+  const callerUserId = req.authUser!.userId;
+
+  (async () => {
+    const allowed = await hashtagsLimiter.consume(callerUserId, HASHTAGS_RATE_LIMIT);
+    if (!allowed) {
+      logWarn("Discover hashtags rate limited", { callerUserId });
+      rateLimited(res, "hashtags");
+      return;
+    }
+    const { hashtags, generatedAt } = await getTrendingHashtags({ limit: queryParsed.data.limit });
+    discoverRequestsTotal.inc({ action: "hashtags", outcome: "success" });
+    res.setHeader("Cache-Control", "private, max-age=300");
+    res.status(200).json({ success: true, hashtags, generatedAt });
   })().catch(next);
 });
 

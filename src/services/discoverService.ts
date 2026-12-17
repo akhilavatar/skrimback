@@ -257,8 +257,31 @@ const MAX_SUGGESTED_LIMIT = 20;
  * already followed and anyone blocked either way. Capped at 20: a fixed
  * shelf, not a paginated feed.
  */
-export async function getSuggestedCreators(callerUserId: string, options: { limit?: number } = {}): Promise<SuggestedCreator[]> {
+export type SuggestedCreatorFilter = "near" | "language" | "new";
+
+export async function getSuggestedCreators(
+  callerUserId: string,
+  options: { limit?: number; filter?: SuggestedCreatorFilter; lang?: string } = {},
+): Promise<SuggestedCreator[]> {
   const limit = Math.min(Math.max(options.limit ?? DEFAULT_SUGGESTED_LIMIT, 1), MAX_SUGGESTED_LIMIT);
+  const params: unknown[] = [callerUserId, limit];
+  // Improvements round 7 (DIS-I08): the Top Creators chips.
+  let extra = "";
+  if (options.filter === "near") {
+    // Same city as you (first part of the profile location, like Orbit).
+    // Public profiles only, so a private account's city is never hinted at.
+    const me = await pool.query<{ location: string | null }>(`SELECT location FROM users WHERE user_id = $1`, [callerUserId]);
+    const city = (me.rows[0]?.location || "").split(",")[0].trim().toLowerCase();
+    if (!city) return [];
+    params.push(city);
+    extra = ` AND NOT u.is_private AND lower(trim(split_part(coalesce(u.location, ''), ',', 1))) = $${params.length}`;
+  } else if (options.filter === "language") {
+    if (!options.lang) return [];
+    params.push(options.lang.toLowerCase());
+    extra = ` AND EXISTS (SELECT 1 FROM vibes lv WHERE lv.author_user_id = u.user_id AND lower(lv.creator_language) = $${params.length})`;
+  } else if (options.filter === "new") {
+    extra = ` AND u.created_at > now() - interval '7 days'`;
+  }
 
   const result = await pool.query<SuggestedCreatorDbRow>(
     `SELECT * FROM (
@@ -278,12 +301,12 @@ export async function getSuggestedCreators(callerUserId: string, options: { limi
        FROM users u
        WHERE u.user_id <> $1
          AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followee_id = u.user_id)
-         AND ${NOT_BLOCKED_WITH_VIEWER}
+         AND ${NOT_BLOCKED_WITH_VIEWER}${extra}
      ) s
      ORDER BY CASE WHEN s.mutual_count > 0 THEN 0 WHEN s.same_city THEN 1 ELSE 2 END,
               s.mutual_count DESC, s.follower_count DESC, s.created_at DESC
      LIMIT $2`,
-    [callerUserId, limit],
+    params,
   );
   return result.rows.map((row) => {
     const mutualCount = Number(row.mutual_count);
@@ -296,4 +319,91 @@ export async function getSuggestedCreators(callerUserId: string, options: { limi
       mutualCount,
     };
   });
+}
+
+// -----------------------------------------------------------------------------
+// Improvements round 7 (DIS-I09): trending hashtags
+// -----------------------------------------------------------------------------
+
+export interface TrendingHashtag {
+  /** As first written, with the "#", e.g. "#Diwali". */
+  tag: string;
+  /** How many Pulses and Vibes used it in the last 24 hours. */
+  posts: number;
+}
+
+const HASHTAG_WINDOW_SQL = "interval '24 hours'";
+const HASHTAG_CACHE_MS = 5 * 60 * 1000;
+const HASHTAG_SCAN_LIMIT = 5000;
+const HASHTAG_KEEP = 50;
+const TAG_RE = /#([\p{L}\p{M}\p{N}_]{2,50})/gu;
+
+let hashtagCache: { at: number; tags: TrendingHashtag[] } | null = null;
+let hashtagInFlight: Promise<TrendingHashtag[]> | null = null;
+
+/** Counts each tag once per post (pure, for tests). Most used first, then A to Z. */
+export function countHashtags(captions: Array<string | null | undefined>): TrendingHashtag[] {
+  const counts = new Map<string, TrendingHashtag>();
+  for (const caption of captions) {
+    if (!caption) continue;
+    const seen = new Set<string>();
+    for (const m of caption.matchAll(TAG_RE)) {
+      const key = m[1].toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const cur = counts.get(key);
+      if (cur) cur.posts += 1;
+      else counts.set(key, { tag: `#${m[1]}`, posts: 1 });
+    }
+  }
+  return [...counts.values()].sort((a, b) => b.posts - a.posts || a.tag.toLowerCase().localeCompare(b.tag.toLowerCase()));
+}
+
+/**
+ * The same list for everyone, so it only counts what anyone could see:
+ * Pulses and Vibes from public accounts, already live (not scheduled or a
+ * sealed Time Capsule), from the last 24 hours. Worked out at most once
+ * every 5 minutes per server.
+ */
+async function computeTrendingHashtags(): Promise<TrendingHashtag[]> {
+  const [posts, vibes] = await Promise.all([
+    pool.query<{ caption: string | null }>(
+      `SELECT p.caption FROM pulse_posts p JOIN users u ON u.user_id = p.author_user_id
+        WHERE NOT u.is_private AND p.caption LIKE '%#%'
+          AND p.created_at > now() - ${HASHTAG_WINDOW_SQL} AND p.created_at <= now()
+          AND (p.unlock_at IS NULL OR p.unlock_at <= now())
+        ORDER BY p.created_at DESC LIMIT ${HASHTAG_SCAN_LIMIT}`,
+    ),
+    pool.query<{ caption: string | null }>(
+      `SELECT v.caption FROM vibes v JOIN users u ON u.user_id = v.author_user_id
+        WHERE NOT u.is_private AND v.caption LIKE '%#%' AND v.created_at > now() - ${HASHTAG_WINDOW_SQL}
+        ORDER BY v.created_at DESC LIMIT ${HASHTAG_SCAN_LIMIT}`,
+    ),
+  ]);
+  return countHashtags([...posts.rows, ...vibes.rows].map((r) => r.caption)).slice(0, HASHTAG_KEEP);
+}
+
+export async function getTrendingHashtags(options: { limit?: number; now?: number } = {}): Promise<{ hashtags: TrendingHashtag[]; generatedAt: string }> {
+  const limit = Math.min(Math.max(options.limit ?? 20, 1), HASHTAG_KEEP);
+  const now = options.now ?? Date.now();
+  if (!hashtagCache || now - hashtagCache.at >= HASHTAG_CACHE_MS) {
+    if (!hashtagInFlight) {
+      hashtagInFlight = computeTrendingHashtags()
+        .then((tags) => {
+          hashtagCache = { at: Date.now(), tags };
+          return tags;
+        })
+        .finally(() => {
+          hashtagInFlight = null;
+        });
+    }
+    await hashtagInFlight;
+  }
+  const cache = hashtagCache!;
+  return { hashtags: cache.tags.slice(0, limit), generatedAt: new Date(cache.at).toISOString() };
+}
+
+/** Tests only: forget the cached list. */
+export function resetTrendingHashtagsCache(): void {
+  hashtagCache = null;
 }
