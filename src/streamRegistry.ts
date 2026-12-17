@@ -306,16 +306,31 @@ async function listTrendingStreams(query: {
  * Round 12 (JRN-B53): the live list showed the raw room id as each card's
  * title when a stream had none. Each stream now carries its host's public
  * name so the app can show that instead.
+ *
+ * Improvement round 5 (CALL-I04): richer live cards also need the host's
+ * photo and how many people are watching right now (0 for streams that
+ * aren't live yet).
  */
-async function attachHostNames(streams: StreamRow[]): Promise<Array<StreamRow & { host_name: string | null }>> {
+async function attachHostNames(
+  streams: StreamRow[],
+): Promise<Array<StreamRow & { host_name: string | null; host_avatar: string | null; viewer_count: number }>> {
   const hostIds = [...new Set(streams.map((s) => s.created_by))];
   if (hostIds.length === 0) return [];
-  const result = await pool.query<{ user_id: string; display_name: string | null; username: string | null }>(
-    `SELECT user_id, display_name, username FROM users WHERE user_id = ANY($1::text[])`,
+  const result = await pool.query<{ user_id: string; display_name: string | null; username: string | null; avatar_url: string | null }>(
+    `SELECT user_id, display_name, username, avatar_url FROM users WHERE user_id = ANY($1::text[])`,
     [hostIds],
   );
   const names = new Map(result.rows.map((r) => [r.user_id, r.display_name || r.username || null]));
-  return streams.map((s) => ({ ...s, host_name: names.get(s.created_by) ?? null }));
+  const avatars = new Map(result.rows.map((r) => [r.user_id, r.avatar_url || null]));
+  const counts = await Promise.all(
+    streams.map((s) => (s.status === "live" ? countRoleInRoom(s.room_id, "viewer").catch(() => 0) : Promise.resolve(0))),
+  );
+  return streams.map((s, i) => ({
+    ...s,
+    host_name: names.get(s.created_by) ?? null,
+    host_avatar: avatars.get(s.created_by) ?? null,
+    viewer_count: counts[i] ?? 0,
+  }));
 }
 
 async function inviteCoHost(roomId: string, userId: string): Promise<void> {
