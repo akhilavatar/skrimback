@@ -146,7 +146,8 @@ import { isChatMuted } from "./services/connectExtrasService.js";
 import { recordConversationActivity } from "./services/conversationStreakService.js";
 import { areBlockedEitherDirection } from "./services/privacyService.js";
 import { getGroupChat, getMember as getGroupMember } from "./services/groupChatService.js";
-import { isGroupMember, recordMentions } from "./services/groupsService.js";
+import { isGroupMember, recordMentions, groupSendRules } from "./services/groupsService.js";
+import { checkSlowMode } from "./redis/groupSlowMode.js";
 import {
   startPairing,
   approvePairing,
@@ -1585,6 +1586,24 @@ async function handleGroupEnvelopes(socket: WebSocket, message: GroupEnvelopesMe
     return;
   }
 
+  // Round 4 (CON-I34): admin-only groups and slow mode. Only new messages
+  // count; reactions, edits, read receipts and poll votes are "silent".
+  if (!message.silent) {
+    const rules = await groupSendRules(info.roomId, info.userId);
+    const isAdmin = rules.role === "owner" || rules.role === "admin";
+    if (rules.role && !isAdmin) {
+      if (rules.onlyAdminsSend) {
+        sendError(socket, "Only admins can send messages in this group.", "GROUP_ADMINS_ONLY");
+        return;
+      }
+      const wait = await checkSlowMode(info.roomId, info.userId, rules.slowModeSeconds);
+      if (wait > 0) {
+        sendError(socket, `Slow mode is on. You can send again in ${wait} second${wait === 1 ? "" : "s"}.`, "GROUP_SLOW_MODE");
+        return;
+      }
+    }
+  }
+
   const timestamp = new Date().toISOString();
 
   // Offline delivery: keep each copy for its device (current members only).
@@ -2841,14 +2860,19 @@ async function handleTyping(socket: WebSocket, message: TypingMessage, authUser:
   // nothing is sent. Otherwise only members who also show typing, and who
   // haven't blocked (or been blocked by) the sender, get the indicator.
   const memberIds = (await getRoomMemberIds(info.roomId)).filter((id) => id !== authUser.userId);
-  const allowed = await typingAllowedFor([authUser.userId, ...memberIds]);
+  // Improvements round 4 (CON-I19): in a 1:1 chat, the other person also
+  // sees "typing…" on their chat list when they aren't in the chat itself.
+  const pairPeer = info.roomId.startsWith("chat_") ? pairRoomPeer(info.roomId, authUser.userId) : null;
+  const inboxPeer = pairPeer && !memberIds.includes(pairPeer) ? pairPeer : null;
+  const everyone = inboxPeer ? [...memberIds, inboxPeer] : memberIds;
+  const allowed = await typingAllowedFor([authUser.userId, ...everyone]);
   if (allowed.get(authUser.userId) === false) return;
-  if (memberIds.length === 0) return;
+  if (everyone.length === 0) return;
   const blocked = new Set(
     (await pool.query<{ other: string }>(
       `SELECT CASE WHEN blocker_id = $1 THEN blocked_id ELSE blocker_id END AS other
          FROM blocked_users WHERE (blocker_id = $1 AND blocked_id = ANY($2)) OR (blocked_id = $1 AND blocker_id = ANY($2))`,
-      [authUser.userId, memberIds],
+      [authUser.userId, everyone],
     )).rows.map((r) => r.other),
   );
   const payload = { type: "typing-update", userId: authUser.userId, isTyping: message.isTyping, timestamp: new Date().toISOString() };
@@ -2858,6 +2882,9 @@ async function handleTyping(socket: WebSocket, message: TypingMessage, authUser:
     byUser.set(id, payload);
   }
   await relayToRoomMembers(info.roomId, byUser);
+  if (inboxPeer && allowed.get(inboxPeer) !== false && !blocked.has(inboxPeer)) {
+    await pushToUser(inboxPeer, { ...payload, type: "inbox-typing", roomId: info.roomId });
+  }
 }
 
 // -----------------------------------------------------------------------------

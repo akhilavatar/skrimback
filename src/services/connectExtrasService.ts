@@ -107,17 +107,24 @@ async function groupRole(conversationId: string, userId: string): Promise<string
 const newToken = () => randomBytes(12).toString("base64url");
 
 /** Invite link settings (CON-B103). A link is created only when an admin asks for one. */
-export interface InviteLinkView { token: string | null; enabled: boolean; expiresAt: string | null; maxUses: number | null; uses: number }
+export interface InviteLinkView { token: string | null; enabled: boolean; expiresAt: string | null; maxUses: number | null; uses: number; requireApproval: boolean; pendingRequests: number }
 type InviteOutcome = { outcome: "ok"; link: InviteLinkView } | { outcome: "not_found" } | { outcome: "forbidden" };
 
-function toLinkView(row: { token: string; enabled: boolean; expires_at: Date | null; max_uses: number | null; uses: number } | undefined): InviteLinkView {
-  if (!row) return { token: null, enabled: false, expiresAt: null, maxUses: null, uses: 0 };
-  return { token: row.token, enabled: row.enabled, expiresAt: row.expires_at ? new Date(row.expires_at).toISOString() : null, maxUses: row.max_uses, uses: row.uses };
+type LinkRow = { token: string; enabled: boolean; expires_at: Date | null; max_uses: number | null; uses: number; require_approval: boolean; pending: number };
+
+function toLinkView(row: LinkRow | undefined): InviteLinkView {
+  if (!row) return { token: null, enabled: false, expiresAt: null, maxUses: null, uses: 0, requireApproval: false, pendingRequests: 0 };
+  return { token: row.token, enabled: row.enabled, expiresAt: row.expires_at ? new Date(row.expires_at).toISOString() : null, maxUses: row.max_uses, uses: row.uses, requireApproval: !!row.require_approval, pendingRequests: Number(row.pending) || 0 };
 }
 
 async function readLink(conversationId: string) {
-  const r = await pool.query(`SELECT token, enabled, expires_at, max_uses, uses FROM group_invite_links WHERE conversation_id = $1`, [conversationId]);
-  return r.rows[0] as { token: string; enabled: boolean; expires_at: Date | null; max_uses: number | null; uses: number } | undefined;
+  const r = await pool.query(
+    `SELECT token, enabled, expires_at, max_uses, uses, require_approval,
+            (SELECT COUNT(*)::int FROM group_join_requests j WHERE j.conversation_id = l.conversation_id) AS pending
+       FROM group_invite_links l WHERE conversation_id = $1`,
+    [conversationId],
+  );
+  return r.rows[0] as LinkRow | undefined;
 }
 
 /** Reads the current link without creating one (admins only). */
@@ -142,7 +149,7 @@ export async function getInviteLink(conversationId: string, userId: string, rese
 export async function updateInviteLink(
   conversationId: string,
   userId: string,
-  patch: { enabled?: boolean; reset?: boolean; expiresInHours?: number | null; maxUses?: number | null; createIfMissing?: boolean },
+  patch: { enabled?: boolean; reset?: boolean; expiresInHours?: number | null; maxUses?: number | null; requireApproval?: boolean; createIfMissing?: boolean },
 ): Promise<InviteOutcome> {
   const role = await groupRole(conversationId, userId);
   if (!role) return { outcome: "not_found" };
@@ -151,10 +158,10 @@ export async function updateInviteLink(
   if (!existing) {
     if (!patch.createIfMissing && patch.enabled !== true) return { outcome: "ok", link: toLinkView(undefined) };
     await pool.query(
-      `INSERT INTO group_invite_links (conversation_id, token, created_by, enabled, expires_at, max_uses)
-       VALUES ($1, $2, $3, true, CASE WHEN $4::int IS NULL THEN NULL ELSE now() + make_interval(hours => $4::int) END, $5)
+      `INSERT INTO group_invite_links (conversation_id, token, created_by, enabled, expires_at, max_uses, require_approval)
+       VALUES ($1, $2, $3, true, CASE WHEN $4::int IS NULL THEN NULL ELSE now() + make_interval(hours => $4::int) END, $5, $6)
        ON CONFLICT (conversation_id) DO NOTHING`,
-      [conversationId, newToken(), userId, patch.expiresInHours ?? null, patch.maxUses ?? null],
+      [conversationId, newToken(), userId, patch.expiresInHours ?? null, patch.maxUses ?? null, patch.requireApproval ?? false],
     );
     return { outcome: "ok", link: toLinkView(await readLink(conversationId)) };
   }
@@ -166,21 +173,22 @@ export async function updateInviteLink(
        created_at = CASE WHEN $2 THEN now() ELSE created_at END,
        enabled = COALESCE($5, enabled),
        expires_at = CASE WHEN $6 THEN (CASE WHEN $7::int IS NULL THEN NULL ELSE now() + make_interval(hours => $7::int) END) ELSE expires_at END,
-       max_uses = CASE WHEN $8 THEN $9 ELSE max_uses END
+       max_uses = CASE WHEN $8 THEN $9 ELSE max_uses END,
+       require_approval = COALESCE($10, require_approval)
      WHERE conversation_id = $1`,
-    [conversationId, patch.reset === true, newToken(), userId, patch.enabled ?? null, patch.expiresInHours !== undefined, patch.expiresInHours ?? null, patch.maxUses !== undefined, patch.maxUses ?? null],
+    [conversationId, patch.reset === true, newToken(), userId, patch.enabled ?? null, patch.expiresInHours !== undefined, patch.expiresInHours ?? null, patch.maxUses !== undefined, patch.maxUses ?? null, patch.requireApproval ?? null],
   );
   return { outcome: "ok", link: toLinkView(await readLink(conversationId)) };
 }
 
-export interface InvitePreview { conversationId: string; name: string; avatarUrl: string | null; description: string | null; memberCount: number; alreadyMember: boolean }
+export interface InvitePreview { conversationId: string; name: string; avatarUrl: string | null; description: string | null; memberCount: number; alreadyMember: boolean; requiresApproval: boolean; requested: boolean }
 
-type InviteRow = { conversation_id: string; created_by: string; name: string | null; avatar_url: string | null; description: string | null; enabled: boolean; expires_at: Date | null; max_uses: number | null; uses: number };
+type InviteRow = { conversation_id: string; created_by: string; name: string | null; avatar_url: string | null; description: string | null; enabled: boolean; expires_at: Date | null; max_uses: number | null; uses: number; require_approval: boolean };
 
 /** A link that is on, not expired and not used up. */
 async function findInvite(token: string): Promise<InviteRow | undefined> {
   const r = await pool.query(
-    `SELECT l.conversation_id, l.created_by, l.enabled, l.expires_at, l.max_uses, l.uses, c.name, c.avatar_url, c.description FROM group_invite_links l
+    `SELECT l.conversation_id, l.created_by, l.enabled, l.expires_at, l.max_uses, l.uses, l.require_approval, c.name, c.avatar_url, c.description FROM group_invite_links l
      JOIN conversations c ON c.conversation_id = l.conversation_id WHERE l.token = $1`,
     [token],
   );
@@ -194,14 +202,19 @@ async function findInvite(token: string): Promise<InviteRow | undefined> {
 export async function previewInvite(token: string, userId: string): Promise<InvitePreview | undefined> {
   const inv = await findInvite(token);
   if (!inv) return undefined;
-  const [count, me] = await Promise.all([
+  const [count, me, asked] = await Promise.all([
     pool.query<{ c: string }>(`SELECT COUNT(*) AS c FROM conversation_members WHERE conversation_id = $1`, [inv.conversation_id]),
     pool.query(`SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2`, [inv.conversation_id, userId]),
+    pool.query(`SELECT 1 FROM group_join_requests WHERE conversation_id = $1 AND user_id = $2`, [inv.conversation_id, userId]),
   ]);
-  return { conversationId: inv.conversation_id, name: inv.name || "Group", avatarUrl: inv.avatar_url, description: inv.description ?? null, memberCount: Number(count.rows[0]!.c), alreadyMember: (me.rowCount ?? 0) > 0 };
+  return {
+    conversationId: inv.conversation_id, name: inv.name || "Group", avatarUrl: inv.avatar_url, description: inv.description ?? null,
+    memberCount: Number(count.rows[0]!.c), alreadyMember: (me.rowCount ?? 0) > 0,
+    requiresApproval: !!inv.require_approval, requested: (asked.rowCount ?? 0) > 0,
+  };
 }
 
-export async function joinByInvite(token: string, userId: string): Promise<{ outcome: "joined" | "already"; conversationId: string } | { outcome: "not_found" } | { outcome: "full" } | { outcome: "blocked" } | { outcome: "removed" }> {
+export async function joinByInvite(token: string, userId: string): Promise<{ outcome: "joined" | "already" | "requested"; conversationId: string } | { outcome: "not_found" } | { outcome: "full" } | { outcome: "blocked" } | { outcome: "removed" }> {
   const inv = await findInvite(token);
   if (!inv) return { outcome: "not_found" };
   const conversationId = inv.conversation_id;
@@ -211,6 +224,17 @@ export async function joinByInvite(token: string, userId: string): Promise<{ out
   if ((banned.rowCount ?? 0) > 0) return { outcome: "removed" };
   const members = (await pool.query<{ user_id: string }>(`SELECT user_id FROM conversation_members WHERE conversation_id = $1`, [conversationId])).rows.map((r) => r.user_id);
   if ((await blockedWithAny(members, [userId])).size > 0 || (await blockedWith(inv.created_by, [userId])).size > 0) return { outcome: "blocked" };
+
+  // Round 4 (CON-I32): this link needs an admin's yes. Keep the request; the
+  // link's use is counted when an admin approves it.
+  if (inv.require_approval) {
+    if (members.length >= MAX_GROUP_MEMBERS) return { outcome: "full" };
+    await pool.query(
+      `INSERT INTO group_join_requests (conversation_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+      [conversationId, userId],
+    );
+    return { outcome: "requested", conversationId };
+  }
 
   // Cap and use count are checked inside one transaction with the link row locked,
   // so two people joining at once can't push the group past its limits.
@@ -242,6 +266,64 @@ export async function joinByInvite(token: string, userId: string): Promise<{ out
   }
   await recordGroupEvents(conversationId, [{ kind: "added", actor: userId, target: userId, detail: { viaLink: true } }]);
   return { outcome: "joined", conversationId };
+}
+
+// ---- Join requests (round 4, CON-I32) -------------------------------------------
+
+export interface JoinRequestView { userId: string; displayName: string | null; username: string | null; avatarUrl: string | null; requestedAt: string }
+
+/** People waiting for an admin to approve them (admins only). */
+export async function listJoinRequests(conversationId: string, adminId: string): Promise<{ outcome: "ok"; requests: JoinRequestView[] } | { outcome: "not_found" } | { outcome: "forbidden" }> {
+  const role = await groupRole(conversationId, adminId);
+  if (!role) return { outcome: "not_found" };
+  if (role === "member") return { outcome: "forbidden" };
+  const r = await pool.query(
+    `SELECT j.user_id, j.created_at, u.display_name, u.username, u.avatar_url
+       FROM group_join_requests j LEFT JOIN users u ON u.user_id = j.user_id
+      WHERE j.conversation_id = $1 ORDER BY j.created_at LIMIT 200`,
+    [conversationId],
+  );
+  return {
+    outcome: "ok",
+    requests: r.rows.map((x: any) => ({ userId: x.user_id, displayName: x.display_name ?? null, username: x.username ?? null, avatarUrl: x.avatar_url ?? null, requestedAt: new Date(x.created_at).toISOString() })),
+  };
+}
+
+/** An admin says yes (adds them) or no (drops the request). */
+export async function decideJoinRequest(
+  conversationId: string, adminId: string, targetId: string, approve: boolean,
+): Promise<{ outcome: "approved" | "declined" } | { outcome: "not_found" } | { outcome: "forbidden" } | { outcome: "no_request" } | { outcome: "full" } | { outcome: "removed" }> {
+  const role = await groupRole(conversationId, adminId);
+  if (!role) return { outcome: "not_found" };
+  if (role === "member") return { outcome: "forbidden" };
+  if (!approve) {
+    const d = await pool.query(`DELETE FROM group_join_requests WHERE conversation_id = $1 AND user_id = $2`, [conversationId, targetId]);
+    return (d.rowCount ?? 0) > 0 ? { outcome: "declined" } : { outcome: "no_request" };
+  }
+  const banned = await pool.query(`SELECT 1 FROM group_bans WHERE conversation_id = $1 AND user_id = $2`, [conversationId, targetId]);
+  if ((banned.rowCount ?? 0) > 0) {
+    await pool.query(`DELETE FROM group_join_requests WHERE conversation_id = $1 AND user_id = $2`, [conversationId, targetId]);
+    return { outcome: "removed" };
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const req = await client.query(`DELETE FROM group_join_requests WHERE conversation_id = $1 AND user_id = $2 RETURNING 1`, [conversationId, targetId]);
+    if ((req.rowCount ?? 0) === 0) { await client.query("ROLLBACK"); return { outcome: "no_request" }; }
+    await client.query(`SELECT 1 FROM conversations WHERE conversation_id = $1 FOR UPDATE`, [conversationId]);
+    const count = await client.query<{ c: string }>(`SELECT COUNT(*) AS c FROM conversation_members WHERE conversation_id = $1`, [conversationId]);
+    if (Number(count.rows[0]!.c) >= MAX_GROUP_MEMBERS) { await client.query("ROLLBACK"); return { outcome: "full" }; }
+    const ins = await client.query(`INSERT INTO conversation_members (conversation_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING`, [conversationId, targetId]);
+    if ((ins.rowCount ?? 0) > 0) await client.query(`UPDATE group_invite_links SET uses = uses + 1 WHERE conversation_id = $1`, [conversationId]);
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+  await recordGroupEvents(conversationId, [{ kind: "added", actor: adminId, target: targetId, detail: { viaLink: true, approved: true } }]);
+  return { outcome: "approved" };
 }
 
 // ---- Vibe stories (24h) --------------------------------------------------------

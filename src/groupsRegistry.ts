@@ -19,7 +19,7 @@ import { z } from "zod";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
-import { createGroup, listMyGroups, getGroup, updateGroup, addMembers, removeMember, setRole, leaveGroup, listGroupEvents, deleteGroup, setPinnedAnnouncement, MAX_GROUP_MEMBERS, type GroupOutcome } from "./services/groupsService.js";
+import { createGroup, listMyGroups, getGroup, updateGroup, addMembers, removeMember, setRole, leaveGroup, listGroupEvents, deleteGroup, setPinnedAnnouncement, MAX_GROUP_MEMBERS, SLOW_MODE_CHOICES, type GroupOutcome } from "./services/groupsService.js";
 import { isAppMediaUrl } from "./services/mediaUrl.js";
 import { logAudit } from "./logger.js";
 
@@ -68,7 +68,12 @@ router.post("/groups", requireJwtAuth, wrap(async (req, res, me) => {
 router.get("/groups/:id", requireJwtAuth, wrap(async (req, res, me) => { send(res, await getGroup(String(req.params.id), me)); }, false));
 
 router.patch("/groups/:id", requireJwtAuth, wrap(async (req, res, me) => {
-  const b = z.object({ name: z.string().trim().min(1).max(80).optional(), avatarUrl: AVATAR.nullable().optional(), ...DETAILS }).safeParse(req.body);
+  const b = z.object({
+    name: z.string().trim().min(1).max(80).optional(), avatarUrl: AVATAR.nullable().optional(), ...DETAILS,
+    // Round 4 (CON-I34): admin-only sending and slow mode.
+    onlyAdminsSend: z.boolean().optional(),
+    slowModeSeconds: z.number().int().refine((n) => (SLOW_MODE_CHOICES as readonly number[]).includes(n), { message: "Pick a slow mode time from the list" }).optional(),
+  }).safeParse(req.body);
   if (!b.success) { sendValidationError(res, b.error.issues[0]?.message === "Photo must be uploaded through the app" ? b.error.issues[0].message : "Invalid update"); return; }
   const id = String(req.params.id);
   const out = await updateGroup(id, me, b.data);

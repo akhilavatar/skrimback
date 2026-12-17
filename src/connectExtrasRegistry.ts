@@ -11,7 +11,7 @@ import { isAppMediaUrl } from "./services/mediaUrl.js";
 import { logAudit } from "./logger.js";
 import {
   getOnlineStatus, getShowOnlineStatus, setShowOnlineStatus, setChatPrefs, getChatPrefs,
-  getInviteLink, readInviteLink, updateInviteLink, previewInvite, joinByInvite, createVibeStory, deleteMyVibeStory, listVibeStories,
+  getInviteLink, readInviteLink, updateInviteLink, previewInvite, joinByInvite, listJoinRequests, decideJoinRequest, createVibeStory, deleteMyVibeStory, listVibeStories,
   listCallBookmarks, saveCallBookmark, deleteCallBookmark,
 } from "./services/connectExtrasService.js";
 
@@ -101,6 +101,8 @@ const inviteSettingsSchema = z.object({
   reset: z.boolean().optional(),
   expiresInHours: z.number().int().min(1).max(24 * 30).nullable().optional(),
   maxUses: z.number().int().min(1).max(1000).nullable().optional(),
+  // Round 4 (CON-I32): an admin approves each person who uses the link.
+  requireApproval: z.boolean().optional(),
 });
 connectExtrasRouter.patch("/groups/:conversationId/invite-link", requireJwtAuth, route(true, async (req, res, userId) => {
   const p = conversationIdParamSchema.safeParse(req.params);
@@ -129,7 +131,39 @@ connectExtrasRouter.post("/group-invites/:token/join", requireJwtAuth, route(tru
   if (r.outcome === "blocked") { res.status(403).json({ success: false, error: "You can't join this group from this link. If you think that's a mistake, ask the person who shared it." }); return; }
   if (r.outcome === "removed") { res.status(403).json({ success: false, code: "REMOVED_FROM_GROUP", error: "An admin removed you from this group, so this link won't add you back." }); return; }
   if (r.outcome === "joined") logAudit("group_joined_by_link", { actorUserId: userId, conversationId: r.conversationId }, true);
+  if (r.outcome === "requested") {
+    logAudit("group_join_requested", { actorUserId: userId, conversationId: r.conversationId }, true);
+    res.status(202).json({ success: true, conversationId: r.conversationId, requested: true });
+    return;
+  }
   res.json({ success: true, conversationId: r.conversationId, alreadyMember: r.outcome === "already" });
+}));
+
+// Round 4 (CON-I32): admins see and answer join requests.
+connectExtrasRouter.get("/groups/:conversationId/join-requests", requireJwtAuth, route(false, async (req, res, userId) => {
+  const p = conversationIdParamSchema.safeParse(req.params);
+  if (!p.success) { sendValidationError(res, "Invalid conversationId"); return; }
+  const r = await listJoinRequests(p.data.conversationId, userId);
+  if (r.outcome === "not_found") { res.status(404).json({ success: false, error: "Group not found." }); return; }
+  if (r.outcome === "forbidden") { res.status(403).json({ success: false, error: "Only admins can see join requests." }); return; }
+  res.json({ success: true, requests: r.requests });
+}));
+const joinDecisionSchema = z.object({ approve: z.boolean() }).strict();
+connectExtrasRouter.post("/groups/:conversationId/join-requests/:userId", requireJwtAuth, route(true, async (req, res, userId) => {
+  const p = conversationIdParamSchema.safeParse(req.params);
+  if (!p.success) { sendValidationError(res, "Invalid conversationId"); return; }
+  const target = String(req.params.userId ?? "");
+  if (!USER_ID_RE.test(target)) { sendValidationError(res, "Invalid userId"); return; }
+  const b = joinDecisionSchema.safeParse(req.body ?? {});
+  if (!b.success) { sendValidationError(res, "approve must be true or false"); return; }
+  const r = await decideJoinRequest(p.data.conversationId, userId, target, b.data.approve);
+  if (r.outcome === "not_found") { res.status(404).json({ success: false, error: "Group not found." }); return; }
+  if (r.outcome === "forbidden") { res.status(403).json({ success: false, error: "Only admins can answer join requests." }); return; }
+  if (r.outcome === "no_request") { res.status(404).json({ success: false, error: "That request isn't waiting any more." }); return; }
+  if (r.outcome === "full") { res.status(409).json({ success: false, error: "This group is full." }); return; }
+  if (r.outcome === "removed") { res.status(409).json({ success: false, error: "An admin removed this person before. Add them from the members list instead." }); return; }
+  logAudit(r.outcome === "approved" ? "group_join_approved" : "group_join_declined", { actorUserId: userId, conversationId: p.data.conversationId, targetUserId: target }, true);
+  res.json({ success: true, outcome: r.outcome });
 }));
 
 // ---- Vibe stories ----
