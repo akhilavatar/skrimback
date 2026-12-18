@@ -34,6 +34,12 @@ export interface CalendarEvent {
   eventDay: number;
   note: string | null;
   remindDaysBefore: number;
+  /** Improvements round 10 (CAL-I05): extra "days before" reminders (e.g. [7, 1]). */
+  remindOffsets: number[];
+  /** "HH:MM" in timeZone; null = the server's usual reminder hour. */
+  remindTime: string | null;
+  /** The owner's IANA time zone; null = the server's calendar zone. */
+  timeZone: string | null;
   reminderMuted: boolean;
   pushEnabled: boolean;
   createdAt: string;
@@ -59,6 +65,9 @@ interface CalendarEventDbRow {
   event_day: number;
   note: string | null;
   remind_days_before: number;
+  remind_offsets: number[] | null;
+  remind_time: string | null;
+  time_zone: string | null;
   reminder_muted: boolean;
   push_enabled: boolean;
   created_at: string;
@@ -76,6 +85,9 @@ function mapEvent(row: CalendarEventDbRow): CalendarEvent {
     eventDay: row.event_day,
     note: row.note,
     remindDaysBefore: row.remind_days_before,
+    remindOffsets: Array.isArray(row.remind_offsets) ? row.remind_offsets : [],
+    remindTime: row.remind_time ?? null,
+    timeZone: row.time_zone ?? null,
     reminderMuted: row.reminder_muted,
     pushEnabled: row.push_enabled,
     createdAt: row.created_at,
@@ -169,6 +181,45 @@ export function calendarLocalHour(now: Date = new Date()): number {
   }
 }
 
+/** Improvements round 10 (CAL-I05): unique, sorted, 1..365, at most 5. */
+export function cleanOffsets(offsets: number[]): number[] {
+  return Array.from(new Set(offsets.filter((n) => Number.isInteger(n) && n > 0 && n <= 365))).sort((a, b) => b - a).slice(0, 5);
+}
+
+/** Is this a time zone the server knows? */
+export function isValidTimeZone(tz: string): boolean {
+  try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; }
+}
+
+/** Today's date (UTC midnight of the local day) in a given zone. */
+export function todayInZone(now: Date, timeZone: string | null): Date {
+  if (!timeZone) return calendarToday(now);
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+    return new Date(Date.UTC(get("year"), get("month") - 1, get("day")));
+  } catch {
+    return calendarToday(now);
+  }
+}
+
+/** Minutes past local midnight in a given zone (server calendar zone when null). */
+export function minutesInZone(now: Date, timeZone: string | null): number {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: timeZone || config.calendarTimezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+    return get("hour") * 60 + get("minute");
+  } catch {
+    return now.getUTCHours() * 60 + now.getUTCMinutes();
+  }
+}
+
+/** "HH:MM" to minutes; null when not a valid time. */
+export function parseRemindTime(t: string | null | undefined): number | null {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(t || "");
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
 export function computeDaysUntilNext(eventMonth: number, eventDay: number, referenceDate: Date = new Date()): number {
   const today = startOfUtcDay(referenceDate);
   const thisYear = safeUtcDateForYear(today.getUTCFullYear(), eventMonth, eventDay);
@@ -252,14 +303,18 @@ export interface CreateCalendarEventInput {
   eventDay: number;
   note?: string | null;
   remindDaysBefore: number;
+  remindOffsets?: number[];
+  remindTime?: string | null;
+  timeZone?: string | null;
   pushEnabled: boolean;
 }
 
 export async function createEvent(ownerUserId: string, input: CreateCalendarEventInput): Promise<AnnotatedCalendarEvent> {
   const result = await pool.query<CalendarEventDbRow>(
     `INSERT INTO calendar_events
-       (owner_user_id, event_type, person_name, linked_user_id, event_month, event_day, note, remind_days_before, push_enabled)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       (owner_user_id, event_type, person_name, linked_user_id, event_month, event_day, note, remind_days_before, push_enabled,
+        remind_offsets, remind_time, time_zone)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      RETURNING *`,
     [
       ownerUserId,
@@ -271,6 +326,9 @@ export async function createEvent(ownerUserId: string, input: CreateCalendarEven
       input.note ?? null,
       input.remindDaysBefore,
       input.pushEnabled,
+      cleanOffsets(input.remindOffsets ?? []),
+      input.remindTime ?? null,
+      input.timeZone ?? null,
     ],
   );
   return annotateOne(mapEvent(result.rows[0]));
@@ -291,6 +349,9 @@ export interface UpdateCalendarEventInput {
   eventDay?: number;
   note?: string | null;
   remindDaysBefore?: number;
+  remindOffsets?: number[];
+  remindTime?: string | null;
+  timeZone?: string | null;
   reminderMuted?: boolean;
   pushEnabled?: boolean;
 }
@@ -337,7 +398,8 @@ export async function updateEvent(
   const result = await pool.query<CalendarEventDbRow>(
     `UPDATE calendar_events SET
        event_type = $1, person_name = $2, linked_user_id = $3, event_month = $4, event_day = $5,
-       note = $6, remind_days_before = $7, reminder_muted = $8, push_enabled = $9, updated_at = now()
+       note = $6, remind_days_before = $7, reminder_muted = $8, push_enabled = $9,
+       remind_offsets = $12, remind_time = $13, time_zone = $14, updated_at = now()
      WHERE id = $10 AND owner_user_id = $11
      RETURNING *`,
     [
@@ -352,6 +414,9 @@ export async function updateEvent(
       merged.pushEnabled,
       eventId,
       ownerUserId,
+      cleanOffsets(merged.remindOffsets),
+      merged.remindTime,
+      merged.timeZone,
     ],
   );
   return { outcome: "updated", event: await annotateOne(mapEvent(result.rows[0])) };
@@ -366,4 +431,50 @@ export type DeleteCalendarEventOutcome = { outcome: "deleted" } | { outcome: "no
 export async function deleteEvent(ownerUserId: string, eventId: string): Promise<DeleteCalendarEventOutcome> {
   const result = await pool.query(`DELETE FROM calendar_events WHERE id = $1 AND owner_user_id = $2`, [eventId, ownerUserId]);
   return (result.rowCount ?? 0) > 0 ? { outcome: "deleted" } : { outcome: "not_found" };
+}
+
+// -----------------------------------------------------------------------------
+// Improvements round 10 (CAL-I07): birthdays of people you chat with.
+// Only people who turned on "Show my birthday" are ever listed, only the day
+// and month go out (never the year), adults only, and never across a block.
+// -----------------------------------------------------------------------------
+
+export async function getBirthdaySharing(userId: string): Promise<{ showBirthday: boolean; hasDateOfBirth: boolean }> {
+  const r = await pool.query<{ show_birthday: boolean; has_dob: boolean }>(
+    `SELECT show_birthday, date_of_birth IS NOT NULL AS has_dob FROM users WHERE user_id = $1`,
+    [userId],
+  );
+  const row = r.rows[0];
+  return { showBirthday: !!row?.show_birthday, hasDateOfBirth: !!row?.has_dob };
+}
+
+export async function setBirthdaySharing(userId: string, on: boolean): Promise<{ showBirthday: boolean; hasDateOfBirth: boolean }> {
+  await pool.query(`UPDATE users SET show_birthday = $2 WHERE user_id = $1`, [userId, on]);
+  return getBirthdaySharing(userId);
+}
+
+export interface BirthdaySuggestion extends LinkedProfile { month: number; day: number }
+
+export async function birthdaySuggestions(ownerUserId: string): Promise<BirthdaySuggestion[]> {
+  const r = await pool.query<{ user_id: string; username: string | null; display_name: string | null; avatar_url: string | null; m: number; d: number }>(
+    `SELECT DISTINCT u.user_id, u.username, u.display_name, u.avatar_url,
+            EXTRACT(MONTH FROM u.date_of_birth)::int AS m, EXTRACT(DAY FROM u.date_of_birth)::int AS d
+       FROM conversation_members a
+       JOIN conversations c ON c.conversation_id = a.conversation_id AND c.is_group = false
+       JOIN conversation_members b ON b.conversation_id = a.conversation_id AND b.user_id <> a.user_id
+       JOIN users u ON u.user_id = b.user_id
+      WHERE a.user_id = $1
+        AND u.show_birthday = true
+        AND u.date_of_birth IS NOT NULL
+        AND EXTRACT(YEAR FROM age(current_date, u.date_of_birth))::int >= 18
+        AND NOT EXISTS (SELECT 1 FROM blocked_users bl
+                         WHERE (bl.blocker_id = $1 AND bl.blocked_id = u.user_id) OR (bl.blocker_id = u.user_id AND bl.blocked_id = $1))
+        AND NOT EXISTS (SELECT 1 FROM calendar_events e
+                         WHERE e.owner_user_id = $1 AND e.linked_user_id = u.user_id AND e.event_type = 'birthday')
+      LIMIT 200`,
+    [ownerUserId],
+  );
+  return r.rows
+    .map((row) => ({ userId: row.user_id, username: row.username, displayName: row.display_name, avatarUrl: row.avatar_url, month: row.m, day: row.d }))
+    .sort((a, b) => computeDaysUntilNext(a.month, a.day, calendarToday()) - computeDaysUntilNext(b.month, b.day, calendarToday()));
 }

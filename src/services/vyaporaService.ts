@@ -26,7 +26,7 @@ import { moderateImage } from "./loveModeration.js";
 import { getCognitoVerificationStatus } from "./cognitoAdminService.js";
 import { logError, logAudit } from "../logger.js";
 import { findBannedWord, AUTO_HIDE_REPORTS } from "./vyaporaCatalog.js";
-import { validateListingTaxonomy, requireCategory, categoriesMatching, TaxonomyError, type ListingType } from "./vyaporaTaxonomy.js";
+import { validateListingTaxonomy, requireCategory, categoriesMatching, searchTerms, TaxonomyError, type ListingType } from "./vyaporaTaxonomy.js";
 import { canonicalState, canonicalDistrict, key as placeKey } from "./geoService.js";
 
 /** One spelling for every place: "andhrapradesh" → "Andhra Pradesh", "spsr nellore" → "Nellore". */
@@ -429,13 +429,19 @@ export async function searchListings(viewerId: string, s: SearchInput) {
     where.push(`l.status = 'active'`);
   }
   if (s.q) {
+    // Improvements round 10 (VYA-I08): Roman spellings ("tamatar") also
+    // search their English word, and the Hindi nukta is ignored in titles.
+    const terms = searchTerms(s.q);
+    const likes = terms.map((t) => p(`%${t.replace(/[%_\\]/g, (c) => `\\${c}`)}%`));
+    const titleNoNukta = `translate(l.title, U&'\\093C\\09BC\\0A3C\\0ABC\\0B3C', '')`;
+    const extra = likes.map((lk) => `${titleNoNukta} ILIKE ${lk} OR l.description ILIKE ${lk}`).join(" OR ");
     const like = p(`%${s.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`);
     // "టమాటా", "टमाटर" and "tomato" all find tomato listings: category / sub-category
     // names match in every language, not just the seller's own title.
     const m = await categoriesMatching(s.q);
     const byCat = m.categories.length ? ` OR l.category = ANY(${p(m.categories)})` : "";
     const bySub = m.subs.length ? ` OR l.subcategory = ANY(${p(m.subs)})` : "";
-    where.push(`(l.title ILIKE ${like} OR l.description ILIKE ${like} OR s.name ILIKE ${like} OR l.village ILIKE ${like} OR l.district ILIKE ${like}${byCat}${bySub})`);
+    where.push(`(l.title ILIKE ${like} OR l.description ILIKE ${like} OR s.name ILIKE ${like} OR l.village ILIKE ${like} OR l.district ILIKE ${like} OR ${extra}${byCat}${bySub})`);
   }
   if (s.category) where.push(`l.category = ${p(s.category)}`);
   if (s.subcategory) where.push(`l.subcategory = ${p(s.subcategory)}`);
@@ -603,7 +609,11 @@ export async function listRequirements(viewerId: string, f: { mine?: boolean; ca
   if (f.category) where.push(`r.category = ${p(f.category)}`);
   if (f.district) where.push(`${pk("r.district")} = ${p(placeParam(f.district, "district", f.state))}`);
   if (f.state) where.push(`${pk("r.state")} = ${p(placeParam(f.state, "state"))}`);
-  if (f.q) where.push(`r.title ILIKE ${p(`%${f.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`)}`);
+  if (f.q) {
+    // Improvements round 10 (VYA-I08): Roman spellings search their English word too.
+    const ors = [f.q, ...searchTerms(f.q)].map((t) => `translate(r.title, U&'\\093C\\09BC\\0A3C\\0ABC\\0B3C', '') ILIKE ${p(`%${t.replace(/[%_\\]/g, (c) => `\\${c}`)}%`)}`);
+    where.push(`(${ors.join(" OR ")})`);
+  }
   const r = await pool.query<ReqRow>(`SELECT r.* FROM vyapora_requirements r WHERE ${where.join(" AND ")} ORDER BY r.created_at DESC LIMIT ${Math.min(100, f.limit || 50)}`, params);
   const ids = r.rows.map((x) => x.id);
   const [counts, mine, users, shops] = await Promise.all([

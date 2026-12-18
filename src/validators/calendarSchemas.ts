@@ -7,7 +7,7 @@
 // -----------------------------------------------------------------------------
 
 import { z } from "zod";
-import { isValidMonthDay } from "../services/calendarService.js";
+import { isValidMonthDay, isValidTimeZone } from "../services/calendarService.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -23,6 +23,10 @@ const noteSchema = z.string().max(2000);
 const remindDaysBeforeSchema = z.number().int().min(0).max(365);
 /** No FK/existence check at this layer — see calendarService.ts's module doc comment for why linkedUserId deliberately has no hard requirement that the linked account already have a users row. */
 const linkedUserIdSchema = z.string().trim().min(1).max(128);
+/** Improvements round 10 (CAL-I05): extra reminders, a time and the owner's zone. */
+const remindOffsetsSchema = z.array(z.number().int().min(1).max(365)).max(5);
+const remindTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "remindTime must be HH:MM");
+const timeZoneSchema = z.string().trim().min(1).max(64).refine((tz) => isValidTimeZone(tz), "Unknown time zone");
 
 export const createCalendarEventSchema = z
   .object({
@@ -33,6 +37,9 @@ export const createCalendarEventSchema = z
     eventDay: z.number().int().min(1).max(31),
     note: noteSchema.optional(),
     remindDaysBefore: remindDaysBeforeSchema.default(3),
+    remindOffsets: remindOffsetsSchema.optional(),
+    remindTime: remindTimeSchema.nullable().optional(),
+    timeZone: timeZoneSchema.nullable().optional(),
     pushEnabled: z.boolean().default(true),
   })
   .refine((data) => isValidMonthDay(data.eventMonth, data.eventDay), {
@@ -68,6 +75,9 @@ export const updateCalendarEventSchema = z
     eventDay: z.number().int().min(1).max(31).optional(),
     note: noteSchema.nullable().optional(),
     remindDaysBefore: remindDaysBeforeSchema.optional(),
+    remindOffsets: remindOffsetsSchema.optional(),
+    remindTime: remindTimeSchema.nullable().optional(),
+    timeZone: timeZoneSchema.nullable().optional(),
     reminderMuted: z.boolean().optional(),
     pushEnabled: z.boolean().optional(),
   })
@@ -76,3 +86,5 @@ export const updateCalendarEventSchema = z
   });
 
 export type UpdateCalendarEventBody = z.infer<typeof updateCalendarEventSchema>;
+
+export const birthdaySharingSchema = z.object({ showBirthday: z.boolean() });

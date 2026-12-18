@@ -23,7 +23,7 @@
 // -----------------------------------------------------------------------------
 
 import { pool } from "../db/pool.js";
-import { computeDaysUntilNext, calendarToday, calendarLocalHour, type CalendarEventType } from "../services/calendarService.js";
+import { computeDaysUntilNext, calendarToday, todayInZone, minutesInZone, parseRemindTime, type CalendarEventType } from "../services/calendarService.js";
 import { createNotification } from "../services/notificationsService.js";
 import { logInfo, logError } from "../logger.js";
 import { config } from "../config.js";
@@ -37,6 +37,9 @@ interface ReminderCandidateRow {
   event_month: number;
   event_day: number;
   remind_days_before: number;
+  remind_offsets: number[] | null;
+  remind_time: string | null;
+  time_zone: string | null;
 }
 
 export interface DailyReminderCheckResult {
@@ -56,32 +59,55 @@ export interface DailyReminderCheckResult {
  * run that wins that insert sends it, so restarts, deploys and several
  * servers never send it twice.
  */
+// Improvements round 10 (CAL-I05): each event can have extra "days before"
+// reminders (remind_offsets), its own time (remind_time) and the owner's time
+// zone. A reminder goes out once the owner's local time reaches that time
+// (the usual hour when none is set), on the owner's local day.
 export async function runDailyReminderCheck(now: Date = new Date(), opts: { ignoreHour?: boolean } = {}): Promise<DailyReminderCheckResult> {
-  if (!opts.ignoreHour && calendarLocalHour(now) < config.calendarReminderHour) return { checked: 0, remindersFired: 0 };
+  // No early exit on the server's own hour any more: an owner in another
+  // zone may already be past their reminder time. The per-event check decides.
   const today = calendarToday(now);
   const result = await pool.query<ReminderCandidateRow & { push_enabled: boolean }>(
     // Low round 7/8 (CAL-B09): only rows whose day is today, or whose
     // "N days before" lands today, come back from the database. Feb 29
     // birthdays always come back so the JS check below can handle non-leap
     // years the same way the rest of the calendar does.
-    `SELECT id, owner_user_id, event_type, person_name, note, event_month, event_day, remind_days_before, push_enabled
+    // Rows whose day, or one of whose reminder days, falls within a day of
+    // the server's today (owners in other zones can be a day either side).
+    `SELECT id, owner_user_id, event_type, person_name, note, event_month, event_day, remind_days_before, push_enabled,
+            remind_offsets, remind_time, time_zone
        FROM calendar_events
       WHERE reminder_muted = false
         AND (
-              (event_month = $2 AND event_day = $3)
-           OR (event_month = EXTRACT(MONTH FROM ($1::date + remind_days_before))::int
-               AND event_day = EXTRACT(DAY FROM ($1::date + remind_days_before))::int)
+              EXISTS (
+                SELECT 1
+                  FROM unnest(remind_offsets || remind_days_before || 0) AS o(n),
+                       unnest(ARRAY[$1::date - 1, $1::date, $1::date + 1]) AS t(day)
+                 WHERE event_month = EXTRACT(MONTH FROM (t.day + o.n))::int
+                   AND event_day = EXTRACT(DAY FROM (t.day + o.n))::int
+              )
            OR (event_month = 2 AND event_day = 29)
         )`,
-    [today.toISOString().slice(0, 10), today.getUTCMonth() + 1, today.getUTCDate()],
+    [today.toISOString().slice(0, 10)],
   );
 
   let remindersFired = 0;
+  let checked = 0;
   for (const row of result.rows) {
-    const daysUntilNext = computeDaysUntilNext(row.event_month, row.event_day, today);
-    const kind = daysUntilNext === 0 ? "day" : daysUntilNext === row.remind_days_before ? "before" : null;
+    const ownerToday = todayInZone(now, row.time_zone);
+    const startAt = parseRemindTime(row.remind_time) ?? config.calendarReminderHour * 60;
+    if (!opts.ignoreHour && minutesInZone(now, row.time_zone) < startAt) continue;
+    checked += 1;
+    const daysUntilNext = computeDaysUntilNext(row.event_month, row.event_day, ownerToday);
+    const offsets = Array.isArray(row.remind_offsets) ? row.remind_offsets : [];
+    // "before" keeps its old name for the main reminder, so nothing already
+    // sent goes out twice; extra reminders are "before-<days>".
+    const kind = daysUntilNext === 0 ? "day"
+      : daysUntilNext === row.remind_days_before ? "before"
+      : offsets.includes(daysUntilNext) ? `before-${daysUntilNext}`
+      : null;
     if (!kind) continue;
-    const occurrence = new Date(today.getTime() + daysUntilNext * 86_400_000).toISOString().slice(0, 10);
+    const occurrence = new Date(ownerToday.getTime() + daysUntilNext * 86_400_000).toISOString().slice(0, 10);
     try {
       const claim = await pool.query(
         `INSERT INTO calendar_reminders_sent (event_id, occurrence_date, kind) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
@@ -121,8 +147,8 @@ export async function runDailyReminderCheck(now: Date = new Date(), opts: { igno
     }
   }
 
-  logInfo("Calendar reminder check complete", { checked: result.rows.length, remindersFired });
-  return { checked: result.rows.length, remindersFired };
+  logInfo("Calendar reminder check complete", { checked, remindersFired });
+  return { checked, remindersFired };
 }
 
 // -----------------------------------------------------------------------------
