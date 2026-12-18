@@ -8,6 +8,7 @@ import { getTestServer, type TestServerHandle } from "./helpers/testServer.js";
 import { signAccessToken } from "./helpers/testAuth.js";
 import { pool } from "../src/db/pool.js";
 import { __setModerationOverride } from "../src/services/loveModeration.js";
+import { listCommunities } from "../src/services/worldsService.js";
 
 describe("Part 98 — round 9 Orbit and Worlds", () => {
   let server: TestServerHandle;
@@ -41,6 +42,7 @@ describe("Part 98 — round 9 Orbit and Worlds", () => {
       "DELETE FROM notifications WHERE recipient_user_id LIKE 'part98-%'",
       "DELETE FROM conversations WHERE conversation_id LIKE '%part98-%'",
       "DELETE FROM content_reports WHERE reporter_user_id LIKE 'part98-%'",
+      "DELETE FROM world_voice_sessions WHERE world_id LIKE 'part98-%'",
       "DELETE FROM worlds WHERE world_id LIKE 'part98-%'",
     ]) await pool.query(q).catch(() => {});
   });
@@ -94,5 +96,20 @@ describe("Part 98 — round 9 Orbit and Worlds", () => {
     expect(row.rows[0]).toMatchObject({ content_type: "world_post", reported_user_id: arjun });
     expect((await report(out)).status).toBe(404);
     expect((await report(arjun)).status).toBe(400);
+  });
+
+  it("the World list says which Worlds have a voice room live", async () => {
+    const world = u("live");
+    await pool.query(`INSERT INTO worlds (world_id, name, owner_user_id) VALUES ($1, 'P98 live', $2)`, [world, arjun]);
+    await pool.query(`INSERT INTO world_members (world_id, user_id) VALUES ($1, $2)`, [world, arjun]);
+    const find = async () => (await listCommunities(eve)).find((w) => w.id === world);
+    expect((await find())?.voiceLive).toBe(false);
+    await pool.query(
+      `INSERT INTO world_voice_sessions (world_id, room_id, room_format, title, started_by_user_id, status) VALUES ($1, $2, 'campfire', 'Chat', $3, 'active')`,
+      [world, `room-${world}`, arjun],
+    );
+    expect((await find())?.voiceLive).toBe(true);
+    await pool.query(`UPDATE world_voice_sessions SET status = 'ended' WHERE world_id = $1`, [world]);
+    expect((await find())?.voiceLive).toBe(false);
   });
 });
