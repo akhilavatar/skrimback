@@ -28,5 +28,11 @@ export const suggestedCreatorsQuerySchema = z.object({
   limit: z.coerce.number().int().nonnegative().optional(),
 });
 
+/**
+ * Improvements round 3 (DIS-I01): GET /discover/home takes no query.
+ * Strict, so a stray parameter is a clear 400 rather than silently ignored.
+ */
+export const discoverHomeQuerySchema = z.object({}).strict();
+
 export type DiscoverSearchQuery = z.infer<typeof discoverSearchQuerySchema>;
 export type SuggestedCreatorsQuery = z.infer<typeof suggestedCreatorsQuerySchema>;
