@@ -202,6 +202,7 @@ export interface CommunityListItem {
   isOwner: boolean;
   owner: WorldOwnerPublic;
   createdAt: string;
+  voiceLive: boolean;
 }
 
 interface CommunityListDbRow extends WorldDbRow {
@@ -209,6 +210,7 @@ interface CommunityListDbRow extends WorldDbRow {
   is_member: boolean;
   my_role: string | null;
   is_pending: boolean;
+  voice_live: boolean;
   owner_username: string | null;
   owner_display_name: string | null;
   owner_avatar_url: string | null;
@@ -250,6 +252,7 @@ export async function listCommunities(callerUserId: string): Promise<CommunityLi
             EXISTS(SELECT 1 FROM world_members wm2 WHERE wm2.world_id = w.world_id AND wm2.user_id = $1) AS is_member,
             (SELECT wm4.role FROM world_members wm4 WHERE wm4.world_id = w.world_id AND wm4.user_id = $1) AS my_role,
             EXISTS(SELECT 1 FROM world_join_requests jr WHERE jr.world_id = w.world_id AND jr.requester_user_id = $1 AND jr.status = 'pending') AS is_pending,
+            EXISTS(SELECT 1 FROM world_voice_sessions vs WHERE vs.world_id = w.world_id AND vs.status = 'active') AS voice_live,
             ou.username AS owner_username, ou.display_name AS owner_display_name, ou.avatar_url AS owner_avatar_url
      FROM worlds w
      LEFT JOIN users ou ON ou.user_id = w.owner_user_id
@@ -281,6 +284,8 @@ export async function listCommunities(callerUserId: string): Promise<CommunityLi
     isOwner: row.owner_user_id === callerUserId,
     owner: { username: row.owner_username, displayName: row.owner_display_name, avatar: row.owner_avatar_url },
     createdAt: row.created_at,
+    // Improvements round 9 (WLD-I10): lets search show "Voice live" Worlds.
+    voiceLive: !!row.voice_live,
   }));
 }
 

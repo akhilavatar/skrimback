@@ -19,7 +19,7 @@
 import { pool } from "../db/pool.js";
 import type { ReactionContentType } from "../types/reaction.types.js";
 
-export type ReportContentType = ReactionContentType | "user" | "chat_message";
+export type ReportContentType = ReactionContentType | "user" | "chat_message" | "world_post";
 
 export type ContentReportReason = "spam" | "harassment" | "inappropriate" | "other";
 export type ContentReportStatus = "pending" | "reviewed" | "actioned" | "dismissed";
@@ -104,9 +104,27 @@ const CONTENT_TABLES: Record<string, string> = { pulse_post: "pulse_posts", spar
  * posted it.
  */
 export async function checkContentItemReport(reporterUserId: string, contentType: string, contentId: string): Promise<string> {
+  if (contentType === "world_post") return checkWorldPostReport(reporterUserId, contentId);
   const table = CONTENT_TABLES[contentType];
   if (!table) throw new ReportTargetNotFoundError();
   const r = await pool.query<{ author_user_id: string }>(`SELECT author_user_id FROM ${table} WHERE id = $1`, [contentId]);
+  if (!r.rows[0]) throw new ReportTargetNotFoundError();
+  if (r.rows[0].author_user_id === reporterUserId) throw new CannotReportSelfError();
+  return r.rows[0].author_user_id;
+}
+
+/**
+ * Improvements round 9 (WLD-I08): a World post can be reported only by a
+ * member of its World (others get 404, so posts in private Worlds can't be
+ * probed), and not by its author.
+ */
+async function checkWorldPostReport(reporterUserId: string, postId: string): Promise<string> {
+  const r = await pool.query<{ author_user_id: string }>(
+    `SELECT p.author_user_id FROM world_posts p
+       JOIN world_members m ON m.world_id = p.world_id AND m.user_id = $2
+      WHERE p.id = $1`,
+    [postId, reporterUserId],
+  );
   if (!r.rows[0]) throw new ReportTargetNotFoundError();
   if (r.rows[0].author_user_id === reporterUserId) throw new CannotReportSelfError();
   return r.rows[0].author_user_id;
