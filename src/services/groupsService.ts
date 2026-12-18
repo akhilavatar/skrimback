@@ -50,6 +50,10 @@ export interface GroupView {
   skipped?: SkippedMember[];
   /** Round 1 (CON-I28): the one announcement pinned for everyone (its message id only). */
   pinnedAnnouncement?: PinnedAnnouncement | null;
+  /** Round 4 (CON-I34): only owners and admins can send new messages. */
+  onlyAdminsSend?: boolean;
+  /** Round 4 (CON-I34): members wait this many seconds between messages (0 = off). */
+  slowModeSeconds?: number;
 }
 export interface PinnedAnnouncement { messageId: string; pinnedBy: string | null; pinnedByName: string | null; pinnedAt: string }
 
@@ -219,6 +223,7 @@ export async function getGroup(conversationId: string, callerId: string): Promis
   // Low round 3 (CON-B118): the original creator's name, even after they left.
   const c = await pool.query(
     `SELECT c.conversation_id, c.name, c.avatar_url, c.description, c.rules, c.visibility, c.created_by, c.created_at,
+            c.only_admins_send, c.slow_mode_seconds,
             COALESCE(u.display_name, u.username) AS created_by_name,
             c.pinned_announcement_id, c.pinned_announcement_by, c.pinned_announcement_at,
             COALESCE(pu.display_name, pu.username) AS pinned_by_name
@@ -250,6 +255,8 @@ export async function getGroup(conversationId: string, callerId: string): Promis
       memberCount: m.rows.length,
       myRole: role,
       members: m.rows.map((x) => ({ userId: x.user_id, role: x.role, joinedAt: iso(x.joined_at), displayName: x.display_name, username: x.username, avatarUrl: x.avatar_url })),
+      onlyAdminsSend: !!row.only_admins_send,
+      slowModeSeconds: Number(row.slow_mode_seconds) || 0,
       pinnedAnnouncement: row.pinned_announcement_id
         ? { messageId: row.pinned_announcement_id, pinnedBy: row.pinned_announcement_by ?? null, pinnedByName: row.pinned_by_name ?? null, pinnedAt: iso(row.pinned_announcement_at ?? row.created_at) }
         : null,
@@ -328,6 +335,9 @@ export async function listMyGroups(userId: string): Promise<GroupView[]> {
 }
 
 export interface GroupDetailsInput { description?: string | null; rules?: string | null; visibility?: GroupVisibility }
+/** Round 4 (CON-I34): who may send, and how often. Admin-only to change. */
+export interface GroupSendRulesInput { onlyAdminsSend?: boolean; slowModeSeconds?: number }
+export const SLOW_MODE_CHOICES = [0, 10, 30, 60, 300, 900, 3600] as const;
 const clean = (v: string | null | undefined, max: number) => (v === undefined ? undefined : v === null ? null : v.trim().slice(0, max) || null);
 
 export async function createGroup(creatorId: string, input: { name: string; memberIds: string[]; avatarUrl?: string } & GroupDetailsInput): Promise<GroupOutcome> {
@@ -375,7 +385,7 @@ export async function createGroup(creatorId: string, input: { name: string; memb
   return out;
 }
 
-export async function updateGroup(conversationId: string, callerId: string, patch: { name?: string; avatarUrl?: string | null } & GroupDetailsInput): Promise<GroupOutcome> {
+export async function updateGroup(conversationId: string, callerId: string, patch: { name?: string; avatarUrl?: string | null } & GroupDetailsInput & GroupSendRulesInput): Promise<GroupOutcome> {
   const role = await myRole(conversationId, callerId);
   if (!role) return { outcome: "not_found" };
   if (role === "member") return { outcome: "forbidden", reason: "Only admins can change the group." };
@@ -393,6 +403,15 @@ export async function updateGroup(conversationId: string, callerId: string, patc
          visibility = COALESCE($6, visibility)
        WHERE conversation_id = $1`,
       [conversationId, patch.description !== undefined, clean(patch.description, 500) ?? null, patch.rules !== undefined, clean(patch.rules, 2000) ?? null, patch.visibility ?? null],
+    );
+  }
+  if (patch.onlyAdminsSend !== undefined || patch.slowModeSeconds !== undefined) {
+    await pool.query(
+      `UPDATE conversations SET
+         only_admins_send = COALESCE($2, only_admins_send),
+         slow_mode_seconds = COALESCE($3, slow_mode_seconds)
+       WHERE conversation_id = $1`,
+      [conversationId, patch.onlyAdminsSend ?? null, patch.slowModeSeconds ?? null],
     );
   }
   const events: { kind: GroupEventKind; actor: string; detail?: Record<string, unknown> }[] = [];
@@ -524,6 +543,23 @@ export async function deleteGroup(conversationId: string, callerId: string): Pro
 }
 
 /** For the live-room rule: is this user a current member of this group? */
+/**
+ * Round 4 (CON-I34): may this person send a new (not silent) message in the
+ * group right now? Reactions, read receipts and poll votes are always allowed.
+ * Returns the rule and the caller's role; the slow-mode clock lives in Redis.
+ */
+export async function groupSendRules(conversationId: string, userId: string): Promise<{ role: GroupRole | null; onlyAdminsSend: boolean; slowModeSeconds: number }> {
+  const r = await pool.query<{ role: GroupRole; only_admins_send: boolean; slow_mode_seconds: number }>(
+    `SELECT m.role, c.only_admins_send, c.slow_mode_seconds
+       FROM conversation_members m JOIN conversations c ON c.conversation_id = m.conversation_id
+      WHERE m.conversation_id = $1 AND m.user_id = $2`,
+    [conversationId, userId],
+  );
+  const row = r.rows[0];
+  if (!row) return { role: null, onlyAdminsSend: false, slowModeSeconds: 0 };
+  return { role: row.role, onlyAdminsSend: !!row.only_admins_send, slowModeSeconds: Number(row.slow_mode_seconds) || 0 };
+}
+
 export async function isGroupMember(conversationId: string, userId: string): Promise<boolean> {
   return (await myRole(conversationId, userId)) !== null;
 }
