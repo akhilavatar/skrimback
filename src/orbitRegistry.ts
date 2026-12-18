@@ -148,6 +148,7 @@ import {
   resolvePublicId,
   getPreferences,
   updatePreferencesOnly,
+  stopPresence,
 } from "./services/orbitService.js";
 import { orbitRequestsTotal } from "./metrics/definitions.js";
 
@@ -269,6 +270,17 @@ orbitRouter.post("/presence/orbit/update", requireJwtAuth, (req: Request, res: R
     logAudit("orbit_presence_updated", { actorUserId: userId, mood: parsed.data.mood, duration: parsed.data.duration }, true);
     orbitRequestsTotal.inc({ action: "presence_update", outcome: "success" });
     res.status(200).json({ success: true, presence: result.presence });
+  })().catch(next);
+});
+
+// Improvements round 8 (SET-I08): "Stop sharing location" ends your Orbit
+// presence now. Safe to call when nothing is live.
+orbitRouter.post("/presence/orbit/stop", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  (async () => {
+    const stopped = await stopPresence(userId);
+    logAudit("orbit_presence_stopped", { actorUserId: userId, stopped }, true);
+    res.status(200).json({ success: true, stopped });
   })().catch(next);
 });
 

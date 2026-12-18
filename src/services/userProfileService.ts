@@ -43,6 +43,10 @@ export interface UserProfile {
   isPrivate: boolean;
   /** Banner theme id shown behind your profile header (null = cover photo / default gradient). */
   bannerTheme: string | null;
+  /** Improvements round 8 (IDN-I11): accent colour id for the profile (null = default). */
+  profileAccent?: string | null;
+  /** Improvements round 8 (IDN-I11): avatar frame id (null = none). */
+  avatarFrame?: string | null;
   /** Short "away" status shown on your profile (null = none). */
   statusMessage: string | null;
   /** When the status clears itself (null = it stays until changed). */
@@ -62,6 +66,8 @@ interface UserDbRow {
   updated_at: string;
   is_private: boolean;
   banner_theme?: string | null;
+  profile_accent?: string | null;
+  avatar_frame?: string | null;
   status_message?: string | null;
   status_expires_at?: string | Date | null;
 }
@@ -96,6 +102,8 @@ function mapProfile(row: UserDbRow): UserProfile {
     updatedAt: row.updated_at,
     isPrivate: row.is_private,
     bannerTheme: row.banner_theme || null,
+    profileAccent: row.profile_accent || null,
+    avatarFrame: row.avatar_frame || null,
     statusMessage: liveStatus(row.status_message, row.status_expires_at),
     statusExpiresAt: liveStatusExpiry(row.status_message, row.status_expires_at),
   };
@@ -128,7 +136,7 @@ function defaultProfile(userId: string): UserProfile {
 /** Never 404s — a caller with no saved profile yet gets a default shape (hasProfile: false), never persisted, matching this task's own explicit instruction ("sensible default shape if the row doesn't exist yet"). */
 export async function getOwnProfile(userId: string): Promise<UserProfile> {
   const result = await pool.query<UserDbRow>(
-    `SELECT user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private, banner_theme, status_message, status_expires_at
+    `SELECT user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private, banner_theme, profile_accent, avatar_frame, status_message, status_expires_at
      FROM users WHERE user_id = $1`,
     [userId],
   );
@@ -166,7 +174,7 @@ export async function lookupUserSummaries(userIds: string[]): Promise<PublicUser
 /** `username` is already lowercased by the zod layer (userProfileSchemas.ts) before reaching here. Returns undefined (mapped to 404 by the registry) if no user has saved this username — this is a real lookup-miss, unlike getOwnProfile's own-profile default shape. */
 export async function getProfileByUsername(username: string): Promise<UserProfile | undefined> {
   const result = await pool.query<UserDbRow>(
-    `SELECT user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private, banner_theme, status_message, status_expires_at
+    `SELECT user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private, banner_theme, profile_accent, avatar_frame, status_message, status_expires_at
      FROM users WHERE username = $1`,
     [username],
   );
@@ -204,6 +212,10 @@ export interface UpdateProfileInput {
   dateOfBirth?: string;
   /** "" clears it. */
   bannerTheme?: string;
+  /** Round 8 (IDN-I11): "" clears it. */
+  profileAccent?: string;
+  /** Round 8 (IDN-I11): "" clears it. */
+  avatarFrame?: string;
   /** "" clears it. */
   statusMessage?: string;
   /** With statusMessage: when it clears itself (null or omitted = never). */
@@ -265,12 +277,14 @@ export async function upsertProfile(userId: string, input: UpdateProfileInput): 
   // saved one used to be a plain PATCH, so someone refused by the 18+
   // checks could type an adult date and get in. Sending the same date again
   // is harmless; a different one is refused (changes go through support).
+  let previousUsername: string | null = null;
   if (input.username !== undefined || input.avatarUrl || input.coverUrl) {
     const current = await pool.query<{ username: string | null; avatar_url: string | null; cover_url: string | null }>(
       `SELECT username, avatar_url, cover_url FROM users WHERE user_id = $1`,
       [userId],
     );
     const row = current.rows[0];
+    previousUsername = row?.username ?? null;
     if (input.username !== undefined && RESERVED_USERNAMES.has(input.username) && row?.username !== input.username) {
       return { outcome: "reserved_username" };
     }
@@ -301,8 +315,8 @@ export async function upsertProfile(userId: string, input: UpdateProfileInput): 
       // below — see UpdateProfileInput's dateOfBirth doc comment: this
       // sensitive field is write-only, never read back by this function's
       // own return value either.
-      `INSERT INTO users (user_id, display_name, username, bio, avatar_url, cover_url, location, links, date_of_birth, banner_theme, status_message, status_expires_at)
-       VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, ''), $7, COALESCE($8, '[]'::jsonb), $9, NULLIF($10, ''), NULLIF($11, ''), CASE WHEN NULLIF($11, '') IS NULL THEN NULL ELSE $12::timestamptz END)
+      `INSERT INTO users (user_id, display_name, username, bio, avatar_url, cover_url, location, links, date_of_birth, banner_theme, status_message, status_expires_at, profile_accent, avatar_frame)
+       VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, ''), $7, COALESCE($8, '[]'::jsonb), $9, NULLIF($10, ''), NULLIF($11, ''), CASE WHEN NULLIF($11, '') IS NULL THEN NULL ELSE $12::timestamptz END, NULLIF($13, ''), NULLIF($14, ''))
        ON CONFLICT (user_id) DO UPDATE SET
          display_name = COALESCE($2, users.display_name),
          username = COALESCE($3, users.username),
@@ -315,6 +329,8 @@ export async function upsertProfile(userId: string, input: UpdateProfileInput): 
          -- even by a request that raced past the check above.
          date_of_birth = COALESCE(users.date_of_birth, $9),
          banner_theme = CASE WHEN $10::text IS NULL THEN users.banner_theme ELSE NULLIF($10, '') END,
+         profile_accent = CASE WHEN $13::text IS NULL THEN users.profile_accent ELSE NULLIF($13, '') END,
+         avatar_frame = CASE WHEN $14::text IS NULL THEN users.avatar_frame ELSE NULLIF($14, '') END,
          status_message = CASE WHEN $11::text IS NULL THEN users.status_message ELSE NULLIF($11, '') END,
          -- Improvements round 2 (IDN-I05): a new status brings its own clear
          -- time (none = it stays); saving other fields leaves it alone.
@@ -322,7 +338,7 @@ export async function upsertProfile(userId: string, input: UpdateProfileInput): 
                                   WHEN NULLIF($11, '') IS NULL THEN NULL
                                   ELSE $12::timestamptz END,
          updated_at = now()
-       RETURNING user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private, banner_theme, status_message, status_expires_at`,
+       RETURNING user_id, display_name, username, bio, avatar_url, cover_url, location, links, created_at, updated_at, is_private, banner_theme, profile_accent, avatar_frame, status_message, status_expires_at`,
       [
         userId,
         input.displayName ?? null,
@@ -336,13 +352,53 @@ export async function upsertProfile(userId: string, input: UpdateProfileInput): 
         input.bannerTheme ?? null,
         input.statusMessage === undefined ? null : input.statusMessage.trim(),
         input.statusExpiresAt ?? null,
+        input.profileAccent ?? null,
+        input.avatarFrame ?? null,
       ],
     );
-    return { outcome: "updated", profile: mapProfile(result.rows[0]) };
+    const profile = mapProfile(result.rows[0]);
+    if (input.username !== undefined) await rememberUsernameChange(userId, previousUsername, profile.username ?? null);
+    return { outcome: "updated", profile };
   } catch (err) {
     if (isUniqueViolation(err)) return { outcome: "conflict" };
     throw err;
   }
+}
+
+/** How long an old username keeps pointing at its owner (SET-I02). */
+export const USERNAME_REDIRECT_DAYS = 90;
+
+/**
+ * Improvements round 8 (SET-I02): keep the old username for a while so old
+ * links and QR codes still find the person. A name someone now uses for
+ * real never redirects anywhere else.
+ */
+async function rememberUsernameChange(userId: string, oldUsername: string | null, newUsername: string | null): Promise<void> {
+  if (newUsername) await pool.query(`DELETE FROM username_history WHERE old_username = $1`, [newUsername]);
+  if (!oldUsername || oldUsername === newUsername) return;
+  await pool.query(
+    `INSERT INTO username_history (old_username, user_id, changed_at) VALUES ($1, $2, now())
+     ON CONFLICT (old_username) DO UPDATE SET user_id = EXCLUDED.user_id, changed_at = now()`,
+    [oldUsername, userId],
+  );
+}
+
+/**
+ * SET-I02: the current username of whoever used `oldUsername` in the last
+ * 90 days, when nobody uses that name now. Undefined otherwise.
+ */
+export async function findRenamedUsername(oldUsername: string): Promise<{ userId: string; username: string } | undefined> {
+  const r = await pool.query<{ user_id: string; username: string }>(
+    `SELECT u.user_id, u.username
+       FROM username_history h JOIN users u ON u.user_id = h.user_id
+      WHERE h.old_username = $1
+        AND h.changed_at > now() - make_interval(days => $2)
+        AND u.username IS NOT NULL AND u.username <> $1
+        AND NOT EXISTS (SELECT 1 FROM users taken WHERE taken.username = $1)`,
+    [oldUsername, USERNAME_REDIRECT_DAYS],
+  );
+  const row = r.rows[0];
+  return row ? { userId: row.user_id, username: row.username } : undefined;
 }
 
 // -----------------------------------------------------------------------------
@@ -699,7 +755,7 @@ function mapFollowListRow(row: FollowListDbRow): UserProfile {
 export async function listFollowers(userId: string, options: { limit?: number; offset?: number } = {}): Promise<UserProfile[]> {
   const { limit, offset } = clampPagination(options);
   const result = await pool.query<FollowListDbRow>(
-    `SELECT f.follower_id AS user_id, u.display_name, u.username, u.bio, u.avatar_url, u.cover_url, u.location, u.links, u.created_at, u.updated_at, u.is_private, u.banner_theme, u.status_message, u.status_expires_at
+    `SELECT f.follower_id AS user_id, u.display_name, u.username, u.bio, u.avatar_url, u.cover_url, u.location, u.links, u.created_at, u.updated_at, u.is_private, u.banner_theme, u.profile_accent, u.avatar_frame, u.status_message, u.status_expires_at
      FROM follows f
      LEFT JOIN users u ON u.user_id = f.follower_id
      WHERE f.followee_id = $1
@@ -714,7 +770,7 @@ export async function listFollowers(userId: string, options: { limit?: number; o
 export async function listFollowing(userId: string, options: { limit?: number; offset?: number } = {}): Promise<UserProfile[]> {
   const { limit, offset } = clampPagination(options);
   const result = await pool.query<FollowListDbRow>(
-    `SELECT f.followee_id AS user_id, u.display_name, u.username, u.bio, u.avatar_url, u.cover_url, u.location, u.links, u.created_at, u.updated_at, u.is_private, u.banner_theme, u.status_message, u.status_expires_at
+    `SELECT f.followee_id AS user_id, u.display_name, u.username, u.bio, u.avatar_url, u.cover_url, u.location, u.links, u.created_at, u.updated_at, u.is_private, u.banner_theme, u.profile_accent, u.avatar_frame, u.status_message, u.status_expires_at
      FROM follows f
      LEFT JOIN users u ON u.user_id = f.followee_id
      WHERE f.follower_id = $1

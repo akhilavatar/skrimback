@@ -328,7 +328,36 @@ export async function recordProfileView(viewerUserId: string, targetUserId: stri
        updated_at = now()`,
     [targetUserId],
   );
+  // Improvements round 8 (IDN-I15): the same counted view, by day (UTC).
+  await pool.query(
+    `INSERT INTO profile_view_daily (user_id, day, views) VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 1)
+     ON CONFLICT (user_id, day) DO UPDATE SET views = profile_view_daily.views + 1`,
+    [targetUserId],
+  );
   return { counted: true };
+}
+
+export interface ProfileViewDay {
+  /** YYYY-MM-DD (UTC). */
+  day: string;
+  views: number;
+}
+
+/**
+ * Improvements round 8 (IDN-I15): your profile views for each of the last
+ * `days` days (UTC), oldest first, with 0 for quiet days. Only counts views
+ * from the day this started being recorded.
+ */
+export async function getProfileViewsByDay(userId: string, days = 7): Promise<ProfileViewDay[]> {
+  const n = Math.min(Math.max(Math.floor(days), 1), 30);
+  const r = await pool.query<{ day: string; views: number }>(
+    `SELECT to_char(d::date, 'YYYY-MM-DD') AS day, COALESCE(v.views, 0)::int AS views
+       FROM generate_series((now() AT TIME ZONE 'UTC')::date - ($2::int - 1), (now() AT TIME ZONE 'UTC')::date, interval '1 day') AS d
+       LEFT JOIN profile_view_daily v ON v.user_id = $1 AND v.day = d::date
+      ORDER BY d`,
+    [userId, n],
+  );
+  return r.rows.map((row) => ({ day: row.day, views: Number(row.views) }));
 }
 
 // -----------------------------------------------------------------------------

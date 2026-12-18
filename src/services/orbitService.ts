@@ -415,6 +415,20 @@ export async function updatePresence(
   }
 }
 
+/**
+ * Improvements round 8 (SET-I08): "Stop sharing location" in Privacy Center.
+ * Ends the caller's Orbit presence now, so nobody nearby sees them until
+ * they open Orbit again. Their saved preferences stay.
+ */
+export async function stopPresence(userId: string): Promise<boolean> {
+  const result = await pool.query(
+    `UPDATE orbit_presence SET expires_at = now()
+     WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > now())`,
+    [userId],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
 // -----------------------------------------------------------------------------
 // Feature: real Discovery Radius + Age Filter — a dedicated, lightweight
 // preferences update, independent of `updatePresence` above. Unlike that

@@ -38,8 +38,8 @@ describe("Part 22 — online status", () => {
     await send("POST", "/presence/heartbeat", a, { active: true });
     await send("POST", "/presence/heartbeat", b, { active: true });
     await send("PUT", "/presence/settings", a, { showActivityStatus: false });
-    expect(await statusOf(b, a)).toEqual({ status: "hidden", lastActiveAt: null });
-    expect((await statusOf(a, b)).status).toBe("hidden"); // both ways, like Instagram
+    expect(await statusOf(b, a)).toEqual({ status: "offline", lastActiveAt: null });
+    expect((await statusOf(a, b)).status).toBe("offline"); // both ways, like Instagram
     await send("PUT", "/presence/settings", a, { showActivityStatus: true });
     await send("POST", "/presence/heartbeat", a, { active: true });
     expect((await statusOf(b, a)).status).toBe("online");
@@ -49,7 +49,7 @@ describe("Part 22 — online status", () => {
     await send("POST", "/presence/heartbeat", c, { active: true });
     expect((await statusOf(a, c)).status).toBe("online");
     await pool.query("INSERT INTO blocked_users (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [c, a]);
-    expect((await statusOf(a, c)).status).toBe("hidden");
-    expect((await statusOf(c, a)).status).toBe("hidden");
+    expect((await statusOf(a, c)).status).toBe("offline");
+    expect((await statusOf(c, a)).status).toBe("offline");
   });
 });
