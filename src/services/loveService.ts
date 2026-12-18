@@ -769,7 +769,10 @@ export async function like(userId: string, publicId: string, input: { targetKind
   const [a, b] = [userId, target.user_id].sort();
   const m = await pool.query<{ id: string }>(
     `INSERT INTO love_matches (user_a, user_b) VALUES ($1, $2)
-     ON CONFLICT (user_a, user_b) DO UPDATE SET user_a = EXCLUDED.user_a RETURNING id`,
+     ON CONFLICT (user_a, user_b) DO UPDATE SET user_a = EXCLUDED.user_a,
+       a_revealed_at = CASE WHEN love_matches.unmatched_at IS NOT NULL THEN NULL ELSE love_matches.a_revealed_at END,
+       b_revealed_at = CASE WHEN love_matches.unmatched_at IS NOT NULL THEN NULL ELSE love_matches.b_revealed_at END
+     RETURNING id`,
     [a, b],
   );
   const matchId = m.rows[0].id;
@@ -827,16 +830,21 @@ export interface MatchView {
   matchedAt: string;
   conversationId: string;
   card: LoveCard;
-  /** Revealed only after the match. */
+  /**
+   * Improvements round 9 (ORB-I10): the account (name, @username, photo)
+   * shows only once both people chose to show it. Until then these are null
+   * and the app shows the Love first name.
+   */
   person: { userId: string; username: string | null; displayName: string | null; avatarUrl: string | null };
+  reveal: { me: boolean; them: boolean };
   experiment: { id: string; status: string; invitedByMe: boolean } | null;
 }
 
 export async function listMatches(userId: string): Promise<MatchView[]> {
   const me = await loadProfile(userId);
   if (!me) return [];
-  const m = await pool.query<{ id: string; user_a: string; user_b: string; created_at: string }>(
-    `SELECT id, user_a, user_b, created_at FROM love_matches m
+  const m = await pool.query<{ id: string; user_a: string; user_b: string; created_at: string; a_revealed_at: string | null; b_revealed_at: string | null }>(
+    `SELECT id, user_a, user_b, created_at, a_revealed_at, b_revealed_at FROM love_matches m
      WHERE m.unmatched_at IS NULL AND (m.user_a = $1 OR m.user_b = $1)
        AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.blocker_id = m.user_a AND b.blocked_id = m.user_b) OR (b.blocker_id = m.user_b AND b.blocked_id = m.user_a))
      ORDER BY created_at DESC`,
@@ -864,12 +872,21 @@ export async function listMatches(userId: string): Promise<MatchView[]> {
       if (!card) return null;
       const u = userBy.get(other);
       const e = expBy.get(r.id);
+      const iAmA = r.user_a === userId;
+      const reveal = { me: !!(iAmA ? r.a_revealed_at : r.b_revealed_at), them: !!(iAmA ? r.b_revealed_at : r.a_revealed_at) };
+      const shown = reveal.me && reveal.them;
       return {
         matchId: r.id,
         matchedAt: r.created_at,
         conversationId: oneToOneConversationId(userId, other),
         card,
-        person: { userId: other, username: u?.username ?? null, displayName: u?.display_name ?? null, avatarUrl: u?.avatar_url ?? null },
+        person: {
+          userId: other,
+          username: shown ? u?.username ?? null : null,
+          displayName: shown ? u?.display_name ?? null : null,
+          avatarUrl: shown ? u?.avatar_url ?? null : null,
+        },
+        reveal,
         experiment: e ? { id: e.id, status: e.status, invitedByMe: e.invited_by === userId } : null,
       } as MatchView;
     })
@@ -884,6 +901,18 @@ async function matchFor(userId: string, matchId: string): Promise<{ id: string; 
   const row = r.rows[0];
   if (!row) return null;
   return { id: row.id, other: row.user_a === userId ? row.user_b : row.user_a, created_at: row.created_at };
+}
+
+/** ORB-I10: you choose to show your account to this match. Both must choose before either sees the other's. */
+export async function revealToMatch(userId: string, matchId: string): Promise<boolean> {
+  const r = await pool.query(
+    `UPDATE love_matches
+        SET a_revealed_at = CASE WHEN user_a = $2 THEN COALESCE(a_revealed_at, now()) ELSE a_revealed_at END,
+            b_revealed_at = CASE WHEN user_b = $2 THEN COALESCE(b_revealed_at, now()) ELSE b_revealed_at END
+      WHERE id = $1 AND unmatched_at IS NULL AND (user_a = $2 OR user_b = $2)`,
+    [matchId, userId],
+  );
+  return (r.rowCount ?? 0) > 0;
 }
 
 /** Unmatch: the match ends for both; the chat made by the match is removed unless you already followed each other. */

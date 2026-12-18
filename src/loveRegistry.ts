@@ -22,6 +22,7 @@
 //   POST   /love/passes   {publicId}
 //   GET    /love/matches
 //   DELETE /love/matches/:id             unmatch
+//   POST   /love/matches/:id/reveal      show your account to this match (round 9)
 //   POST   /love/report   {publicId, reason, details?, block?}
 //   POST   /love/block    {publicId}
 //   POST   /love/matches/:id/experiment              invite to The Experiment
@@ -267,6 +268,14 @@ loveRouter.delete("/love/matches/:id", requireJwtAuth, route("write", async (req
   logAudit("love_unmatched", { actorUserId: me, matchId: String(req.params.id) }, true);
   res.json({ success: true });
 }, { adultsOnly: false }));
+
+// Improvements round 9 (ORB-I10): show your account to a match.
+loveRouter.post("/love/matches/:id/reveal", requireJwtAuth, route("write", async (req, res, me) => {
+  if (!UUID_RE.test(String(req.params.id)) || !(await love.revealToMatch(me, String(req.params.id)))) return notFound(res);
+  logAudit("love_match_revealed", { actorUserId: me, matchId: String(req.params.id) }, true);
+  const match = (await love.listMatches(me)).find((m) => m.matchId === String(req.params.id)) ?? null;
+  res.json({ success: true, match });
+}));
 
 loveRouter.post("/love/report", requireJwtAuth, route("write", async (req, res, me) => {
   const parsed = reportSchema.safeParse(req.body);

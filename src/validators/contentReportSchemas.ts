@@ -48,12 +48,21 @@ const chatMessageReportSchema = z.object({
   details: z.string().max(2000).optional(),
 });
 
+/** Improvements round 9 (WLD-I08): a World post. Its id is text, not a uuid. */
+const worldPostReportSchema = z.object({
+  contentType: z.literal("world_post"),
+  contentId: z.string().trim().min(1).max(200),
+  reason: reasonField,
+  details: z.string().max(2000).optional(),
+});
+
 export const createContentReportSchema = z.discriminatedUnion("contentType", [
   contentItemReportSchema.extend({ contentType: z.literal("pulse_post") }),
   contentItemReportSchema.extend({ contentType: z.literal("spark") }),
   contentItemReportSchema.extend({ contentType: z.literal("vibe") }),
   userReportSchema,
   chatMessageReportSchema,
+  worldPostReportSchema,
 ]);
 
 export type CreateContentReportBody = z.infer<typeof createContentReportSchema>;
