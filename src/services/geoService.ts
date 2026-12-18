@@ -134,11 +134,12 @@ const STATE_NAMES: Record<string, { hi: string; local: string }> = {
 };
 
 /** All states / UTs with their districts (India Post spelling), plus Hindi and local names where known. */
-export function statesWithDistricts(): { name: string; nameHi?: string; nameLocal?: string; districts: string[] }[] {
+export function statesWithDistricts(): { name: string; nameEn: string; nameHi?: string; nameLocal?: string; districts: string[] }[] {
   const d = load();
   return [...d.states].sort().map((name) => {
     const n = STATE_NAMES[key(name)];
-    return { name, ...(n ? { nameHi: n.hi, nameLocal: n.local } : {}), districts: districtsByState!.get(name) || [] };
+    // Round 11 (ADM-I08): nameEn spells out the English name beside nameLocal.
+    return { name, nameEn: name, ...(n ? { nameHi: n.hi, nameLocal: n.local } : {}), districts: districtsByState!.get(name) || [] };
   });
 }
 

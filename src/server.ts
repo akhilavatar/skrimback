@@ -69,6 +69,7 @@ import { geoRouter } from "./geoRegistry.js";
 import { appErrorReportsRouter } from "./appErrorReportsRegistry.js";
 import { pulseExtrasRouter } from "./pulseExtrasRegistry.js";
 import { gameLevelsRouter } from "./gameLevelsRegistry.js";
+import { createAdminSystemRouter } from "./adminSystemRegistry.js";
 import { snlPartyRouter } from "./snlPartyRegistry.js";
 import { ludoPartyRouter } from "./ludoPartyRegistry.js";
 import { tttPartyRouter } from "./tttPartyRegistry.js";
@@ -3822,6 +3823,8 @@ if (config.allowedOrigins.length > 0) {
   corsOptions = { origin: false };
 }
 
+// Round 11 (ADM-I03): let the app read Retry-After on a 429 from another origin.
+corsOptions = { ...corsOptions, exposedHeaders: ["Retry-After"] };
 app.use(cors(corsOptions));
 
 // SYS-B02: /health is public, so it no longer reports key, connection or
@@ -4223,6 +4226,8 @@ app.use(geoRouter);
 app.use(appErrorReportsRouter);
 app.use(pulseExtrasRouter);
 app.use(gameLevelsRouter);
+// Round 11 (ADM-I05): read-only health card for listed admins (404 for everyone else).
+app.use(createAdminSystemRouter(() => (typeof wss === "undefined" ? null : wss.clients.size)));
 app.use(snlPartyRouter);
 app.use(ludoPartyRouter);
 app.use(tttPartyRouter);
