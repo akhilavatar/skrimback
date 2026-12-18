@@ -621,6 +621,8 @@ export interface DiscoverRateLimitConfig {
   suggestedCreators: RateLimitRule;
   /** Improvements round 3 (DIS-I01): GET /discover/home, the one-call Discover home page. */
   home: RateLimitRule;
+  /** Improvements round 7 (DIS-I09): GET /discover/hashtags. */
+  hashtags: RateLimitRule;
 }
 
 // -----------------------------------------------------------------------------
@@ -2862,6 +2864,7 @@ export const config: AppConfig = {
     search: rateLimitRuleFromEnv("RATE_LIMIT_DISCOVER_SEARCH", 30, 60 * 1000),
     suggestedCreators: rateLimitRuleFromEnv("RATE_LIMIT_DISCOVER_SUGGESTED_CREATORS", 20, 60 * 1000),
     home: rateLimitRuleFromEnv("RATE_LIMIT_DISCOVER_HOME", 20, 60 * 1000),
+    hashtags: rateLimitRuleFromEnv("RATE_LIMIT_DISCOVER_HASHTAGS", 30, 60 * 1000),
   },
 
   // Saved items (bookmarks): read (30/60s) matches worldWikiRateLimits.read's

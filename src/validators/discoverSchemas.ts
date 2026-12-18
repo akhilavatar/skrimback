@@ -26,6 +26,15 @@ export const discoverSearchQuerySchema = z.object({
  */
 export const suggestedCreatorsQuerySchema = z.object({
   limit: z.coerce.number().int().nonnegative().optional(),
+  // Improvements round 7 (DIS-I08): Top Creators chips. "near" = same city
+  // as you, "language" = posts Vibes in `lang`, "new" = joined this week.
+  filter: z.enum(["near", "language", "new"]).optional(),
+  lang: z.string().trim().toLowerCase().regex(/^[a-z]{2,3}$/, "lang must be a language code like te").optional(),
+}).refine((q) => q.filter !== "language" || !!q.lang, { message: "lang is required for the language filter" });
+
+/** Improvements round 7 (DIS-I09): GET /discover/hashtags?limit=. */
+export const trendingHashtagsQuerySchema = z.object({
+  limit: z.coerce.number().int().nonnegative().optional(),
 });
 
 /**
