@@ -1373,6 +1373,8 @@ const envSchema = z
     PORT: z.string().optional(),
     NODE_ENV: z.string().optional(),
     ALLOWED_ORIGINS: z.string().optional(),
+    // Round 11 (ADM-I05): user ids (comma-separated) allowed to read GET /admin/system. Empty = nobody.
+    ADMIN_USER_IDS: z.string().optional(),
     // Local test login (Docker on your own computer, no AWS) — see src/auth/localTestLogin.ts.
     LOCAL_TEST_LOGIN: z.string().optional(),
     LOCAL_TEST_LOGIN_KEY_FILE: z.string().optional(),
@@ -2183,6 +2185,8 @@ export interface AppConfig {
   nodeEnv: string;
   isProduction: boolean;
   allowedOrigins: string[];
+  /** Round 11 (ADM-I05): who may read GET /admin/system. Empty means the route answers 404 for everyone. */
+  adminUserIds: string[];
   rateLimitMaxRequests: number;
   rateLimitWindowMs: number;
   /** Group messages Part 2: GET /keys/bundle, GET /devices/:userId, POST /devices/lookup. */
@@ -2542,6 +2546,7 @@ export const config: AppConfig = {
   nodeEnv,
   isProduction: nodeEnv === "production",
   allowedOrigins: parseAllowedOrigins(env.ALLOWED_ORIGINS),
+  adminUserIds: csv(env.ADMIN_USER_IDS),
   rateLimitMaxRequests: parsePositiveInt(env.RATE_LIMIT_MAX_REQUESTS, 10),
   rateLimitWindowMs: parsePositiveInt(env.RATE_LIMIT_WINDOW_MS, 60_000),
   keyLookupRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_KEY_LOOKUP", 300, 60_000),

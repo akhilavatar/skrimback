@@ -4,6 +4,8 @@
 //   POST /games/:gameType/levels/:level/complete {stars: 1-3, score}
 //   GET/PUT/DELETE /games/:gameType/levels/save   a half-played level
 //        (PUT {level, state}: continue later on any phone; Snakes & Ladders)
+//   GET/PUT /games/classic-bests                  best scores in the classic games
+//        (round 11, GAM-I09; PUT {bests: {game: score}} only ever raises them)
 // -----------------------------------------------------------------------------
 import { Router } from "express";
 import type { Request, Response } from "express";
@@ -12,13 +14,40 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logWarn } from "./logger.js";
-import { clearSave, completeLevel, getProgress, getSave, LEVEL_GAMES, LevelError, putSave } from "./services/gameLevelsService.js";
+import { clearSave, completeLevel, getClassicBests, getProgress, getSave, LEVEL_GAMES, LevelError, mergeClassicBests, putSave } from "./services/gameLevelsService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-game-levels-read");
 const writeLimiter = new TokenBucketRateLimiter("http-game-levels-write");
 const saveLimiter = new TokenBucketRateLimiter("http-game-levels-save");
 
 export const gameLevelsRouter = Router();
+
+// Round 11 (GAM-I09). Registered before /games/:gameType/... so "classic-bests" is never read as a game name.
+const bestsSchema = z.object({ bests: z.record(z.string().max(32), z.number().int().min(0).max(10_000_000)) });
+
+gameLevelsRouter.get("/games/classic-bests", requireJwtAuth, async (req: Request, res: Response) => {
+  const me = req.authUser!.userId;
+  try {
+    if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, bests: await getClassicBests(me) });
+  } catch (e) {
+    logWarn("classic bests read failed", { error: (e as Error).name });
+    res.status(500).json({ success: false, error: "Something went wrong." });
+  }
+});
+
+gameLevelsRouter.put("/games/classic-bests", requireJwtAuth, async (req: Request, res: Response) => {
+  const body = bestsSchema.safeParse(req.body);
+  if (!body.success) return res.status(400).json({ success: false, error: "Invalid request." });
+  const me = req.authUser!.userId;
+  try {
+    if (!(await saveLimiter.consume(me, config.gamesRateLimits.submit))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, bests: await mergeClassicBests(me, body.data.bests) });
+  } catch (e) {
+    logWarn("classic bests save failed", { error: (e as Error).name });
+    res.status(500).json({ success: false, error: "Something went wrong." });
+  }
+});
 
 const bodySchema = z.object({ stars: z.number().int().min(1).max(3), score: z.number().int().min(0).max(10_000_000).optional() });
 

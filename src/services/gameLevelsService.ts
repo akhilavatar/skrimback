@@ -128,3 +128,37 @@ export async function putSave(userId: string, gameType: string, level: number, s
 export async function clearSave(userId: string, gameType: string): Promise<void> {
   await pool.query(`DELETE FROM game_level_saves WHERE user_id=$1 AND game_type=$2`, [userId, gameType]);
 }
+
+// -----------------------------------------------------------------------------
+// Round 11 (GAM-I09): best scores in the classic games, synced across phones.
+// A save only raises the stored number (merged by max), so an older phone
+// can never lower it.
+// -----------------------------------------------------------------------------
+export const CLASSIC_BEST_GAMES = ["tictactoe", "truthdare", "snakesladders", "quiz"] as const;
+export type ClassicBestGame = (typeof CLASSIC_BEST_GAMES)[number];
+export const isClassicBestGame = (g: string): g is ClassicBestGame => (CLASSIC_BEST_GAMES as readonly string[]).includes(g);
+
+export async function getClassicBests(userId: string): Promise<Record<string, number>> {
+  const r = await pool.query<{ game_type: string; best_score: number }>(
+    `SELECT game_type, best_score FROM game_classic_bests WHERE user_id=$1`,
+    [userId],
+  );
+  const out: Record<string, number> = {};
+  for (const row of r.rows) out[row.game_type] = row.best_score;
+  return out;
+}
+
+/** Saves the higher of the stored and given best; returns all of this person's bests. */
+export async function mergeClassicBests(userId: string, bests: Partial<Record<ClassicBestGame, number>>): Promise<Record<string, number>> {
+  for (const [game, score] of Object.entries(bests)) {
+    if (!isClassicBestGame(game) || typeof score !== "number" || !Number.isInteger(score) || score <= 0) continue;
+    await pool.query(
+      `INSERT INTO game_classic_bests (user_id, game_type, best_score) VALUES ($1, $2, $3)
+       ON CONFLICT (user_id, game_type) DO UPDATE
+         SET best_score = GREATEST(game_classic_bests.best_score, EXCLUDED.best_score),
+             updated_at = CASE WHEN EXCLUDED.best_score > game_classic_bests.best_score THEN now() ELSE game_classic_bests.updated_at END`,
+      [userId, game, score],
+    );
+  }
+  return getClassicBests(userId);
+}
