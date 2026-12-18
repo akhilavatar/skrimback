@@ -112,6 +112,10 @@ const dateOfBirthSchema = z.string().regex(DATE_OF_BIRTH_RE, "dateOfBirth must b
  * normalized to lowercase here (see USERNAME_RE's doc comment above)
  * before it ever reaches userProfileService.ts's upsertProfile.
  */
+/** Improvements round 8 (IDN-I11): the accent colours and avatar frames people can pick. */
+export const PROFILE_ACCENTS = ["cyan", "purple", "pink", "gold", "green", "orange"] as const;
+export const AVATAR_FRAMES = ["neon", "gold", "rainbow", "diya", "holi", "stars"] as const;
+
 export const updateProfileSchema = z
   .object({
     // Low round 4 (SET-B01): same rules as the app's name box: 2+ characters, no control characters.
@@ -129,6 +133,9 @@ export const updateProfileSchema = z
     links: z.array(profileLinkSchema).max(10).optional(),
     dateOfBirth: dateOfBirthSchema.optional(),
     bannerTheme: z.string().max(40).regex(/^[a-z0-9_-]*$/i, "bannerTheme must be a theme id").optional(),
+    // Improvements round 8 (IDN-I11): accent colour and avatar frame ("" clears).
+    profileAccent: z.enum(["", ...PROFILE_ACCENTS]).optional(),
+    avatarFrame: z.enum(["", ...AVATAR_FRAMES]).optional(),
     statusMessage: z.string().max(60).optional(),
     // Improvements round 2 (IDN-I05): when the status clears itself. Must be
     // in the future and no more than 8 days away; null means "never".
@@ -156,6 +163,8 @@ export const updateProfileSchema = z
       val.links !== undefined ||
       val.dateOfBirth !== undefined ||
       val.bannerTheme !== undefined ||
+      val.profileAccent !== undefined ||
+      val.avatarFrame !== undefined ||
       val.statusMessage !== undefined,
     { message: "At least one profile field is required" },
   );

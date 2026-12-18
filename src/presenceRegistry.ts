@@ -8,12 +8,12 @@
  *        active=false → offline now (app hidden / closed)
  *   GET  /presence?userIds=a,b,c  (up to 50)
  *        → {statuses: {id: {status, lastActiveAt}}}
- *        status is "online" | "away" | "busy" | "in_call" | "offline" | "hidden"
+ *        status is "online" | "away" | "busy" | "in_call" | "offline"
  *   PUT  /presence/settings    {showActivityStatus: boolean}
  *
- * Privacy: someone who turned off "show activity status" reads as "hidden";
- * if YOU turned yours off, everyone reads as "hidden" to you; people who
- * block each other always read as "hidden". "Last active" is remembered
+ * Privacy: someone who turned off "show activity status" reads as "offline";
+ * if YOU turned yours off, everyone reads as "offline" to you; people who
+ * block each other always read as "offline" (round 8, SET-I09). "Last active" is remembered
  * for 30 days.
  */
 import { logAudit } from "./logger.js";
@@ -83,7 +83,10 @@ router.get("/presence", requireJwtAuth, (req: Request, res: Response, next: Next
     const statuses: Record<string, { status: string; lastActiveAt: string | null }> = {};
     await Promise.all(ids.map(async (id) => {
       if (id !== me && (!iCanSee || visible.get(id) === false || blocked.has(id))) {
-        statuses[id] = { status: "hidden", lastActiveAt: null };
+        // Improvements round 8 (SET-I09): someone who hides their status (or
+        // a blocked person) reads as plain "offline", the same as anyone who
+        // isn't here, so hiding it isn't itself a visible signal.
+        statuses[id] = { status: "offline", lastActiveAt: null };
         return;
       }
       const [p, last] = await Promise.all([getPresence(id), redis.get(lastActiveKey(id))]);

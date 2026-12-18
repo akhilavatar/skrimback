@@ -445,7 +445,7 @@ const MAX_LIST_LIMIT = 50;
  * instead hides COMMENTS — commentsService.ts's listComments).
  */
 export async function listPulsePosts(
-  options: { limit?: number; offset?: number; authorIds?: string[]; mood?: string; sort?: "latest" | "trending"; hashtag?: string; taggedUserId?: string; regionalBoost?: boolean } = {},
+  options: { limit?: number; offset?: number; authorIds?: string[]; mood?: string; sort?: "latest" | "trending"; hashtag?: string; taggedUserId?: string; regionalBoost?: boolean; followingOnly?: boolean; lessMoods?: string[] } = {},
   callerUserId: string,
 ): Promise<PulsePostView[]> {
   const limit = Math.min(Math.max(options.limit ?? DEFAULT_LIST_LIMIT, 1), MAX_LIST_LIMIT);
@@ -492,6 +492,14 @@ export async function listPulsePosts(
     // "inspire" (older clients) both match.
     params.push(options.mood);
     conditions.push(`lower(mood) = lower($${params.length})`);
+  }
+  // Improvements round 8 (SET-I18): Feed Preferences.
+  if (options.followingOnly) {
+    conditions.push(`(author_user_id = ${callerParam} OR author_user_id IN (SELECT followee_id FROM follows WHERE follower_id = ${callerParam}))`);
+  }
+  if (!options.mood && options.lessMoods && options.lessMoods.length > 0) {
+    params.push(options.lessMoods);
+    conditions.push(`lower(COALESCE(mood, '')) <> ALL($${params.length})`);
   }
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 

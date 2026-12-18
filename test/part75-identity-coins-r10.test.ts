@@ -43,7 +43,12 @@ describe("Part 75 — identity and coins round 10", () => {
     expect((await http(b, "GET", `/users/${tag}a`)).status).toBe(200);
     await pool.query("INSERT INTO blocked_users (blocker_id, blocked_id) VALUES ($1, $2)", [a, b]);
     expect((await http(b, "GET", `/users/${tag}a`)).status).toBe(404);
-    expect((await http(a, "GET", `/users/${tag}b`)).status).toBe(404);
+    // Improvements round 8 (SET-I03): the blocker gets a name-only Blocked
+    // page (to unblock from), never the profile itself.
+    const mine = await http(a, "GET", `/users/${tag}b`);
+    expect(mine.status).toBe(200);
+    expect(mine.j.blockedByMe).toBe(true);
+    expect(mine.j.profile.bio).toBeUndefined();
     expect((await http(a, "GET", `/users/${tag}a`)).status).toBe(200);
   });
 

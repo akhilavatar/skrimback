@@ -112,9 +112,10 @@ import {
   updateMood,
   getMood,
   lookupUserSummaries,
+  findRenamedUsername,
 } from "./services/userProfileService.js";
 import { createNotification } from "./services/notificationsService.js";
-import { recordProfileView } from "./services/userStatsService.js";
+import { recordProfileView, getProfileViewsByDay } from "./services/userStatsService.js";
 import { areBlockedEitherDirection, isPrivateAndLockedForViewer } from "./services/privacyService.js";
 import { listPeopleAlsoFollow } from "./services/alsoFollowService.js";
 import { getCognitoVerificationStatus } from "./services/cognitoAdminService.js";
@@ -630,6 +631,76 @@ userProfileRouter.post("/users/lookup", requireJwtAuth, (req: Request, res: Resp
   })().catch(next);
 });
 
+// Improvements round 8 (IDN-I15): your own profile views per day, last 7
+// (or up to 30) days, oldest first.
+userProfileRouter.get("/users/me/profile-views", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const callerUserId = req.authUser!.userId;
+  const rawDays = Number(typeof req.query.days === "string" ? req.query.days : "7");
+  const days = Number.isFinite(rawDays) ? Math.min(Math.max(Math.floor(rawDays), 1), 30) : 7;
+  (async () => {
+    if (!(await profileReadLimiter.consume(callerUserId, PROFILE_READ_RATE_LIMIT))) {
+      profileRateLimited(res, "profile_views_by_day");
+      return;
+    }
+    const byDay = await getProfileViewsByDay(callerUserId, days);
+    userProfileRequestsTotal.inc({ action: "profile_views_by_day", outcome: "success" });
+    res.status(200).json({ success: true, days: byDay });
+  })().catch(next);
+});
+
+// Improvements round 8 (IDN-I13): the short "about" line a visitor sees —
+// when they joined, their city and the languages they chose to show, and
+// how many public Worlds you are both in. A private account you don't
+// follow shows only the month they joined.
+userProfileRouter.get("/users/:userId/intro", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const paramsParsed = userIdParamSchema.safeParse(req.params);
+  if (!paramsParsed.success) {
+    sendValidationError(res, "Invalid userId");
+    return;
+  }
+  const { userId } = paramsParsed.data;
+  const callerUserId = req.authUser!.userId;
+  (async () => {
+    if (!(await profileReadLimiter.consume(callerUserId, PROFILE_READ_RATE_LIMIT))) {
+      profileRateLimited(res, "get_intro");
+      return;
+    }
+    if (userId !== callerUserId && (await areBlockedEitherDirection(callerUserId, userId))) {
+      res.status(404).json({ success: false, error: "No user found." });
+      return;
+    }
+    const u = await pool.query<{ created_at: Date; location: string | null; is_private: boolean; app_settings: { profileLanguages?: unknown } | null }>(
+      `SELECT created_at, location, is_private, app_settings FROM users WHERE user_id = $1`,
+      [userId],
+    );
+    const row = u.rows[0];
+    if (!row) {
+      res.status(404).json({ success: false, error: "No user found." });
+      return;
+    }
+    const joinedAt = new Date(row.created_at).toISOString();
+    if (userId !== callerUserId && (await isPrivateAndLockedForViewer(userId, callerUserId))) {
+      res.status(200).json({ success: true, intro: { joinedAt, city: null, languages: [], worldsInCommon: 0 } });
+      return;
+    }
+    const city = row.location ? row.location.split(",")[0].trim() || null : null;
+    const rawLangs = row.app_settings?.profileLanguages;
+    const languages = Array.isArray(rawLangs) ? rawLangs.filter((l): l is string => typeof l === "string").slice(0, 5) : [];
+    let worldsInCommon = 0;
+    if (userId !== callerUserId) {
+      const w = await pool.query<{ n: string }>(
+        `SELECT count(*) AS n FROM world_members a
+           JOIN world_members b ON b.world_id = a.world_id AND b.user_id = $2
+           JOIN worlds w ON w.world_id = a.world_id AND NOT w.is_private
+          WHERE a.user_id = $1`,
+        [callerUserId, userId],
+      );
+      worldsInCommon = Number(w.rows[0]?.n ?? 0);
+    }
+    res.status(200).json({ success: true, intro: { joinedAt, city, languages, worldsInCommon } });
+  })().catch(next);
+});
+
 userProfileRouter.get("/users/:username", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
   const paramsParsed = usernameParamSchema.safeParse(req.params);
   if (!paramsParsed.success) {
@@ -648,6 +719,36 @@ userProfileRouter.get("/users/:username", requireJwtAuth, (req: Request, res: Re
     }
 
     const profile = await getProfileByUsername(username);
+    if (!profile) {
+      // Improvements round 8 (SET-I02): an old username (changed in the last
+      // 90 days, and not taken by anyone since) points to the new one, so
+      // old links and QR codes still work. Blocks still hide everything.
+      const renamed = await findRenamedUsername(username);
+      if (renamed && (renamed.userId === callerUserId || !(await areBlockedEitherDirection(callerUserId, renamed.userId)))) {
+        userProfileRequestsTotal.inc({ action: "get_by_username", outcome: "renamed" });
+        res.status(404).json({ success: false, code: "USERNAME_CHANGED", movedTo: renamed.username, error: `This person changed their username to @${renamed.username}.` });
+        return;
+      }
+    }
+    // Improvements round 8 (SET-I03): someone YOU blocked shows as a small
+    // "Blocked" page with an Unblock button (name only, nothing else), so you
+    // can undo it from their profile. Only your own block counts here; if
+    // they blocked you, it stays "not found" below.
+    if (profile && profile.userId !== callerUserId) {
+      const mine = await pool.query(`SELECT 1 FROM blocked_users WHERE blocker_id = $1 AND blocked_id = $2`, [callerUserId, profile.userId]);
+      if ((mine.rowCount ?? 0) > 0) {
+        userProfileRequestsTotal.inc({ action: "get_by_username", outcome: "blocked_by_me" });
+        res.status(200).json({
+          success: true,
+          profile: { userId: profile.userId, hasProfile: profile.hasProfile, displayName: profile.displayName, username: profile.username, avatarUrl: null },
+          isPrivateAndLocked: true,
+          blockedByMe: true,
+          followerCount: 0,
+          followingCount: 0,
+        });
+        return;
+      }
+    }
     // Medium round 10 (IDN-B12): a block in either direction hides the
     // profile completely, the same answer as a missing user, and no view is
     // counted.

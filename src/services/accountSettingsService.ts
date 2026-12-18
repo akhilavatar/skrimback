@@ -29,6 +29,22 @@ export const appPrefsSchema = z
     chatThemes: z.record(z.string().max(128), z.string().max(40)).refine((o) => Object.keys(o).length <= 300, "Too many chat themes"),
     readReceiptOverrides: z.record(z.string().max(128), z.boolean()).refine((o) => Object.keys(o).length <= 500, "Too many chat overrides"),
     retentionSetupDone: z.boolean(),
+    // Improvements round 8.
+    /** SET-I18: languages for your feed (codes like "te", "hi"). */
+    feedLanguages: z.array(z.string().regex(/^[a-z]{2,3}$/)).max(10),
+    /** SET-I18: moods you want more of / less of in For You. */
+    feedMoreMoods: z.array(z.string().regex(/^[a-z_-]{1,20}$/)).max(10),
+    feedLessMoods: z.array(z.string().regex(/^[a-z_-]{1,20}$/)).max(10),
+    /** SET-I18: For You shows only people you follow. */
+    feedFollowingOnly: z.boolean(),
+    /** IDN-I13: languages shown on your profile intro (names, like "Telugu"). */
+    profileLanguages: z.array(z.string().trim().min(1).max(30)).max(5),
+    /** SET-I19: Bedtime mode — quiet hours, "HH:MM" 24-hour. */
+    bedtime: z.object({ enabled: z.boolean(), start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) }),
+    /** SET-I25: the "things to finish" strip on Settings was closed. */
+    setupChecklistDismissed: z.boolean(),
+    /** IDN-I11: festival hints already shown (festival ids, one-time). */
+    festivalHintsSeen: z.array(z.string().max(40)).max(40),
   })
   .partial();
 export type AppPrefs = z.infer<typeof appPrefsSchema>;

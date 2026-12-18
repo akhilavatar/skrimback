@@ -135,6 +135,16 @@ export const listContentQuerySchema = z.object({
   taggedUserId: z.string().trim().regex(/^[A-Za-z0-9_.:@-]{1,128}$/).optional(),
   /** Feed Preferences → Regional Content Boost ("1" = recent posts from your city first). Pulse posts only. */
   regionalBoost: z.enum(["0", "1"]).transform((v) => v === "1").optional(),
+  /** Improvements round 8 (SET-I18): For You with only people you follow (and you). Pulse posts only. */
+  followingOnly: z.enum(["0", "1"]).transform((v) => v === "1").optional(),
+  /** Improvements round 8 (SET-I18): moods to see less of, comma-separated ("funny,deep"). Ignored when a mood tab is chosen. */
+  lessMoods: z
+    .string()
+    .trim()
+    .max(200)
+    .regex(/^[a-z_,-]*$/i, "That isn't a valid mood list.")
+    .transform((v) => Array.from(new Set(v.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean))).slice(0, 10))
+    .optional(),
 });
 
 // -----------------------------------------------------------------------------
