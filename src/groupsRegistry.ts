@@ -10,6 +10,7 @@
  *   POST   /groups/:id/leave
  *   GET    /groups/:id/events?after=<id>   membership notices since you joined (members only)
  *   DELETE /groups/:id                      delete the group for everyone (owner)
+ *   PUT    /groups/:id/pinned-announcement  {messageId: string|null} (owner/admins; id only, text stays encrypted)
  * Every change is written to the audit log; reads and writes are rate limited.
  */
 import { Router } from "express";
@@ -18,7 +19,7 @@ import { z } from "zod";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
-import { createGroup, listMyGroups, getGroup, updateGroup, addMembers, removeMember, setRole, leaveGroup, listGroupEvents, deleteGroup, MAX_GROUP_MEMBERS, type GroupOutcome } from "./services/groupsService.js";
+import { createGroup, listMyGroups, getGroup, updateGroup, addMembers, removeMember, setRole, leaveGroup, listGroupEvents, deleteGroup, setPinnedAnnouncement, MAX_GROUP_MEMBERS, type GroupOutcome } from "./services/groupsService.js";
 import { isAppMediaUrl } from "./services/mediaUrl.js";
 import { logAudit } from "./logger.js";
 
@@ -121,5 +122,16 @@ router.get("/groups/:id/events", requireJwtAuth, wrap(async (req, res, me) => {
   if (out.outcome !== "ok") { send(res, out as GroupOutcome<any>); return; }
   res.status(200).json({ success: true, events: out.group });
 }, false));
+
+// Round 1 (CON-I28): pin one announcement for the whole group.
+router.put("/groups/:id/pinned-announcement", requireJwtAuth, wrap(async (req, res, me) => {
+  const b = z.object({ messageId: z.string().trim().min(1).max(200).regex(/^[A-Za-z0-9_:.-]+$/).nullable() }).strict().safeParse(req.body);
+  if (!b.success) { sendValidationError(res, "messageId must be a message id or null"); return; }
+  const id = String(req.params.id);
+  const out = await setPinnedAnnouncement(id, me, b.data.messageId);
+  if (out.outcome === "ok") logAudit(b.data.messageId ? "group_announcement_pinned" : "group_announcement_unpinned", { actorUserId: me, conversationId: id }, true);
+  if (out.outcome !== "ok") { send(res, out as GroupOutcome<any>); return; }
+  res.status(200).json({ success: true, pinnedAnnouncement: out.group.pinnedAnnouncement });
+}));
 
 export { router as groupsRouter };

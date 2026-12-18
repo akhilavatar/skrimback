@@ -68,6 +68,7 @@ interface ConversationDbRow {
   last_read_at: string | null;
   muted?: boolean;
   pinned?: boolean;
+  unread_mention?: boolean;
 }
 
 export interface ConversationParticipant {
@@ -101,6 +102,8 @@ export interface ConversationSummary {
   /** The caller's own chat settings. */
   muted: boolean;
   pinned: boolean;
+  /** Round 1 (CON-I27): someone @mentioned you in this group since you last read it. */
+  hasUnreadMention: boolean;
   /**
    * Fix (CON-B04): for a 1:1 that started from an accepted message request,
    * the short hello that came with it (sent in plain text before the chat
@@ -193,6 +196,7 @@ function mapConversationRow(row: ConversationDbRow, participants: ConversationPa
     participants,
     muted: !!row.muted,
     pinned: !!row.pinned,
+    hasUnreadMention: !!row.unread_mention,
     requestIntro: requestIntro ?? null,
   };
 }
@@ -204,7 +208,8 @@ function mapConversationRow(row: ConversationDbRow, participants: ConversationPa
 /** Ordered by last_message_at desc (see ConversationSummary.lastMessagePreview's doc comment for the current, flagged limitation on when that timestamp actually advances — today it only reflects conversation-creation time). */
 export async function listConversationsForUser(userId: string): Promise<ConversationSummary[]> {
   const result = await pool.query<ConversationDbRow>(
-    `SELECT c.conversation_id, c.is_group, c.name, c.created_at, c.last_message_at, c.last_message_preview, cm.last_read_at, (cm.muted AND (cm.muted_until IS NULL OR cm.muted_until > now())) AS muted, cm.pinned
+    `SELECT c.conversation_id, c.is_group, c.name, c.created_at, c.last_message_at, c.last_message_preview, cm.last_read_at, (cm.muted AND (cm.muted_until IS NULL OR cm.muted_until > now())) AS muted, cm.pinned,
+            (cm.mention_at IS NOT NULL AND (cm.last_read_at IS NULL OR cm.mention_at > cm.last_read_at)) AS unread_mention
      FROM conversations c
      JOIN conversation_members cm ON cm.conversation_id = c.conversation_id AND cm.user_id = $1
      -- A chat you deleted stays hidden until a new message arrives.
