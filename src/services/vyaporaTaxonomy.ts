@@ -49,6 +49,43 @@ export function normSearch(s: string): string {
   return String(s || "").normalize("NFD").replace(/[\u093C\u09BC\u0A3C\u0ABC\u0B3C]/g, "").normalize("NFC").toLowerCase().trim();
 }
 
+/**
+ * Improvements round 10 (VYA-I08): common Roman spellings of Hindi and Telugu
+ * words for things sold on Vyapora, so "tamatar" finds tomato listings and
+ * "kapde" finds clothes. Keys are lower case; each maps to English words that
+ * also appear in category names or in sellers' titles.
+ */
+export const ROMAN_ALIASES: Record<string, string[]> = {
+  tamatar: ["tomato"], tamata: ["tomato"], tamatoes: ["tomato"], tomatar: ["tomato"],
+  pyaz: ["onion"], pyaaz: ["onion"], kanda: ["onion"], ullipaya: ["onion"], ulli: ["onion"],
+  aloo: ["potato"], alu: ["potato"], bangaladumpa: ["potato"],
+  mirchi: ["chilli"], mirch: ["chilli"], mirapakaya: ["chilli"], mirapa: ["chilli"],
+  sabzi: ["vegetable"], sabji: ["vegetable"], subzi: ["vegetable"], kuragayalu: ["vegetable"],
+  aam: ["mango"], mamidi: ["mango"], kela: ["banana"], arati: ["banana"],
+  chawal: ["rice"], chaval: ["rice"], dhaan: ["paddy"], dhan: ["paddy"], biyyam: ["rice"], vadlu: ["paddy"],
+  gehu: ["wheat"], gehun: ["wheat"], godhumalu: ["wheat"], makka: ["maize"], makkai: ["maize"], mokkajonna: ["maize"],
+  dal: ["pulses", "dal"], daal: ["pulses", "dal"], pappu: ["pulses", "dal"],
+  haldi: ["turmeric"], pasupu: ["turmeric"], dhaniya: ["coriander"], dhania: ["coriander"], kali: ["pepper"], miriyalu: ["pepper"],
+  doodh: ["milk"], dudh: ["milk"], palu: ["milk"], dahi: ["curd"], perugu: ["curd"], ghee: ["ghee"], neyyi: ["ghee"],
+  gaay: ["cow"], gai: ["cow"], bhains: ["buffalo"], bakri: ["goat"], meka: ["goat"], murgi: ["poultry", "chicken"], kodi: ["poultry", "chicken"], anda: ["egg"], ande: ["egg"], guddu: ["egg"],
+  beej: ["seed"], vittanalu: ["seed"], khaad: ["fertilizer", "manure"], khad: ["fertilizer", "manure"],
+  kapde: ["clothes", "wear", "saree", "fabric"], kapda: ["clothes", "wear", "saree", "fabric"], kapada: ["clothes", "wear", "fabric"], battalu: ["clothes", "wear", "saree"],
+  sadi: ["saree"], saadi: ["saree"], cheera: ["saree"], kurta: ["wear"],
+  mitti: ["pottery"], matka: ["pottery"], kundalu: ["pottery"], baans: ["bamboo"], veduru: ["bamboo"],
+  cement: ["cement"], ret: ["sand"], reth: ["sand"], isuka: ["sand"], eent: ["brick"], itukalu: ["brick"], sariya: ["steel", "tmt"],
+  gaadi: ["vehicle", "truck"], gadi: ["vehicle", "truck"], bandi: ["vehicle"],
+};
+
+/** The words to search for: what was typed, plus English words for any Roman spelling in it. */
+export function searchTerms(q: string): string[] {
+  const typed = normSearch(q);
+  const terms = new Set<string>(typed ? [typed] : []);
+  for (const word of typed.split(/[^\p{L}\p{N}]+/u)) {
+    for (const alias of ROMAN_ALIASES[word] || []) terms.add(alias);
+  }
+  return [...terms].slice(0, 6);
+}
+
 export async function getTaxonomy(): Promise<Taxonomy> {
   if (cache && Date.now() - cache.at < TTL_MS) return cache.t;
   const [g, c, s, a, p, l] = await Promise.all([
@@ -163,13 +200,13 @@ export async function validateListingTaxonomy(input: { category: string; listing
 
 /** Categories / sub-categories whose name in ANY language contains the search text. */
 export async function categoriesMatching(q: string): Promise<{ categories: string[]; subs: string[] }> {
-  const needle = normSearch(q);
-  if (needle.length < 2) return { categories: [], subs: [] };
+  const needles = searchTerms(q).filter((n) => n.length >= 2);
+  if (needles.length === 0) return { categories: [], subs: [] };
   const t = await getTaxonomy();
   const categories = new Set<string>();
   const subs = new Set<string>();
   for (const e of t.searchIndex) {
-    if (!e.text.includes(needle)) continue;
+    if (!needles.some((needle) => e.text.includes(needle))) continue;
     if (e.subId) subs.add(e.subId);
     else categories.add(e.categoryId);
   }

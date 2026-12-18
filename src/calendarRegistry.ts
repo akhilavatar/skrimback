@@ -45,8 +45,8 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logInfo, logWarn, logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { calendarEventIdParamSchema, createCalendarEventSchema, updateCalendarEventSchema } from "./validators/calendarSchemas.js";
-import { listEvents, createEvent, updateEvent, deleteEvent, isLinkableUser } from "./services/calendarService.js";
+import { calendarEventIdParamSchema, createCalendarEventSchema, updateCalendarEventSchema, birthdaySharingSchema } from "./validators/calendarSchemas.js";
+import { listEvents, createEvent, updateEvent, deleteEvent, isLinkableUser, getBirthdaySharing, setBirthdaySharing, birthdaySuggestions } from "./services/calendarService.js";
 import { calendarRequestsTotal } from "./metrics/definitions.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-calendar-read");
@@ -109,6 +109,9 @@ calendarRouter.post("/calendar-events", requireJwtAuth, (req: Request, res: Resp
       eventDay: bodyParsed.data.eventDay,
       note: bodyParsed.data.note ?? null,
       remindDaysBefore: bodyParsed.data.remindDaysBefore,
+      remindOffsets: bodyParsed.data.remindOffsets,
+      remindTime: bodyParsed.data.remindTime ?? null,
+      timeZone: bodyParsed.data.timeZone ?? null,
       pushEnabled: bodyParsed.data.pushEnabled,
     });
     logInfo("Calendar event created", { callerUserId, eventId: event.id });
@@ -197,6 +200,38 @@ calendarRouter.delete("/calendar-events/:id", requireJwtAuth, (req: Request, res
         res.status(200).json({ success: true });
         return;
     }
+  })().catch(next);
+});
+
+// Improvements round 10 (CAL-I07): "Show my birthday" and the list of
+// birthdays (day and month only) of people you chat with who turned it on.
+calendarRouter.get("/calendar/birthday-sharing", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const callerUserId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(callerUserId, READ_RATE_LIMIT))) { rateLimited(res, "birthday_sharing"); return; }
+    res.status(200).json({ success: true, ...(await getBirthdaySharing(callerUserId)) });
+  })().catch(next);
+});
+
+calendarRouter.put("/calendar/birthday-sharing", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = birthdaySharingSchema.safeParse(req.body);
+  if (!parsed.success) { sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid request body"); return; }
+  const callerUserId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(callerUserId, WRITE_RATE_LIMIT))) { rateLimited(res, "birthday_sharing"); return; }
+    const out = await setBirthdaySharing(callerUserId, parsed.data.showBirthday);
+    logAudit("birthday_sharing_changed", { actorUserId: callerUserId, on: parsed.data.showBirthday }, true);
+    res.status(200).json({ success: true, ...out });
+  })().catch(next);
+});
+
+calendarRouter.get("/calendar/birthday-suggestions", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const callerUserId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(callerUserId, READ_RATE_LIMIT))) { rateLimited(res, "birthday_suggestions"); return; }
+    const people = await birthdaySuggestions(callerUserId);
+    calendarRequestsTotal.inc({ action: "birthday_suggestions", outcome: "success" });
+    res.status(200).json({ success: true, people });
   })().catch(next);
 });
 
