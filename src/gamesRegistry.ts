@@ -137,6 +137,8 @@ gamesRouter.post("/games/:gameType/submit-score", requireJwtAuth, (req: Request,
       balance: result.balance,
       pulseScore: result.pulseScore,
       challengesWon: result.challengesWon,
+      rewardRule: result.rewardRule,
+      limitReached: result.limitReached,
     });
   })().catch(next);
 });

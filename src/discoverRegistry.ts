@@ -28,7 +28,9 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logWarn } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { discoverSearchQuerySchema, suggestedCreatorsQuerySchema } from "./validators/discoverSchemas.js";
+import { discoverSearchQuerySchema, suggestedCreatorsQuerySchema, discoverHomeQuerySchema } from "./validators/discoverSchemas.js";
+import { listVibes } from "./services/vibesService.js";
+import { listPulsePosts } from "./services/pulsePostsService.js";
 import { searchUsers, searchContent, getSuggestedCreators } from "./services/discoverService.js";
 import { discoverRequestsTotal } from "./metrics/definitions.js";
 
@@ -36,10 +38,12 @@ const searchLimiter = new TokenBucketRateLimiter("http-discover-search");
 const suggestedCreatorsLimiter = new TokenBucketRateLimiter("http-discover-suggested-creators");
 const SEARCH_RATE_LIMIT = config.discoverRateLimits.search;
 const SUGGESTED_CREATORS_RATE_LIMIT = config.discoverRateLimits.suggestedCreators;
+const homeLimiter = new TokenBucketRateLimiter("http-discover-home");
+const HOME_RATE_LIMIT = config.discoverRateLimits.home;
 
 const discoverRouter = Router();
 
-function rateLimited(res: Response, action: "search" | "suggested_creators"): void {
+function rateLimited(res: Response, action: "search" | "suggested_creators" | "home"): void {
   discoverRequestsTotal.inc({ action, outcome: "rate_limited" });
   res.status(429).json({ success: false, error: "Too many requests. Try again later." });
 }
@@ -96,5 +100,39 @@ discoverRouter.get(
     })().catch(next);
   },
 );
+
+// Improvements round 3 (DIS-I01): Discover's home page used to open with
+// ~25 separate requests. This one request returns what its sections need
+// (suggested creators, trending Vibes, newest Vibes, newest Pulses), with
+// the same privacy, block and Hidden Words rules as each list's own route.
+// The app keeps it for 60 seconds and refreshes it in the background.
+discoverRouter.get("/discover/home", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const queryParsed = discoverHomeQuerySchema.safeParse(req.query);
+  if (!queryParsed.success) {
+    sendValidationError(res, "This request takes no parameters");
+    return;
+  }
+  const callerUserId = req.authUser!.userId;
+
+  (async () => {
+    const allowed = await homeLimiter.consume(callerUserId, HOME_RATE_LIMIT);
+    if (!allowed) {
+      logWarn("Discover home rate limited", { callerUserId });
+      rateLimited(res, "home");
+      return;
+    }
+
+    const [creators, trending, latest, posts] = await Promise.all([
+      getSuggestedCreators(callerUserId, { limit: 20 }),
+      listVibes({ sort: "trending", limit: 20 }, callerUserId),
+      listVibes({ limit: 50 }, callerUserId),
+      listPulsePosts({ limit: 50 }, callerUserId),
+    ]);
+
+    discoverRequestsTotal.inc({ action: "home", outcome: "success" });
+    res.setHeader("Cache-Control", "private, max-age=60, stale-while-revalidate=300");
+    res.status(200).json({ success: true, creators, trending, latest, posts, generatedAt: new Date().toISOString() });
+  })().catch(next);
+});
 
 export { discoverRouter };

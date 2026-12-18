@@ -176,6 +176,10 @@ export type SubmitScoreOutcome =
       balance: CoinBalance;
       pulseScore: number;
       challengesWon: string[];
+      /** Improvements round 3 (GAM-I03): the short rule the result screen shows next to the coins. */
+      rewardRule: string;
+      /** True when the per-game coin limit cut this game's reward. */
+      limitReached: boolean;
     }
   | { outcome: "invalid"; reason: string }
   | { outcome: "not_found" }
@@ -242,6 +246,8 @@ export async function submitScore(
   const scoreRecord = mapScoreRow(scoreResult.rows[0]);
 
   let coinsAwarded = Math.min(score * config.gamesReward.coinsPerPoint, config.gamesReward.maxCoinsPerSession);
+  let limitReached = score * config.gamesReward.coinsPerPoint > config.gamesReward.maxCoinsPerSession;
+  let rewardRule = `${config.gamesReward.coinsPerPoint} coins per point, up to ${config.gamesReward.maxCoinsPerSession.toLocaleString("en-IN")} per game.`;
   const progressId = LEVEL_PROGRESS_ID[gameType];
   if (levelInfo.level !== undefined && progressId) {
     // A level the player hasn't reached yet pays nothing (the phone can't skip ahead).
@@ -251,6 +257,10 @@ export async function submitScore(
     );
     const highest = prog.rows[0]?.highest_level ?? 0;
     coinsAwarded = levelInfo.won === true && levelInfo.level <= highest + 1 ? levelCoinReward(levelInfo.level) : 0;
+    limitReached = false;
+    rewardRule = levelInfo.won === true
+      ? (levelInfo.level <= highest + 1 ? "Each level you clear pays coins, more for higher levels." : "Clear the levels before this one to earn coins here.")
+      : "Win the level to earn its coins.";
   }
   const balance = coinsAwarded > 0 ? await creditCoins(userId, coinsAwarded, `game_score_reward_${gameType}`) : await getBalance(userId);
 
@@ -267,6 +277,8 @@ export async function submitScore(
     balance,
     pulseScore: pulseResult.pulseScore,
     challengesWon,
+    rewardRule,
+    limitReached,
   };
 }
 
