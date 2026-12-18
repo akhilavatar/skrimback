@@ -31,6 +31,14 @@ export const saveItemSchema = z.object({
   postId: z.string().regex(UUID_RE, "postId must be a valid uuid"),
   contentType: z.enum(RESHARE_CONTENT_TYPES).optional(),
   postObj: z.unknown().optional(),
+  /** Improvements round 6 (PUL-P-I08): the save folder; "" = no folder. Saving again moves it. */
+  collection: z.string().trim().max(40).optional(),
+});
+
+/** PUL-P-I08: move an already-saved item into another folder ("" = none). */
+export const moveSavedItemSchema = z.object({
+  postId: z.string().regex(UUID_RE, "postId must be a valid uuid"),
+  collection: z.string().trim().max(40),
 });
 
 /** Matches savedStore.ts's real `unsavePost(postId)` call shape exactly — {postId} only, no contentType. */

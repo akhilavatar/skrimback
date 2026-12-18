@@ -49,8 +49,8 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logInfo, logWarn, logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { saveItemSchema, unsaveItemSchema } from "./validators/savedItemSchemas.js";
-import { listSavedItems, saveItem, unsaveItem } from "./services/savedItemsService.js";
+import { moveSavedItemSchema, saveItemSchema, unsaveItemSchema } from "./validators/savedItemSchemas.js";
+import { listSavedItems, moveSavedItem, saveItem, unsaveItem } from "./services/savedItemsService.js";
 import { listReposts } from "./services/repostsService.js";
 import { resolveVisibleContentAuthor } from "./services/contentAccessService.js";
 import { savedItemsRequestsTotal } from "./metrics/definitions.js";
@@ -122,14 +122,14 @@ savedItemsRouter.get("/skrimchat-saved-items", requireJwtAuth, (req: Request, re
       return;
     }
 
-    const [{ savedPosts, savedFullPosts }, reposts] = await Promise.all([
+    const [{ savedPosts, savedFullPosts, collections }, reposts] = await Promise.all([
       listSavedItems(callerUserId),
       listReposts(callerUserId, { limit: REPOSTED_POSTS_FETCH_LIMIT }),
     ]);
     const repostedPosts = reposts.map((r) => r.originalContentId);
 
     savedItemsRequestsTotal.inc({ action: "list", outcome: "success" });
-    res.status(200).json({ success: true, savedPosts, savedFullPosts, repostedPosts });
+    res.status(200).json({ success: true, savedPosts, savedFullPosts, repostedPosts, collections });
   })().catch(next);
 });
 
@@ -143,7 +143,7 @@ savedItemsRouter.post("/skrimchat-saved-items/save", requireJwtAuth, (req: Reque
     sendValidationError(res, bodyParsed.error.issues[0]?.message ?? "Invalid request body");
     return;
   }
-  const { postId, contentType: contentTypeHint } = bodyParsed.data;
+  const { postId, contentType: contentTypeHint, collection } = bodyParsed.data;
   const callerUserId = req.authUser!.userId;
 
   (async () => {
@@ -161,7 +161,7 @@ savedItemsRouter.post("/skrimchat-saved-items/save", requireJwtAuth, (req: Reque
       return;
     }
 
-    const result = await saveItem(callerUserId, contentType, postId);
+    const result = await saveItem(callerUserId, contentType, postId, collection);
     if (result.isNew) {
       logInfo("Item saved", { postId, contentType, callerUserId });
       logAudit("saved_item_created", { postId, contentType, actorUserId: callerUserId }, true);
@@ -197,6 +197,33 @@ savedItemsRouter.post("/skrimchat-saved-items/unsave", requireJwtAuth, (req: Req
     logAudit("saved_item_removed", { postId, actorUserId: callerUserId }, true);
     savedItemsRequestsTotal.inc({ action: "unsave", outcome: "success" });
     res.status(200).json({ success: true, saved: false });
+  })().catch(next);
+});
+
+// -----------------------------------------------------------------------------
+// POST /skrimchat-saved-items/move — Improvements round 6 (PUL-P-I08)
+// -----------------------------------------------------------------------------
+
+savedItemsRouter.post("/skrimchat-saved-items/move", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const bodyParsed = moveSavedItemSchema.safeParse(req.body);
+  if (!bodyParsed.success) {
+    sendValidationError(res, bodyParsed.error.issues[0]?.message ?? "Invalid request body");
+    return;
+  }
+  const { postId, collection } = bodyParsed.data;
+  const callerUserId = req.authUser!.userId;
+
+  (async () => {
+    if (!(await writeLimiter.consume(callerUserId, WRITE_RATE_LIMIT))) {
+      rateLimited(res, "save");
+      return;
+    }
+    const moved = await moveSavedItem(callerUserId, postId, collection);
+    if (!moved) {
+      res.status(404).json({ success: false, error: "That isn't saved." });
+      return;
+    }
+    res.status(200).json({ success: true, collection: collection || null });
   })().catch(next);
 });
 

@@ -95,6 +95,20 @@ export interface PulsePostView {
   poll: PulsePollView | null;
   /** People tagged "with" in the post. */
   taggedUserIds: string[];
+  /** Improvements round 6 (PUL-I06): when the author last changed the text, or null. */
+  editedAt: string | null;
+  /** PUL-P-I06: the author's description of the photo, for screen readers. */
+  mediaAlt: string | null;
+  /** PUL-P-I05: the link card the author kept on the post, or null. */
+  linkPreview: PulseLinkPreview | null;
+}
+
+export interface PulseLinkPreview {
+  url: string;
+  title: string;
+  description?: string;
+  siteName?: string;
+  imageUrl?: string;
 }
 
 export interface PulsePollView {
@@ -126,6 +140,9 @@ interface PulsePostDbRow {
   unlock_at?: string | Date | null;
   poll?: { options: { id: string; text: string }[] } | null;
   tagged_user_ids?: string[] | null;
+  edited_at?: string | Date | null;
+  media_alt?: string | null;
+  link_preview?: PulseLinkPreview | null;
 }
 
 function mapRow(
@@ -160,6 +177,8 @@ function mapRow(
     view.cover = null;
     view.poll = null;
     view.taggedUserIds = [];
+    view.mediaAlt = null;
+    view.linkPreview = null;
   }
   return view;
 }
@@ -194,6 +213,9 @@ function mapRowRaw(
     scheduled: false,
     poll: null,
     taggedUserIds: [],
+    editedAt: row.edited_at ? new Date(row.edited_at).toISOString() : null,
+    mediaAlt: row.media_alt ?? null,
+    linkPreview: row.link_preview ?? null,
   };
 }
 
@@ -241,6 +263,10 @@ export interface CreatePulsePostInput {
   pollOptions?: string[];
   /** People tagged "with" in the post (account ids). */
   taggedUserIds?: string[];
+  /** PUL-P-I06: description of the photo. */
+  mediaAlt?: string;
+  /** PUL-P-I05: link card shown under the post. */
+  linkPreview?: PulseLinkPreview;
 }
 
 export async function createPulsePost(authorUserId: string, input: CreatePulsePostInput): Promise<PulsePostView> {
@@ -250,8 +276,8 @@ export async function createPulsePost(authorUserId: string, input: CreatePulsePo
   const tagged = await sanitizeTaggedUsers(authorUserId, input.taggedUserIds ?? []);
   const result = await pool.query<PulsePostDbRow>(
     `INSERT INTO pulse_posts (author_user_id, caption, media_url, media_kind, audio_context, mood, bg_color, music, mute_original, kind, title, cover,
-                              created_at, unlock_at, poll, tagged_user_ids)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE($13::timestamptz, now()), $14, $15::jsonb, $16)
+                              created_at, unlock_at, poll, tagged_user_ids, media_alt, link_preview)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE($13::timestamptz, now()), $14, $15::jsonb, $16, $17, $18::jsonb)
      RETURNING *`,
     [
       authorUserId,
@@ -270,6 +296,8 @@ export async function createPulsePost(authorUserId: string, input: CreatePulsePo
       input.unlockAt ?? null,
       input.kind === "article" ? null : pollJson,
       tagged,
+      input.mediaUrl && input.mediaAlt?.trim() ? input.mediaAlt.trim().slice(0, 500) : null,
+      input.linkPreview ? JSON.stringify(input.linkPreview) : null,
     ],
   );
   const row = result.rows[0];
@@ -644,11 +672,16 @@ export async function updatePulsePostCaption(
 
   if (isArticle) {
     await pool.query(
-      `UPDATE pulse_posts SET caption = $2, title = COALESCE($3, title), cover = CASE WHEN $5 THEN $4::jsonb ELSE cover END WHERE id = $1`,
+      `UPDATE pulse_posts SET caption = $2, title = COALESCE($3, title), cover = CASE WHEN $5 THEN $4::jsonb ELSE cover END,
+              edited_at = CASE WHEN caption IS DISTINCT FROM $2 OR ($3::text IS NOT NULL AND title IS DISTINCT FROM $3) THEN now() ELSE edited_at END
+        WHERE id = $1`,
       [id, caption, article.title ?? null, article.cover ? JSON.stringify(article.cover) : null, article.cover !== undefined],
     );
   } else {
-    await pool.query(`UPDATE pulse_posts SET caption = $2 WHERE id = $1`, [id, caption]);
+    await pool.query(
+      `UPDATE pulse_posts SET caption = $2, edited_at = CASE WHEN caption IS DISTINCT FROM $2 THEN now() ELSE edited_at END WHERE id = $1`,
+      [id, caption],
+    );
   }
   const fresh = await getPulsePost(id, requesterId);
   if (fresh.outcome !== "found") return { outcome: "not_found" };

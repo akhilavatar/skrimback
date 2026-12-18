@@ -158,6 +158,20 @@ export const articleCoverSchema = z
   })
   .refine((c) => !!c.theme || !!c.imageUrl, "A cover needs a theme or an imageUrl");
 
+const httpsUrl = (max: number) =>
+  z.string().url().max(max).refine((u) => u.startsWith("https://"), "Links must start with https://");
+
+/** Improvements round 6 (PUL-P-I05): the link card shown under a post. */
+export const pulseLinkPreviewSchema = z
+  .object({
+    url: httpsUrl(2048),
+    title: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(400).optional(),
+    siteName: z.string().trim().max(100).optional(),
+    imageUrl: httpsUrl(2048).optional(),
+  })
+  .strict();
+
 /** Max length of an article's body (normal posts stay at 4000). */
 export const ARTICLE_MAX_CHARS = 20000;
 
@@ -188,6 +202,10 @@ export const createPulsePostSchema = z
     pollOptions: z.array(z.string().trim().min(1).max(100)).min(2).max(6).optional(),
     /** People tagged "with" in the post. */
     taggedUserIds: z.array(z.string().min(1).max(128)).max(20).optional(),
+    /** Improvements round 6 (PUL-P-I06): a short description of the photo for screen readers. */
+    mediaAlt: z.string().max(500).optional(),
+    /** PUL-P-I05: the link card the author kept (they can remove it before posting). */
+    linkPreview: pulseLinkPreviewSchema.optional(),
   })
   .refine((v) => !v.scheduledFor || (Date.parse(v.scheduledFor) > Date.now() + 30_000 && Date.parse(v.scheduledFor) < Date.now() + 366 * 86_400_000), {
     message: "scheduledFor must be in the future (at most a year ahead).",
@@ -251,6 +269,18 @@ export const sparkDecorationsSchema = z
     addYoursChainId: z.string().trim().min(1).max(200).optional(),
     link: z.object({ url: z.string().trim().max(2048).url().refine((u) => /^https:\/\//i.test(u), "link must start with https://"), label: z.string().trim().max(60) }).strict().optional(),
     countdown: z.object({ label: z.string().trim().max(60), targetMs: z.number().int().positive() }).strict().optional(),
+    /** Improvements round 6 (SPK-I03): a Question sticker viewers answer. */
+    question: z.object({ prompt: z.string().trim().min(1).max(120), x: percent.optional(), y: percent.optional() }).strict().optional(),
+    /** SPK-I03: a Poll sticker with 2–4 choices. */
+    poll: z
+      .object({
+        question: z.string().trim().min(1).max(120),
+        options: z.array(z.string().trim().min(1).max(40)).min(2).max(4),
+        x: percent.optional(),
+        y: percent.optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict()
   .refine((d) => JSON.stringify(d).length <= 8000, "decorations are too large");
@@ -398,3 +428,33 @@ export const updateHighlightCollectionSchema = z
     cover: highlightCoverSchema.optional(),
   })
   .refine((v) => v.title || v.emoji || v.cover, { message: "Nothing to update." });
+
+
+// -----------------------------------------------------------------------------
+// Improvements round 6 — Pulse + Spark extras (src/pulseExtrasRegistry.ts)
+// -----------------------------------------------------------------------------
+
+/** PUL-I03: a composer draft kept on the server so it shows on every device. */
+export const pulseDraftSchema = z
+  .object({
+    text: z.string().max(ARTICLE_MAX_CHARS),
+    /** Anything else the composer wants back (mood, colour, poll, tags). Kept small. */
+    extras: z.record(z.unknown()).optional(),
+  })
+  .refine((d) => d.text.trim().length > 0 || (d.extras && Object.keys(d.extras).length > 0), "A draft needs some text.")
+  .refine((d) => JSON.stringify(d.extras ?? {}).length <= 4000, "Draft extras are too large.");
+
+/** SPK-I03: one viewer's answer to a Spark's Question or Poll sticker. */
+export const sparkStickerResponseSchema = z.union([
+  z.object({ kind: z.literal("question"), answer: z.string().trim().min(1).max(300) }).strict(),
+  z.object({ kind: z.literal("poll"), optionIndex: z.number().int().min(0).max(3) }).strict(),
+]);
+
+/** PUL-P-I04: Pulse search. */
+export const pulseSearchQuerySchema = z.object({
+  q: z.string().trim().min(1).max(80),
+  type: z.enum(["posts", "people", "tags"]).optional(),
+});
+
+/** PUL-P-I08: save folders. "" = no folder. */
+export const saveCollectionNameSchema = z.string().trim().max(40);

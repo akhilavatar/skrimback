@@ -71,6 +71,8 @@ async function hydrateSavedItem(
 export interface ListSavedItemsResult {
   savedPosts: string[];
   savedFullPosts: Array<Record<string, unknown>>;
+  /** Improvements round 6 (PUL-P-I08): content id → folder name, only for items in a folder. */
+  collections: Record<string, string>;
 }
 
 /**
@@ -88,7 +90,7 @@ export async function listSavedItems(userId: string, options: { limit?: number; 
   const offset = Math.max(options.offset ?? 0, 0);
 
   const result = await pool.query<SavedItemDbRow>(
-    `SELECT content_type, content_id, created_at FROM saved_items WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+    `SELECT content_type, content_id, created_at, collection FROM saved_items WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
     [userId, limit, offset],
   );
 
@@ -96,15 +98,18 @@ export async function listSavedItems(userId: string, options: { limit?: number; 
 
   const savedPosts: string[] = [];
   const savedFullPosts: Array<Record<string, unknown>> = [];
+  const collections: Record<string, string> = {};
   result.rows.forEach((row, i) => {
     const full = hydrated[i];
     if (full) {
       savedPosts.push(row.content_id);
       savedFullPosts.push(full);
+      const folder = (row as { collection?: string | null }).collection;
+      if (folder) collections[row.content_id] = folder;
     }
   });
 
-  return { savedPosts, savedFullPosts };
+  return { savedPosts, savedFullPosts, collections };
 }
 
 export type SaveItemOutcome = { outcome: "saved"; isNew: boolean };
@@ -121,12 +126,26 @@ export type SaveItemOutcome = { outcome: "saved"; isNew: boolean };
  * resolves+validates the target in the registry layer before calling
  * createRepost.
  */
-export async function saveItem(userId: string, contentType: ReshareContentType, contentId: string): Promise<SaveItemOutcome> {
+export async function saveItem(userId: string, contentType: ReshareContentType, contentId: string, collection?: string): Promise<SaveItemOutcome> {
+  const folder = collection === undefined ? null : collection.trim().slice(0, 40);
   const result = await pool.query(
-    `INSERT INTO saved_items (user_id, content_type, content_id) VALUES ($1, $2, $3) ON CONFLICT (user_id, content_type, content_id) DO NOTHING RETURNING id`,
-    [userId, contentType, contentId],
+    `INSERT INTO saved_items (user_id, content_type, content_id, collection) VALUES ($1, $2, $3, NULLIF($4, ''))
+     ON CONFLICT (user_id, content_type, content_id) DO NOTHING RETURNING id`,
+    [userId, contentType, contentId, folder ?? ""],
   );
-  return { outcome: "saved", isNew: (result.rowCount ?? 0) > 0 };
+  const isNew = (result.rowCount ?? 0) > 0;
+  // Improvements round 6 (PUL-P-I08): saving something already saved, with a folder, moves it there.
+  if (!isNew && folder !== null) await moveSavedItem(userId, contentId, folder);
+  return { outcome: "saved", isNew };
+}
+
+/** PUL-P-I08: put a saved item in a folder ("" = no folder). False when it isn't saved. */
+export async function moveSavedItem(userId: string, contentId: string, collection: string): Promise<boolean> {
+  const r = await pool.query(
+    `UPDATE saved_items SET collection = NULLIF($3, '') WHERE user_id = $1 AND content_id = $2`,
+    [userId, contentId, collection.trim().slice(0, 40)],
+  );
+  return (r.rowCount ?? 0) > 0;
 }
 
 /**
