@@ -666,6 +666,12 @@ export interface JyotishConfig {
   placesRateLimit: RateLimitRule;
   /** "mean" (default) or "true" Rahu/Ketu when a request doesn't say. */
   defaultNodeType: "mean" | "true";
+  /** Round 2: reading explanations, and the editor's saves. */
+  textsReadRateLimit: RateLimitRule;
+  editorWriteRateLimit: RateLimitRule;
+  /** Round 2: user ids who may write drafts / approve them. Approvers may also write. */
+  editorUserIds: string[];
+  approverUserIds: string[];
 }
 
 // -----------------------------------------------------------------------------
@@ -1387,6 +1393,9 @@ const envSchema = z
     ALLOWED_ORIGINS: z.string().optional(),
     // Round 11 (ADM-I05): user ids (comma-separated) allowed to read GET /admin/system. Empty = nobody.
     ADMIN_USER_IDS: z.string().optional(),
+    // Jyotish Mitra round 2: who may write (editors) and approve (approvers) explanation texts. Empty = nobody.
+    JYOTISH_EDITOR_USER_IDS: z.string().optional(),
+    JYOTISH_APPROVER_USER_IDS: z.string().optional(),
     // Local test login (Docker on your own computer, no AWS) — see src/auth/localTestLogin.ts.
     LOCAL_TEST_LOGIN: z.string().optional(),
     LOCAL_TEST_LOGIN_KEY_FILE: z.string().optional(),
@@ -2907,6 +2916,10 @@ export const config: AppConfig = {
     chartRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_CHART", 60, 60 * 1000),
     placesRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_PLACES", 60, 60 * 1000),
     defaultNodeType: process.env.JYOTISH_DEFAULT_NODE === "true" ? "true" : "mean",
+    textsReadRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_TEXTS", 120, 60 * 1000),
+    editorWriteRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_EDITOR_WRITE", 120, 60 * 1000),
+    editorUserIds: csv(env.JYOTISH_EDITOR_USER_IDS),
+    approverUserIds: csv(env.JYOTISH_APPROVER_USER_IDS),
   },
 
   // Not read via the zod-validated `env` object, same as every RATE_LIMIT_*

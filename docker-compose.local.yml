@@ -37,6 +37,9 @@ x-backend-env: &backend-env
   # Required settings — dummy values (payments don't work locally)
   RAZORPAY_KEY_ID: rzp_local_dummy
   RAZORPAY_KEY_SECRET: local_dummy_secret
+  # Jyotish Mitra (local only): the test login "Rajani" can write and approve explanations.
+  JYOTISH_EDITOR_USER_IDS: local-rajani
+  JYOTISH_APPROVER_USER_IDS: local-rajani
 
 services:
   postgres:
