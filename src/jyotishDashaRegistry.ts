@@ -10,6 +10,9 @@
 //   GET /jyotish/profiles/:id/varshaphal?year=[&lat=&lon=]
 //       the solar return chart for a year and its Muntha (birth place unless
 //       a place is given).
+//   GET /jyotish/profiles/:id/report                              (round 10)
+//       everything the full PDF report shows: chart, birth Panchang, all
+//       analysis, Dashas, Sade Sati, life areas, and the text keys to fetch.
 //
 // Owner only: any other profile id answers 404. Birth details are never logged.
 // -----------------------------------------------------------------------------
@@ -23,6 +26,7 @@ import { atDateQuerySchema, profileIdParamSchema, varshaphalQuerySchema } from "
 import { chartForProfile, getProfile, type BirthProfile } from "./services/jyotish/profileService.js";
 import { charDasha, currentVimshottari, vimshottari, yogini } from "./services/jyotish/dasha.js";
 import { gocharAt, saturnSpells, slowTransits, varshaphal } from "./services/jyotish/gochar.js";
+import { fullReport } from "./services/jyotish/lifeAreas.js";
 import type { BirthChart } from "./services/jyotish/chartService.js";
 
 const limiter = new TokenBucketRateLimiter("http-jyotish-dasha");
@@ -122,5 +126,18 @@ jyotishDashaRouter.get("/jyotish/profiles/:id/varshaphal", requireJwtAuth, (req:
       return;
     }
     res.json({ success: true, varshaphal: v });
+  })().catch(next);
+});
+
+jyotishDashaRouter.get("/jyotish/profiles/:id/report", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  (async () => {
+    const loaded = await loadChart(req, res);
+    if (!loaded) return;
+    const { chart, profile } = loaded;
+    res.json({
+      success: true,
+      profile: { id: profile.id, name: profile.name, relation: profile.relation, date: profile.date, time: profile.time, timeAccuracy: profile.timeAccuracy, placeLabel: profile.placeLabel },
+      report: fullReport(chart, profile.date),
+    });
   })().catch(next);
 });
