@@ -656,6 +656,18 @@ export interface CalendarRateLimitConfig {
   write: RateLimitRule;
 }
 
+/**
+ * Jyotish Mitra round 1: rate limits for the chart engine and place search,
+ * plus the default Rahu type. A chart is pure calculation (no database), so
+ * the chart bucket is generous; place search scans the India Post list.
+ */
+export interface JyotishConfig {
+  chartRateLimit: RateLimitRule;
+  placesRateLimit: RateLimitRule;
+  /** "mean" (default) or "true" Rahu/Ketu when a request doesn't say. */
+  defaultNodeType: "mean" | "true";
+}
+
 // -----------------------------------------------------------------------------
 // Coin Wallet — GET /skrimchat-coins/{balance,transactions}, POST
 // /skrimchat-coins/{earn,spend} (src/coinsRegistry.ts). Same
@@ -2422,6 +2434,7 @@ export interface AppConfig {
 
   /** Social Calendar: GET/POST /calendar-events, PATCH/DELETE /calendar-events/:id route rate limits (see CalendarRateLimitConfig doc comment). */
   calendarRateLimits: CalendarRateLimitConfig;
+  jyotish: JyotishConfig;
 
   /** Coin Wallet: GET /skrimchat-coins/balance, GET /skrimchat-coins/transactions route rate limits (see CoinsRateLimitConfig doc comment). */
   coinsRateLimits: CoinsRateLimitConfig;
@@ -2887,6 +2900,13 @@ export const config: AppConfig = {
   calendarRateLimits: {
     read: rateLimitRuleFromEnv("RATE_LIMIT_CALENDAR_READ", 30, 60 * 1000),
     write: rateLimitRuleFromEnv("RATE_LIMIT_CALENDAR_WRITE", 20, 60 * 1000),
+  },
+
+  // Jyotish Mitra round 1 (see JyotishConfig).
+  jyotish: {
+    chartRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_CHART", 60, 60 * 1000),
+    placesRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_PLACES", 60, 60 * 1000),
+    defaultNodeType: process.env.JYOTISH_DEFAULT_NODE === "true" ? "true" : "mean",
   },
 
   // Not read via the zod-validated `env` object, same as every RATE_LIMIT_*

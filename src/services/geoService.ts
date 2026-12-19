@@ -304,3 +304,43 @@ export async function reverseGeocode(lat: number, lon: number): Promise<Area | n
   }
   return offlineAreaByVote(lat, lon);
 }
+
+/**
+ * Jyotish Mitra round 1: find a birth place in India by village / town /
+ * post-office name or by 6-digit PIN code (offline India Post data). Each
+ * result carries the post office's coordinates, which is close enough for a
+ * birth chart (1 km moves the Lagna by about 4 seconds of time). Names that
+ * start with the query come first, then names that contain it.
+ */
+export function searchIndiaPlaces(query: string, limit: number): Array<{ name: string; district: string; state: string; pincode: string; latitude: number; longitude: number }> {
+  const d = load();
+  const q = query.trim();
+  const out: Array<{ name: string; district: string; state: string; pincode: string; latitude: number; longitude: number }> = [];
+  const seen = new Set<string>();
+  const push = (i: number) => {
+    const hit = d.pins[d.pin[i]];
+    if (!hit) return;
+    const row = { name: d.office[i], district: d.districts[hit[0]], state: d.states[hit[1]], pincode: d.pin[i], latitude: d.lat[i] / 1e4, longitude: d.lon[i] / 1e4 };
+    const id = `${key(row.name)}|${row.district}|${row.state}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push(row);
+  };
+  if (/^\d{6}$/.test(q)) {
+    for (let i = 0; i < d.pin.length && out.length < limit; i++) if (d.pin[i] === q) push(i);
+    return out;
+  }
+  const k = key(q);
+  if (k.length < 2) return out;
+  const contains: number[] = [];
+  for (let i = 0; i < d.office.length && out.length < limit; i++) {
+    const name = key(d.office[i] || "");
+    if (name.startsWith(k)) push(i);
+    else if (contains.length < limit && name.includes(k)) contains.push(i);
+  }
+  for (const i of contains) {
+    if (out.length >= limit) break;
+    push(i);
+  }
+  return out;
+}
