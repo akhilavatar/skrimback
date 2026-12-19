@@ -100,9 +100,12 @@ describe("Part 102 — Jyotish Mitra round 2 explanations", () => {
     expect(r.j.entries.find((e: any) => e.key === KEY).status).toBe("approved");
   });
 
-  it("languages list has 50 entries with right-to-left marked", async () => {
-    const r = await call("GET", "/jyotish/languages", reader);
+  it("languages list has 50 entries for editors with right-to-left marked (round 16: readers see live ones)", async () => {
+    const r = await call("GET", "/jyotish/languages?all=1", translator);
     expect(r.j.languages).toHaveLength(50);
     expect(r.j.languages.find((l: any) => l.code === "ur").rtl).toBe(true);
+    const mine = await call("GET", "/jyotish/languages?all=1", reader);
+    expect(mine.j.languages.some((l: any) => l.code === "en")).toBe(true);
+    expect(mine.j.languages.every((l: any) => l.live)).toBe(true);
   });
 });
