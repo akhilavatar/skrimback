@@ -44,6 +44,7 @@ import { discoverRouter } from "./discoverRegistry.js";
 import { savedItemsRouter } from "./savedItemsRegistry.js";
 import { calendarRouter } from "./calendarRegistry.js";
 import { startCalendarReminderScheduler } from "./jobs/calendarReminderJob.js";
+import { startJyotishDailyPushScheduler } from "./jobs/jyotishDailyPushJob.js";
 import { startBlazeReminderScheduler } from "./jobs/blazeReminderJob.js";
 import { startStaleDevicesScheduler, touchDevice } from "./jobs/staleDevicesJob.js";
 import { coinsRouter } from "./coinsRegistry.js";
@@ -71,6 +72,7 @@ import { jyotishTextsRouter } from "./jyotishTextsRegistry.js";
 import { jyotishProfilesRouter } from "./jyotishProfilesRegistry.js";
 import { jyotishPanchangRouter } from "./jyotishPanchangRegistry.js";
 import { jyotishDashaRouter } from "./jyotishDashaRegistry.js";
+import { jyotishHoroscopeRouter } from "./jyotishHoroscopeRegistry.js";
 import { appErrorReportsRouter } from "./appErrorReportsRegistry.js";
 import { pulseExtrasRouter } from "./pulseExtrasRegistry.js";
 import { gameLevelsRouter } from "./gameLevelsRegistry.js";
@@ -4233,6 +4235,7 @@ app.use(jyotishTextsRouter);
 app.use(jyotishProfilesRouter);
 app.use(jyotishPanchangRouter);
 app.use(jyotishDashaRouter);
+app.use(jyotishHoroscopeRouter);
 app.use(appErrorReportsRouter);
 app.use(pulseExtrasRouter);
 app.use(gameLevelsRouter);
@@ -4561,6 +4564,7 @@ heartbeatInterval.unref();
 // function, separate from this simple in-process daily-interval trigger).
 // -----------------------------------------------------------------------------
 const calendarReminderScheduler = startCalendarReminderScheduler();
+const jyotishDailyPushScheduler = startJyotishDailyPushScheduler();
 const blazeReminderScheduler = startBlazeReminderScheduler();
 const staleDevicesScheduler = startStaleDevicesScheduler();
 
@@ -4603,6 +4607,7 @@ function shutdown(signal: string): void {
   clearInterval(inboxSweepInterval);
   clearInterval(mentionSweepInterval);
   calendarReminderScheduler.stop();
+  jyotishDailyPushScheduler.stop();
   blazeReminderScheduler.stop();
   staleDevicesScheduler.stop();
   dataRetentionScheduler.stop();
