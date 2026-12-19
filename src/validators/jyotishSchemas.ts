@@ -189,3 +189,31 @@ export const matchBodySchema = z
     brideProfileId: z.string().regex(UUID_RE, "Invalid profile"),
   })
   .refine((b) => b.groomProfileId !== b.brideProfileId, { message: "Pick two different people", path: ["brideProfileId"] });
+
+// ---- Round 13: Muhurat and Prashna ----
+
+const bodyPlace = {
+  latitude: z.number().min(-60).max(60).transform((v) => Math.round(v * 100) / 100),
+  longitude: z.number().min(-180).max(180).transform((v) => Math.round(v * 100) / 100),
+  timeZone: tzSchema,
+};
+
+export const muhuratBodySchema = z
+  .object({
+    event: z.enum(["marriage", "griha_pravesh", "vehicle", "business", "namkaran", "travel", "property", "general"]),
+    from: dateSchema,
+    days: z.number().int().min(1).max(60).default(30),
+    ...bodyPlace,
+    profileIds: z.array(z.string().regex(UUID_RE, "Invalid profile")).max(2).default([]),
+  })
+  .refine((b) => wallClockMs(b.from, "12:00") !== null, { message: "That date doesn't exist", path: ["from"] })
+  .refine((b) => {
+    const y = Number(b.from.slice(0, 4));
+    return y >= PANCHANG_MIN_YEAR && y <= PANCHANG_MAX_YEAR;
+  }, { message: `Year must be between ${PANCHANG_MIN_YEAR} and ${PANCHANG_MAX_YEAR}`, path: ["from"] });
+
+export const prashnaBodySchema = z.object({
+  topic: z.enum(["marriage", "job", "health", "money", "lost", "travel", "property", "education", "legal", "general"]),
+  latitude: z.number().min(-66).max(66),
+  longitude: z.number().min(-180).max(180),
+});

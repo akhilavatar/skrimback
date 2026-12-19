@@ -686,6 +686,8 @@ export interface JyotishConfig {
   /** Round 9: horoscope, day score and settings routes; how often the daily push job runs. */
   horoscopeRateLimit: RateLimitRule;
   dailyPushIntervalMs: number;
+  /** Round 13: Muhurat finder (heavy: up to 60 full Panchang days). */
+  muhuratRateLimit: RateLimitRule;
 }
 
 // -----------------------------------------------------------------------------
@@ -2943,6 +2945,7 @@ export const config: AppConfig = {
     dashaRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_DASHA", 30, 60 * 1000),
     horoscopeRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_HOROSCOPE", 60, 60 * 1000),
     dailyPushIntervalMs: parsePositiveInt(process.env.JYOTISH_DAILY_PUSH_INTERVAL_MS, 60 * 60 * 1000),
+    muhuratRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_MUHURAT", 6, 60 * 1000),
   },
 
   // Not read via the zod-validated `env` object, same as every RATE_LIMIT_*
