@@ -13,6 +13,8 @@
 //   GET /jyotish/profiles/:id/report                              (round 10)
 //       everything the full PDF report shows: chart, birth Panchang, all
 //       analysis, Dashas, Sade Sati, life areas, and the text keys to fetch.
+//   GET /jyotish/profiles/:id/doshas                              (round 12)
+//       doshas present or absent, weak planets, and the remedy text keys.
 //
 // Owner only: any other profile id answers 404. Birth details are never logged.
 // -----------------------------------------------------------------------------
@@ -27,6 +29,7 @@ import { chartForProfile, getProfile, type BirthProfile } from "./services/jyoti
 import { charDasha, currentVimshottari, vimshottari, yogini } from "./services/jyotish/dasha.js";
 import { gocharAt, saturnSpells, slowTransits, varshaphal } from "./services/jyotish/gochar.js";
 import { fullReport } from "./services/jyotish/lifeAreas.js";
+import { doshaReport } from "./services/jyotish/doshas.js";
 import type { BirthChart } from "./services/jyotish/chartService.js";
 
 const limiter = new TokenBucketRateLimiter("http-jyotish-dasha");
@@ -139,5 +142,13 @@ jyotishDashaRouter.get("/jyotish/profiles/:id/report", requireJwtAuth, (req: Req
       profile: { id: profile.id, name: profile.name, relation: profile.relation, date: profile.date, time: profile.time, timeAccuracy: profile.timeAccuracy, placeLabel: profile.placeLabel },
       report: fullReport(chart, profile.date),
     });
+  })().catch(next);
+});
+
+jyotishDashaRouter.get("/jyotish/profiles/:id/doshas", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  (async () => {
+    const loaded = await loadChart(req, res);
+    if (!loaded) return;
+    res.json({ success: true, timeAccuracy: loaded.chart.birth.timeAccuracy, report: doshaReport(loaded.chart) });
   })().catch(next);
 });
