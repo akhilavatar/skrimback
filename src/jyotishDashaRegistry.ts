@@ -1,0 +1,126 @@
+// -----------------------------------------------------------------------------
+// src/jyotishDashaRegistry.ts — Jyotish Mitra round 8: Dashas and transits.
+//
+//   GET /jyotish/profiles/:id/dashas?at=YYYY-MM-DD
+//       Vimshottari (Mahadasha with Antardashas, and the Pratyantars running
+//       on `at`, today by default), Yogini, and Char (only with a birth time).
+//   GET /jyotish/profiles/:id/transits?at=YYYY-MM-DD&years=5
+//       where the planets are on `at` from the Moon and Lagna, Sade Sati and
+//       Dhaiya across life, and Jupiter, Saturn, Rahu and Ketu sign changes.
+//   GET /jyotish/profiles/:id/varshaphal?year=[&lat=&lon=]
+//       the solar return chart for a year and its Muntha (birth place unless
+//       a place is given).
+//
+// Owner only: any other profile id answers 404. Birth details are never logged.
+// -----------------------------------------------------------------------------
+import { Router } from "express";
+import type { NextFunction, Request, Response } from "express";
+import { config } from "./config.js";
+import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
+import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
+import { sendValidationError } from "./utils/httpResponse.js";
+import { atDateQuerySchema, profileIdParamSchema, varshaphalQuerySchema } from "./validators/jyotishSchemas.js";
+import { chartForProfile, getProfile, type BirthProfile } from "./services/jyotish/profileService.js";
+import { charDasha, currentVimshottari, vimshottari, yogini } from "./services/jyotish/dasha.js";
+import { gocharAt, saturnSpells, slowTransits, varshaphal } from "./services/jyotish/gochar.js";
+import type { BirthChart } from "./services/jyotish/chartService.js";
+
+const limiter = new TokenBucketRateLimiter("http-jyotish-dasha");
+
+export const jyotishDashaRouter = Router();
+
+const tooMany = (res: Response) => res.status(429).json({ success: false, error: "Too many requests. Try again in a minute." });
+
+/** Shared steps: check the id, the rate limit and ownership, then build the chart. */
+async function loadChart(req: Request, res: Response): Promise<{ profile: BirthProfile; chart: BirthChart } | null> {
+  const id = profileIdParamSchema.safeParse(req.params);
+  if (!id.success) {
+    sendValidationError(res, "Invalid profile");
+    return null;
+  }
+  const userId = req.authUser!.userId;
+  if (!(await limiter.consume(userId, config.jyotish.dashaRateLimit))) {
+    tooMany(res);
+    return null;
+  }
+  const profile = await getProfile(userId, id.data.id);
+  if (!profile) {
+    res.status(404).json({ success: false, error: "We couldn't find that profile." });
+    return null;
+  }
+  const chart = chartForProfile(profile, config.jyotish.defaultNodeType);
+  if (!chart) {
+    sendValidationError(res, "This profile's birth details need checking.");
+    return null;
+  }
+  return { profile, chart };
+}
+
+const atMs = (at: string | undefined) => (at ? Date.parse(`${at}T12:00:00Z`) : Date.now());
+
+jyotishDashaRouter.get("/jyotish/profiles/:id/dashas", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const q = atDateQuerySchema.safeParse(req.query);
+  if (!q.success) {
+    sendValidationError(res, q.error.issues[0]?.message ?? "Invalid date");
+    return;
+  }
+  (async () => {
+    const loaded = await loadChart(req, res);
+    if (!loaded) return;
+    const { chart } = loaded;
+    const moon = chart.grahas.find((g) => g.id === "moon")!.longitude;
+    const birth = new Date(chart.birth.utc);
+    res.json({
+      success: true,
+      timeAccuracy: chart.birth.timeAccuracy,
+      vimshottari: vimshottari(moon, birth),
+      current: currentVimshottari(moon, birth, atMs(q.data.at)),
+      yogini: yogini(moon, birth),
+      char: charDasha(chart),
+    });
+  })().catch(next);
+});
+
+jyotishDashaRouter.get("/jyotish/profiles/:id/transits", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const q = atDateQuerySchema.safeParse(req.query);
+  if (!q.success) {
+    sendValidationError(res, q.error.issues[0]?.message ?? "Invalid date");
+    return;
+  }
+  (async () => {
+    const loaded = await loadChart(req, res);
+    if (!loaded) return;
+    const { chart } = loaded;
+    const at = atMs(q.data.at);
+    const nodeType = config.jyotish.defaultNodeType;
+    res.json({
+      success: true,
+      at: new Date(at).toISOString(),
+      moonRashi: chart.summary.moonRashi,
+      lagnaRashi: chart.lagna?.rashi ?? null,
+      gochar: gocharAt(chart, new Date(at), nodeType),
+      saturn: saturnSpells(chart),
+      slow: slowTransits(chart, at - 365.25 * 86_400_000, q.data.years + 1, nodeType),
+    });
+  })().catch(next);
+});
+
+jyotishDashaRouter.get("/jyotish/profiles/:id/varshaphal", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const q = varshaphalQuerySchema.safeParse(req.query);
+  if (!q.success) {
+    sendValidationError(res, q.error.issues[0]?.message ?? "Invalid year");
+    return;
+  }
+  (async () => {
+    const loaded = await loadChart(req, res);
+    if (!loaded) return;
+    const { chart, profile } = loaded;
+    const place = typeof q.data.lat === "number" && typeof q.data.lon === "number" ? { latitude: q.data.lat, longitude: q.data.lon } : { latitude: profile.latitude, longitude: profile.longitude };
+    const v = varshaphal(chart, q.data.year, place, config.jyotish.defaultNodeType);
+    if (!v) {
+      sendValidationError(res, "Pick a year after the birth year.");
+      return;
+    }
+    res.json({ success: true, varshaphal: v });
+  })().catch(next);
+});

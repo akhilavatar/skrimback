@@ -138,3 +138,16 @@ export const calendarYearQuerySchema = z.object({
   year: z.coerce.number().int().min(PANCHANG_MIN_YEAR).max(PANCHANG_MAX_YEAR),
   ...placeQuery,
 });
+
+// ---- Round 8: dashas, transits, Varshaphal ----
+
+export const atDateQuerySchema = z.object({
+  at: dateSchema.refine((d) => wallClockMs(d, "12:00") !== null, "That date doesn't exist").optional(),
+  years: z.coerce.number().int().min(1).max(12).default(5),
+});
+
+export const varshaphalQuerySchema = z.object({
+  year: z.coerce.number().int().min(PANCHANG_MIN_YEAR).max(PANCHANG_MAX_YEAR),
+  lat: z.coerce.number().min(-66).max(66).optional(),
+  lon: z.coerce.number().min(-180).max(180).optional(),
+});
