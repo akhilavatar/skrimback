@@ -162,7 +162,12 @@ export async function approveAll(lang: string, expected: number, by: string): Pr
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const pending = await client.query<{ n: string }>(`SELECT count(*) AS n FROM jyotish_texts WHERE lang = $1 AND draft_simple IS NOT NULL AND draft_title IS NOT NULL`, [lang]);
+    // Only keys still in the catalog, so the count matches what the editor shows.
+    const keys = textCatalog().map((e) => e.key);
+    const pending = await client.query<{ n: string }>(
+      `SELECT count(*) AS n FROM jyotish_texts WHERE lang = $1 AND key = ANY($2::text[]) AND draft_simple IS NOT NULL AND draft_title IS NOT NULL`,
+      [lang, keys],
+    );
     const count = Number(pending.rows[0].n);
     if (count !== expected) {
       await client.query("ROLLBACK");
@@ -172,9 +177,9 @@ export async function approveAll(lang: string, expected: number, by: string): Pr
       `UPDATE jyotish_texts SET title = draft_title, simple = draft_simple, detail = draft_detail, tone = draft_tone,
          version = version + 1, approved_by = $2, approved_at = now(),
          draft_title = NULL, draft_simple = NULL, draft_detail = NULL, draft_tone = NULL, draft_by = NULL, draft_at = NULL
-       WHERE lang = $1 AND draft_simple IS NOT NULL AND draft_title IS NOT NULL
+       WHERE lang = $1 AND key = ANY($3::text[]) AND draft_simple IS NOT NULL AND draft_title IS NOT NULL
        RETURNING key, title, simple, detail, tone`,
-      [lang, by],
+      [lang, by, keys],
     );
     for (const row of r.rows) {
       await client.query(
