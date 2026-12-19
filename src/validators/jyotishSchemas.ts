@@ -151,3 +151,32 @@ export const varshaphalQuerySchema = z.object({
   lat: z.coerce.number().min(-66).max(66).optional(),
   lon: z.coerce.number().min(-180).max(180).optional(),
 });
+
+// ---- Round 9: horoscopes, day score, settings ----
+
+const tzSchema = z.string().trim().min(1).max(64).refine((tz) => isValidTimeZone(tz), "Unknown time zone");
+
+export const horoscopeQuerySchema = z
+  .object({
+    period: z.enum(["day", "week", "month", "year"]).default("day"),
+    date: dateSchema,
+    tz: tzSchema.default("Asia/Kolkata"),
+  })
+  .refine((q) => wallClockMs(q.date, "12:00") !== null, { message: "That date doesn't exist", path: ["date"] })
+  .refine((q) => {
+    const y = Number(q.date.slice(0, 4));
+    return y >= PANCHANG_MIN_YEAR && y <= PANCHANG_MAX_YEAR;
+  }, { message: `Year must be between ${PANCHANG_MIN_YEAR} and ${PANCHANG_MAX_YEAR}`, path: ["date"] });
+
+export const dayScoreQuerySchema = z
+  .object({ date: dateSchema, ...placeQuery })
+  .refine((q) => wallClockMs(q.date, "12:00") !== null, { message: "That date doesn't exist", path: ["date"] });
+
+export const monthScoresQuerySchema = panchangMonthQuerySchema;
+
+export const settingsBodySchema = z.object({
+  dailyPush: z.boolean(),
+  profileId: z.string().regex(UUID_RE, "Invalid profile").nullable(),
+  pushHour: z.number().int().min(0).max(23),
+  timeZone: tzSchema,
+});

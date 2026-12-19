@@ -184,6 +184,12 @@ function buildPushContent(notification: Notification, actorName: string | null):
       return { title: "Request approved", body: `Your request to join ${worldName} was approved.` };
     case "world_join_denied":
       return { title: "Request declined", body: `Your request to join ${worldName} wasn't accepted this time.` };
+    case "jyotish_daily": {
+      // Jyotish Mitra round 9: no birth details, only the day's word and score.
+      const label = metadata.label === "good" ? "A good day" : metadata.label === "mixed" ? "A mixed day" : "Go gently today";
+      const score = typeof metadata.score === "number" ? ` (${metadata.score}/100)` : "";
+      return { title: "Your day", body: `${label}${score}. Open Jyotish Mitra for your Panchang.` };
+    }
     case "calendar_reminder": {
       const personName = typeof metadata.personName === "string" ? metadata.personName : "An event";
       return { title: "Reminder", body: `${personName} is coming up soon.` };
