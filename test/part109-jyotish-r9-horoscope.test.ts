@@ -8,7 +8,6 @@ import { pool } from "../src/db/pool.js";
 import { buildChart } from "../src/services/jyotish/chartService.js";
 import { dayScore, luckyFor, periodWindow, rashifal, spans } from "../src/services/jyotish/horoscope.js";
 import { runJyotishDailyPush } from "../src/jobs/jyotishDailyPushJob.js";
-import { config } from "../src/config.js";
 
 const base = { date: "1990-05-15", time: "10:30", timeAccuracy: "exact" as const, latitude: 17.385, longitude: 78.4867, timeZone: "Asia/Kolkata", nodeType: "mean" as const };
 const delhi = { latitude: 28.61, longitude: 77.21, timeZone: "Asia/Kolkata" };
@@ -69,10 +68,8 @@ describe("Part 109 — routes and daily push", () => {
     });
     return { status: res.status, j: (await res.json().catch(() => ({}))) as any };
   };
-  // Round 19 puts this feature behind the lifetime pass; these tests check the feature itself (part117 checks the pass).
-  let savedPassFeatures: string[] = [];
-  beforeAll(async () => { server = await getTestServer(); savedPassFeatures = config.jyotish.passFeatures.splice(0); });
-  afterAll(async () => { config.jyotish.passFeatures.push(...savedPassFeatures);
+  beforeAll(async () => { server = await getTestServer(); });
+  afterAll(async () => {
     await pool.query(`DELETE FROM jyotish_settings WHERE user_id LIKE 'part109-%'`).catch(() => {});
     await pool.query(`DELETE FROM notifications WHERE recipient_user_id LIKE 'part109-%'`).catch(() => {});
     await pool.query(`DELETE FROM jyotish_profiles WHERE owner_user_id LIKE 'part109-%'`).catch(() => {});

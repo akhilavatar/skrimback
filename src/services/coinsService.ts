@@ -405,9 +405,9 @@ export type CoinPurchaseOutcome =
  */
 export async function purchaseWithCoins(
   userId: string,
-  input: { purchaseType: string; referenceId: string; pricePaise: number; /** Jyotish round 19: a set coin price instead of the base rate. */ coins?: number },
+  input: { purchaseType: string; referenceId: string; pricePaise: number },
 ): Promise<CoinPurchaseOutcome> {
-  const coins = input.coins && input.coins > 0 ? Math.round(input.coins) : coinPriceForPaise(input.pricePaise);
+  const coins = coinPriceForPaise(input.pricePaise);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
