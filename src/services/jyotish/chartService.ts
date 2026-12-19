@@ -61,7 +61,7 @@ export const GRAHA_NAMES: Record<GrahaId, { name: string; english: string }> = {
 };
 
 /** Distance from the Sun (degrees) inside which a graha is combust. [direct, retrograde] */
-const COMBUST_DEG: Partial<Record<GrahaId, [number, number]>> = {
+export const COMBUST_DEG: Partial<Record<GrahaId, [number, number]>> = {
   moon: [12, 12],
   mars: [17, 17],
   mercury: [14, 12],

@@ -131,3 +131,10 @@ export const panchangMonthQuerySchema = z.object({
   month: z.coerce.number().int().min(1).max(12),
   ...placeQuery,
 });
+
+// ---- Round 7: festival calendar and Tithi birthday ----
+
+export const calendarYearQuerySchema = z.object({
+  year: z.coerce.number().int().min(PANCHANG_MIN_YEAR).max(PANCHANG_MAX_YEAR),
+  ...placeQuery,
+});
