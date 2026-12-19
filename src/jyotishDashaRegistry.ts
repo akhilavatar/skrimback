@@ -37,6 +37,7 @@ import { doshaReport } from "./services/jyotish/doshas.js";
 import { forecast100 } from "./services/jyotish/forecast100.js";
 import { lalKitab } from "./services/jyotish/lalKitab.js";
 import type { BirthChart } from "./services/jyotish/chartService.js";
+import { canUse, sendPassRequired } from "./services/jyotish/passService.js";
 
 const limiter = new TokenBucketRateLimiter("http-jyotish-dasha");
 
@@ -142,6 +143,8 @@ jyotishDashaRouter.get("/jyotish/profiles/:id/report", requireJwtAuth, (req: Req
   (async () => {
     const loaded = await loadChart(req, res);
     if (!loaded) return;
+    // Round 19: the full report, life areas and the PDF can be part of the pass.
+    if (!(await canUse(req.authUser!.userId, "report"))) return sendPassRequired(res, "report");
     const { chart, profile } = loaded;
     res.json({
       success: true,

@@ -8,6 +8,7 @@ import { pool } from "../src/db/pool.js";
 import { buildChart } from "../src/services/jyotish/chartService.js";
 import { catalogEntry } from "../src/services/jyotish/textCatalog.js";
 import { fullReport, limbsAt, LIFE_AREAS } from "../src/services/jyotish/lifeAreas.js";
+import { config } from "../src/config.js";
 
 const base = { date: "1990-05-15", time: "10:30", timeAccuracy: "exact" as const, latitude: 17.385, longitude: 78.4867, timeZone: "Asia/Kolkata", nodeType: "mean" as const };
 
@@ -55,8 +56,10 @@ describe("Part 110 — route", () => {
     });
     return { status: res.status, j: (await res.json().catch(() => ({}))) as any };
   };
-  beforeAll(async () => { server = await getTestServer(); });
-  afterAll(async () => { await pool.query(`DELETE FROM jyotish_profiles WHERE owner_user_id LIKE 'part110-%'`).catch(() => {}); });
+  // Round 19 puts this feature behind the lifetime pass; these tests check the feature itself (part117 checks the pass).
+  let savedPassFeatures: string[] = [];
+  beforeAll(async () => { server = await getTestServer(); savedPassFeatures = config.jyotish.passFeatures.splice(0); });
+  afterAll(async () => { config.jyotish.passFeatures.push(...savedPassFeatures); await pool.query(`DELETE FROM jyotish_profiles WHERE owner_user_id LIKE 'part110-%'`).catch(() => {}); });
 
   it("report is owner-only", async () => {
     const created = await call("POST", "/jyotish/profiles", asha, { name: "Asha", relation: "self", ...base });

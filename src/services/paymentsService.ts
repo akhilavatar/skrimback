@@ -16,6 +16,8 @@ import { pool } from "../db/pool.js";
 import { logAudit } from "../logger.js";
 import { createRazorpayOrder, verifyPaymentSignature } from "./razorpayClient.js";
 import { findCoinPack, UnknownCoinPackError } from "./coinsService.js";
+import { config } from "../config.js";
+import { hasPass, PASS_PURCHASE_TYPE, PASS_REFERENCE } from "./jyotish/passService.js";
 
 export interface CreatedOrder {
   orderId: string;
@@ -131,6 +133,15 @@ export async function createOrder(
     }
     amount = row.total_paise;
     currency = "INR";
+  }
+
+  // Jyotish Mitra round 19: the pass price always comes from the server's
+  // setting, and someone who has the pass is never charged again.
+  if (purchaseType === PASS_PURCHASE_TYPE) {
+    if (await hasPass(userId)) throw new AlreadyPaidError(PASS_REFERENCE);
+    amount = config.jyotish.passPricePaise;
+    currency = "INR";
+    referenceId = PASS_REFERENCE;
   }
 
   const receipt = `receipt_${randomUUID()}`;

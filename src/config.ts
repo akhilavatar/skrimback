@@ -691,6 +691,12 @@ export interface JyotishConfig {
   /** Round 16: languages always offered to users, and the approved-text share (percent) that makes any other language live. */
   liveLanguages: string[];
   languageMinCoverage: number;
+  /** Round 19: the lifetime pass. Price in paise (900 = ₹9), coin price (0 = same as the coin packs' rate), features behind it, refund days (0 = none). */
+  passPricePaise: number;
+  passCoins: number;
+  passFeatures: string[];
+  passRefundDays: number;
+  passRateLimit: RateLimitRule;
 }
 
 // -----------------------------------------------------------------------------
@@ -2953,6 +2959,17 @@ export const config: AppConfig = {
     muhuratRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_MUHURAT", 6, 60 * 1000),
     liveLanguages: csv(env.JYOTISH_LIVE_LANGUAGES),
     languageMinCoverage: Math.min(100, parsePositiveInt(process.env.JYOTISH_LANGUAGE_MIN_COVERAGE, 90)),
+    passPricePaise: Math.max(100, parsePositiveInt(process.env.JYOTISH_PASS_PRICE_PAISE, 900)),
+    passCoins: parsePositiveInt(process.env.JYOTISH_PASS_COINS, 0),
+    // Unset = the default split; set to "none" to make everything free.
+    passFeatures:
+      process.env.JYOTISH_PASS_FEATURES === undefined
+        ? ["report", "match", "personal_horoscope"]
+        : process.env.JYOTISH_PASS_FEATURES.trim().toLowerCase() === "none"
+          ? []
+          : process.env.JYOTISH_PASS_FEATURES.split(",").map((s) => s.trim()).filter(Boolean),
+    passRefundDays: parsePositiveInt(process.env.JYOTISH_PASS_REFUND_DAYS, 0),
+    passRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_PASS", 20, 60 * 1000),
   },
 
   // Not read via the zod-validated `env` object, same as every RATE_LIMIT_*
