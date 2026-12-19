@@ -15,6 +15,10 @@
 //       analysis, Dashas, Sade Sati, life areas, and the text keys to fetch.
 //   GET /jyotish/profiles/:id/doshas                              (round 12)
 //       doshas present or absent, weak planets, and the remedy text keys.
+//   GET /jyotish/profiles/:id/forecast100                         (round 15)
+//       one row per year of life for 100 years.
+//   GET /jyotish/profiles/:id/lal-kitab                           (round 15)
+//       Lal Kitab houses, Pakka Ghar, sleeping planets and houses.
 //
 // Owner only: any other profile id answers 404. Birth details are never logged.
 // -----------------------------------------------------------------------------
@@ -30,6 +34,8 @@ import { charDasha, currentVimshottari, vimshottari, yogini } from "./services/j
 import { gocharAt, saturnSpells, slowTransits, varshaphal } from "./services/jyotish/gochar.js";
 import { fullReport } from "./services/jyotish/lifeAreas.js";
 import { doshaReport } from "./services/jyotish/doshas.js";
+import { forecast100 } from "./services/jyotish/forecast100.js";
+import { lalKitab } from "./services/jyotish/lalKitab.js";
 import type { BirthChart } from "./services/jyotish/chartService.js";
 
 const limiter = new TokenBucketRateLimiter("http-jyotish-dasha");
@@ -150,5 +156,26 @@ jyotishDashaRouter.get("/jyotish/profiles/:id/doshas", requireJwtAuth, (req: Req
     const loaded = await loadChart(req, res);
     if (!loaded) return;
     res.json({ success: true, timeAccuracy: loaded.chart.birth.timeAccuracy, report: doshaReport(loaded.chart) });
+  })().catch(next);
+});
+
+jyotishDashaRouter.get("/jyotish/profiles/:id/forecast100", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  (async () => {
+    const loaded = await loadChart(req, res);
+    if (!loaded) return;
+    res.json({ success: true, timeAccuracy: loaded.chart.birth.timeAccuracy, years: forecast100(loaded.chart) });
+  })().catch(next);
+});
+
+jyotishDashaRouter.get("/jyotish/profiles/:id/lal-kitab", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  (async () => {
+    const loaded = await loadChart(req, res);
+    if (!loaded) return;
+    const report = lalKitab(loaded.chart);
+    if (!report) {
+      sendValidationError(res, "Lal Kitab needs the birth time.");
+      return;
+    }
+    res.json({ success: true, timeAccuracy: loaded.chart.birth.timeAccuracy, lalKitab: report });
   })().catch(next);
 });
