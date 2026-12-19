@@ -168,3 +168,60 @@ export function siderealAscendant(utc: Date, latitude: number, longitude: number
   // The ascendant is on the true equinox of date (GAST includes nutation).
   return norm360(tropical - m.nutationLon - m.ayanamsha);
 }
+
+// ---------------------------------------------------------------- round 4
+
+/** Sidereal (Lahiri) Midheaven (10th-house point) for a moment and place. */
+export function siderealMidheaven(utc: Date, longitude: number): number {
+  const m = skyMoment(utc);
+  const ramc = norm360(Astronomy.SiderealTime(m.time) * 15 + longitude) * DEG;
+  const eps = m.trueObliquity * DEG;
+  const mc = norm360(Math.atan2(Math.sin(ramc), Math.cos(ramc) * Math.cos(eps)) / DEG);
+  return norm360(mc - m.nutationLon - m.ayanamsha);
+}
+
+/** Declination (degrees, north positive) of one of the seven visible grahas, of date. */
+export function declination(id: Exclude<GrahaId, "rahu" | "ketu">, utc: Date): number {
+  const observer = new Astronomy.Observer(0, 0, 0);
+  return Astronomy.Equator(BODY[id], utc, observer, true, true).dec;
+}
+
+export interface SunDay {
+  /** Sunrise that starts the Vedic day containing `utc` (null near the poles). */
+  sunrise: Date | null;
+  sunset: Date | null;
+  nextSunrise: Date | null;
+  /** Is `utc` between sunrise and sunset? */
+  isDay: boolean;
+}
+
+/**
+ * The Vedic day (sunrise to next sunrise) around a moment and place.
+ * Sunrise and sunset use the Sun's upper edge with normal refraction, the
+ * same as the published Panchangs that use the "visible sunrise".
+ */
+export function sunDay(utc: Date, latitude: number, longitude: number): SunDay {
+  const observer = new Astronomy.Observer(latitude, longitude, 0);
+  // The sunrise before `utc`: look from 1.2 days earlier and keep the last one before it.
+  let sunrise: Date | null = null;
+  let t = Astronomy.MakeTime(new Date(utc.getTime() - 1.2 * 86_400_000));
+  for (let i = 0; i < 3; i++) {
+    const r = Astronomy.SearchRiseSet(Astronomy.Body.Sun, observer, +1, t, 1.5);
+    if (!r || r.date.getTime() > utc.getTime()) break;
+    sunrise = r.date;
+    t = r.AddDays(0.01);
+  }
+  if (!sunrise) {
+    const alt = Astronomy.Horizon(utc, observer, ...raDec(utc, observer), "normal").altitude;
+    return { sunrise: null, sunset: null, nextSunrise: null, isDay: alt > 0 };
+  }
+  const set = Astronomy.SearchRiseSet(Astronomy.Body.Sun, observer, -1, Astronomy.MakeTime(sunrise), 1.5);
+  const next = Astronomy.SearchRiseSet(Astronomy.Body.Sun, observer, +1, Astronomy.MakeTime(new Date(sunrise.getTime() + 60_000)), 1.5);
+  const sunset = set ? set.date : null;
+  return { sunrise, sunset, nextSunrise: next ? next.date : null, isDay: !!sunset && utc.getTime() < sunset.getTime() };
+}
+
+function raDec(utc: Date, observer: Astronomy.Observer): [number, number] {
+  const eq = Astronomy.Equator(Astronomy.Body.Sun, utc, observer, true, true);
+  return [eq.ra, eq.dec];
+}

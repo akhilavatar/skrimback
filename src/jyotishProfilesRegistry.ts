@@ -6,6 +6,8 @@
 //   PATCH  /jyotish/profiles/:id          change one (whole body, same rules)
 //   DELETE /jyotish/profiles/:id          remove it for good
 //   GET    /jyotish/profiles/:id/chart    its Kundli (calculated, not stored)
+//   GET    /jyotish/profiles/:id/analysis divisional charts, dignities, houses,
+//                                         Ashtakavarga, Shadbala (round 4)
 //
 // Only the owner can see or touch a profile; any other id answers 404.
 // PRIVACY: birth details are never written to logs.
@@ -18,6 +20,7 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { profileBodySchema, profileChartQuerySchema, profileIdParamSchema } from "./validators/jyotishSchemas.js";
+import { analyseChart } from "./services/jyotish/analysis.js";
 import { chartForProfile, countProfiles, createProfile, deleteProfile, getProfile, listProfiles, updateProfile, type ProfileInput } from "./services/jyotish/profileService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-jyotish-profiles-read");
@@ -117,5 +120,21 @@ jyotishProfilesRouter.get("/jyotish/profiles/:id/chart", requireJwtAuth, (req: R
     const chart = chartForProfile(profile, q.data.nodeType ?? config.jyotish.defaultNodeType);
     if (!chart) return sendValidationError(res, "This profile's birth details need fixing. Edit the profile and save it again.");
     res.json({ success: true, profile, chart });
+  })().catch(next);
+});
+
+jyotishProfilesRouter.get("/jyotish/profiles/:id/analysis", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = profileIdParamSchema.safeParse(req.params);
+  const q = profileChartQuerySchema.safeParse(req.query);
+  if (!p.success) return notFound(res);
+  if (!q.success) return sendValidationError(res, "Invalid option");
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.jyotish.profilesReadRateLimit))) return tooMany(res);
+    const profile = await getProfile(userId, p.data.id);
+    if (!profile) return notFound(res);
+    const chart = chartForProfile(profile, q.data.nodeType ?? config.jyotish.defaultNodeType);
+    if (!chart) return sendValidationError(res, "This profile's birth details need fixing. Edit the profile and save it again.");
+    res.json({ success: true, analysis: analyseChart(chart) });
   })().catch(next);
 });
