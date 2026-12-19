@@ -688,6 +688,9 @@ export interface JyotishConfig {
   dailyPushIntervalMs: number;
   /** Round 13: Muhurat finder (heavy: up to 60 full Panchang days). */
   muhuratRateLimit: RateLimitRule;
+  /** Round 16: languages always offered to users, and the approved-text share (percent) that makes any other language live. */
+  liveLanguages: string[];
+  languageMinCoverage: number;
 }
 
 // -----------------------------------------------------------------------------
@@ -1412,6 +1415,8 @@ const envSchema = z
     // Jyotish Mitra round 2: who may write (editors) and approve (approvers) explanation texts. Empty = nobody.
     JYOTISH_EDITOR_USER_IDS: z.string().optional(),
     JYOTISH_APPROVER_USER_IDS: z.string().optional(),
+    // Jyotish Mitra round 16: language codes (comma-separated) offered to users even before they reach the coverage bar.
+    JYOTISH_LIVE_LANGUAGES: z.string().optional(),
     // Local test login (Docker on your own computer, no AWS) — see src/auth/localTestLogin.ts.
     LOCAL_TEST_LOGIN: z.string().optional(),
     LOCAL_TEST_LOGIN_KEY_FILE: z.string().optional(),
@@ -2946,6 +2951,8 @@ export const config: AppConfig = {
     horoscopeRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_HOROSCOPE", 60, 60 * 1000),
     dailyPushIntervalMs: parsePositiveInt(process.env.JYOTISH_DAILY_PUSH_INTERVAL_MS, 60 * 60 * 1000),
     muhuratRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_MUHURAT", 6, 60 * 1000),
+    liveLanguages: csv(env.JYOTISH_LIVE_LANGUAGES),
+    languageMinCoverage: Math.min(100, parsePositiveInt(process.env.JYOTISH_LANGUAGE_MIN_COVERAGE, 90)),
   },
 
   // Not read via the zod-validated `env` object, same as every RATE_LIMIT_*

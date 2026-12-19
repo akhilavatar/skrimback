@@ -229,3 +229,30 @@ export const numerologyBodySchema = z
   .refine((b) => wallClockMs(b.date, "12:00") !== null, { message: "That date doesn't exist", path: ["date"] });
 
 export const tarotBodySchema = z.object({ spread: z.enum(["one", "three", "choice", "five"]).default("three") });
+
+// ---- Round 16: rolling out languages ----
+
+export const exportQuerySchema = z.object({ lang: langSchema });
+
+/** One spreadsheet row, already read by the app. Length limits are checked per row so one bad row doesn't fail the batch. */
+const importRowSchema = z.object({
+  key: textKeySchema,
+  title: z.string().max(2000),
+  simple: z.string().max(8000),
+  detail: z.string().max(12000).nullable().optional(),
+  tone: z
+    .union([z.enum(["supportive", "mixed", "challenging"]), z.literal("")])
+    .nullable()
+    .optional()
+    .transform((t) => (t ? t : null)),
+});
+
+export const importBodySchema = z.object({
+  lang: langSchema.refine((l) => l !== "en", "English is written in the editor, not imported"),
+  rows: z.array(importRowSchema).min(1, "No rows to import").max(200, "Send at most 200 rows at a time"),
+});
+
+export const approveAllBodySchema = z.object({
+  lang: langSchema,
+  expectedCount: z.number().int().min(1).max(100000),
+});
