@@ -180,3 +180,12 @@ export const settingsBodySchema = z.object({
   pushHour: z.number().int().min(0).max(23),
   timeZone: tzSchema,
 });
+
+// ---- Round 11: matching ----
+
+export const matchBodySchema = z
+  .object({
+    groomProfileId: z.string().regex(UUID_RE, "Invalid profile"),
+    brideProfileId: z.string().regex(UUID_RE, "Invalid profile"),
+  })
+  .refine((b) => b.groomProfileId !== b.brideProfileId, { message: "Pick two different people", path: ["brideProfileId"] });
