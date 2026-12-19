@@ -77,7 +77,7 @@ function tropicalTrueLongitude(body: Astronomy.Body, time: Astronomy.AstroTime):
 }
 
 /** Sidereal (Lahiri) longitude of one of the seven visible grahas. */
-function siderealBodyLongitude(id: Exclude<GrahaId, "rahu" | "ketu">, utc: Date): number {
+export function siderealBodyLongitude(id: Exclude<GrahaId, "rahu" | "ketu">, utc: Date): number {
   const m = skyMoment(utc);
   return norm360(tropicalTrueLongitude(BODY[id], m.time) - m.nutationLon - m.ayanamsha);
 }

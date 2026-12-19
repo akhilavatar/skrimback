@@ -103,3 +103,31 @@ export const profileBodySchema = z
   });
 
 export const profileChartQuerySchema = z.object({ nodeType: z.enum(["mean", "true"]).optional() });
+
+// ---- Round 6: Panchang ----
+
+const PANCHANG_MIN_YEAR = 1900;
+const PANCHANG_MAX_YEAR = 2100;
+const placeQuery = {
+  // Rounded to about a kilometre: enough for sunrise to the second, and it lets results be shared in the cache.
+  lat: z.coerce.number().min(-60).max(60, "Panchang works up to 60° north or south").transform((v) => Math.round(v * 100) / 100),
+  lon: z.coerce.number().min(-180).max(180).transform((v) => Math.round(v * 100) / 100),
+  tz: z.string().trim().min(1).max(64).refine((tz) => isValidTimeZone(tz), "Unknown time zone"),
+};
+
+export const panchangQuerySchema = z
+  .object({ date: dateSchema, ...placeQuery, profileId: z.string().regex(UUID_RE, "Invalid profile").optional() })
+  .refine((q) => wallClockMs(q.date, "12:00") !== null, { message: "That date doesn't exist", path: ["date"] })
+  .refine(
+    (q) => {
+      const y = Number(q.date.slice(0, 4));
+      return y >= PANCHANG_MIN_YEAR && y <= PANCHANG_MAX_YEAR;
+    },
+    { message: `Year must be between ${PANCHANG_MIN_YEAR} and ${PANCHANG_MAX_YEAR}`, path: ["date"] },
+  );
+
+export const panchangMonthQuerySchema = z.object({
+  year: z.coerce.number().int().min(PANCHANG_MIN_YEAR).max(PANCHANG_MAX_YEAR),
+  month: z.coerce.number().int().min(1).max(12),
+  ...placeQuery,
+});
