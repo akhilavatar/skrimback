@@ -256,15 +256,3 @@ export const approveAllBodySchema = z.object({
   lang: langSchema,
   expectedCount: z.number().int().min(1).max(100000),
 });
-
-// ---- Round 19: the lifetime pass ----
-
-export const adminPassListQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-  before: z.string().datetime().optional(),
-});
-export const adminPassGrantSchema = z.object({ userId: z.string().trim().min(1).max(128) });
-export const adminPassRevokeSchema = z.object({
-  userId: z.string().trim().min(1).max(128),
-  reason: z.string().trim().min(3, "Add a short reason").max(300),
-});

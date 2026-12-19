@@ -1,5 +1,8 @@
 /* eslint-disable camelcase */
 // Jyotish Mitra round 19: the lifetime pass.
+// The pass was taken out of Jyotish Mitra again (everything is free). This
+// file stays because databases that already ran it expect to find it; the
+// table is unused and can be dropped by a later migration if wanted.
 // One row per person who has the pass. It comes from a Razorpay payment, a
 // coin payment, or an admin gift (order_id says which). An admin can take it
 // away (revoked_at), for example after refunding the money in Razorpay.

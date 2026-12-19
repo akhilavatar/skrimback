@@ -13,7 +13,6 @@ import { logError, logInfo } from "../logger.js";
 import { createNotification } from "../services/notificationsService.js";
 import { dayScore } from "../services/jyotish/horoscope.js";
 import { chartForProfile, getProfile } from "../services/jyotish/profileService.js";
-import { canUse } from "../services/jyotish/passService.js";
 
 interface DueRow {
   user_id: string;
@@ -37,8 +36,6 @@ export async function runJyotishDailyPush(now: Date = new Date()): Promise<{ che
     try {
       const local = localParts(now, row.time_zone);
       if (local.hour < row.push_hour) continue;
-      // Round 19: the personal daily push is part of the personal horoscope.
-      if (!(await canUse(row.user_id, "personal_horoscope"))) continue;
       const claim = await pool.query(
         `UPDATE jyotish_settings SET last_sent_date = $2 WHERE user_id = $1 AND (last_sent_date IS NULL OR last_sent_date < $2) RETURNING user_id`,
         [row.user_id, local.date],

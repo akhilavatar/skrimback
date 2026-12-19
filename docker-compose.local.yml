@@ -41,11 +41,9 @@ x-backend-env: &backend-env
   # Never put live (rzp_live_) keys here.
   RAZORPAY_KEY_ID: ${RAZORPAY_TEST_KEY_ID:-rzp_local_dummy}
   RAZORPAY_KEY_SECRET: ${RAZORPAY_TEST_KEY_SECRET:-local_dummy_secret}
-  # Jyotish Mitra (local only): the test login "Rajani" can write and approve explanations,
-  # and (round 19) see, give and take away lifetime passes.
+  # Jyotish Mitra (local only): the test login "Rajani" can write and approve explanations.
   JYOTISH_EDITOR_USER_IDS: local-rajani
   JYOTISH_APPROVER_USER_IDS: local-rajani
-  ADMIN_USER_IDS: local-rajani
 
 services:
   postgres:

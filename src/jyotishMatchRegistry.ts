@@ -17,7 +17,6 @@ import { sendValidationError } from "./utils/httpResponse.js";
 import { matchBodySchema } from "./validators/jyotishSchemas.js";
 import { matchCharts } from "./services/jyotish/matching.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
-import { canUse, sendPassRequired } from "./services/jyotish/passService.js";
 
 const limiter = new TokenBucketRateLimiter("http-jyotish-match");
 
@@ -35,8 +34,6 @@ jyotishMatchRouter.post("/jyotish/match", requireJwtAuth, (req: Request, res: Re
       res.status(429).json({ success: false, error: "Too many requests. Try again in a minute." });
       return;
     }
-    // Round 19: matching can be part of the pass.
-    if (!(await canUse(userId, "match"))) return sendPassRequired(res, "match");
     const [groom, bride] = await Promise.all([getProfile(userId, b.data.groomProfileId), getProfile(userId, b.data.brideProfileId)]);
     if (!groom || !bride) {
       res.status(404).json({ success: false, error: "We couldn't find that profile." });

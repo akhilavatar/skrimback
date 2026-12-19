@@ -22,7 +22,6 @@ import { dayScoreQuerySchema, horoscopeQuerySchema, monthScoresQuerySchema, prof
 import { dayScore, monthScores, rashifal } from "./services/jyotish/horoscope.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
 import { getSettings, saveSettings } from "./services/jyotish/settingsService.js";
-import { canUse, sendPassRequired } from "./services/jyotish/passService.js";
 
 const limiter = new TokenBucketRateLimiter("http-jyotish-horoscope");
 const heavyLimiter = new TokenBucketRateLimiter("http-jyotish-month-scores");
@@ -59,8 +58,6 @@ jyotishHoroscopeRouter.get("/jyotish/profiles/:id/day-score", requireJwtAuth, (r
   const userId = req.authUser!.userId;
   (async () => {
     if (!(await limiter.consume(userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
-    // Round 19: the personal horoscope can be part of the pass.
-    if (!(await canUse(userId, "personal_horoscope"))) return sendPassRequired(res, "personal_horoscope");
     const profile = await getProfile(userId, id.data.id);
     if (!profile) return notFound(res);
     const chart = chartForProfile(profile, config.jyotish.defaultNodeType);
@@ -83,7 +80,6 @@ jyotishHoroscopeRouter.get("/jyotish/profiles/:id/month-scores", requireJwtAuth,
   const userId = req.authUser!.userId;
   (async () => {
     if (!(await heavyLimiter.consume(userId, config.jyotish.calendarRateLimit))) return tooMany(res);
-    if (!(await canUse(userId, "personal_horoscope"))) return sendPassRequired(res, "personal_horoscope");
     const profile = await getProfile(userId, id.data.id);
     if (!profile) return notFound(res);
     const chart = chartForProfile(profile, config.jyotish.defaultNodeType);
