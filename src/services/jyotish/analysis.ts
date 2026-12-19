@@ -14,6 +14,8 @@ import { VARGAS, vargaSign, type Varga } from "./vargas.js";
 import { siderealMidheaven, type GrahaId } from "./astro.js";
 import type { BirthChart } from "./chartService.js";
 import { registerCatalogEntries } from "./textCatalog.js";
+import { findYogas, type YogaFound } from "./yogas.js";
+import { kpChart, type KpChart } from "./kp.js";
 
 registerCatalogEntries({ id: "dignity", label: "How well a planet is placed" }, [
   { key: "dignity.exalted", label: "Exalted", hasTone: false },
@@ -55,6 +57,9 @@ export interface ChartAnalysis {
   shadbala: Shadbala | null;
   /** Houses are counted from the Moon when the birth time is unknown. */
   basis: "lagna" | "moon";
+  /** Round 5. */
+  yogas: YogaFound[];
+  kp: KpChart | null;
 }
 
 export function analyseChart(chart: BirthChart): ChartAnalysis {
@@ -103,5 +108,7 @@ export function analyseChart(chart: BirthChart): ChartAnalysis {
     ashtakavarga: av,
     shadbala: chart.lagna ? shadbala(chart, mc) : null,
     basis: chart.lagna ? "lagna" : "moon",
+    yogas: findYogas(chart),
+    kp: kpChart(chart),
   };
 }
