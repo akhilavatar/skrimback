@@ -676,6 +676,9 @@ export interface JyotishConfig {
   profilesReadRateLimit: RateLimitRule;
   profilesWriteRateLimit: RateLimitRule;
   maxProfilesPerUser: number;
+  /** Round 6: GET /jyotish/panchang and /jyotish/panchang/month. */
+  panchangRateLimit: RateLimitRule;
+  panchangMonthRateLimit: RateLimitRule;
 }
 
 // -----------------------------------------------------------------------------
@@ -2927,6 +2930,8 @@ export const config: AppConfig = {
     profilesReadRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_PROFILES_READ", 120, 60 * 1000),
     profilesWriteRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_PROFILES_WRITE", 30, 60 * 1000),
     maxProfilesPerUser: parsePositiveInt(process.env.JYOTISH_MAX_PROFILES, 25),
+    panchangRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_PANCHANG", 60, 60 * 1000),
+    panchangMonthRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_PANCHANG_MONTH", 10, 60 * 1000),
   },
 
   // Not read via the zod-validated `env` object, same as every RATE_LIMIT_*
