@@ -217,3 +217,15 @@ export const prashnaBodySchema = z.object({
   latitude: z.number().min(-66).max(66),
   longitude: z.number().min(-180).max(180),
 });
+
+// ---- Round 14: numerology, Tarot ----
+
+export const numerologyBodySchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    date: dateSchema,
+    system: z.enum(["chaldean", "pythagorean"]).default("chaldean"),
+  })
+  .refine((b) => wallClockMs(b.date, "12:00") !== null, { message: "That date doesn't exist", path: ["date"] });
+
+export const tarotBodySchema = z.object({ spread: z.enum(["one", "three", "choice", "five"]).default("three") });
