@@ -679,6 +679,8 @@ export interface JyotishConfig {
   /** Round 6: GET /jyotish/panchang and /jyotish/panchang/month. */
   panchangRateLimit: RateLimitRule;
   panchangMonthRateLimit: RateLimitRule;
+  /** Round 7: GET /jyotish/calendar and the Tithi birthday (a whole year each). */
+  calendarRateLimit: RateLimitRule;
 }
 
 // -----------------------------------------------------------------------------
@@ -2932,6 +2934,7 @@ export const config: AppConfig = {
     maxProfilesPerUser: parsePositiveInt(process.env.JYOTISH_MAX_PROFILES, 25),
     panchangRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_PANCHANG", 60, 60 * 1000),
     panchangMonthRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_PANCHANG_MONTH", 10, 60 * 1000),
+    calendarRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_CALENDAR", 6, 60 * 1000),
   },
 
   // Not read via the zod-validated `env` object, same as every RATE_LIMIT_*
