@@ -69,3 +69,37 @@ export const saveDraftSchema = z.object({
 });
 
 export const langBodySchema = z.object({ lang: langSchema });
+
+// ---- Round 3: birth profiles ----
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const profileIdParamSchema = z.object({ id: z.string().regex(UUID_RE, "Invalid profile") });
+
+export const profileBodySchema = z
+  .object({
+    name: z.string().trim().min(1, "Add a name").max(80),
+    relation: z.enum(["self", "family", "friend", "child", "other"]),
+    date: dateSchema,
+    time: timeSchema.nullable().optional(),
+    timeAccuracy: z.enum(["exact", "approximate", "unknown"]),
+    timeWindowMinutes: z.number().int().min(5).max(240).nullable().optional(),
+    latitude: z.number().min(-89.9).max(89.9),
+    longitude: z.number().min(-180).max(180),
+    placeLabel: z.string().trim().max(160).nullable().optional(),
+    timeZone: z.string().trim().min(1).max(64).refine((tz) => isValidTimeZone(tz), "Unknown time zone").nullable().optional(),
+    utcOffsetMinutes: z.number().int().min(-14 * 60).max(14 * 60).nullable().optional(),
+    consentConfirmed: z.boolean().optional(),
+  })
+  .refine((b) => b.timeAccuracy === "unknown" || !!b.time, { message: "Add the birth time, or choose 'I don't know'", path: ["time"] })
+  .refine((b) => !!b.timeZone || typeof b.utcOffsetMinutes === "number", { message: "Pick the birth place again", path: ["timeZone"] })
+  .refine((b) => wallClockMs(b.date, b.time ?? "12:00") !== null, { message: "That date doesn't exist", path: ["date"] })
+  .refine((b) => {
+    const y = Number(b.date.slice(0, 4));
+    return y >= MIN_BIRTH_YEAR && y <= MAX_BIRTH_YEAR;
+  }, { message: `Birth year must be between ${MIN_BIRTH_YEAR} and ${MAX_BIRTH_YEAR}`, path: ["date"] })
+  .refine((b) => new Date(`${b.date}T00:00:00Z`).getTime() <= Date.now() + 86_400_000, { message: "The birth date can't be in the future", path: ["date"] })
+  .refine((b) => b.relation === "self" || b.consentConfirmed === true, {
+    message: "Please confirm you have this person's permission (or are their parent or guardian)",
+    path: ["consentConfirmed"],
+  });
+
+export const profileChartQuerySchema = z.object({ nodeType: z.enum(["mean", "true"]).optional() });

@@ -672,6 +672,10 @@ export interface JyotishConfig {
   /** Round 2: user ids who may write drafts / approve them. Approvers may also write. */
   editorUserIds: string[];
   approverUserIds: string[];
+  /** Round 3: birth profiles. */
+  profilesReadRateLimit: RateLimitRule;
+  profilesWriteRateLimit: RateLimitRule;
+  maxProfilesPerUser: number;
 }
 
 // -----------------------------------------------------------------------------
@@ -2920,6 +2924,9 @@ export const config: AppConfig = {
     editorWriteRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_EDITOR_WRITE", 120, 60 * 1000),
     editorUserIds: csv(env.JYOTISH_EDITOR_USER_IDS),
     approverUserIds: csv(env.JYOTISH_APPROVER_USER_IDS),
+    profilesReadRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_PROFILES_READ", 120, 60 * 1000),
+    profilesWriteRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_PROFILES_WRITE", 30, 60 * 1000),
+    maxProfilesPerUser: parsePositiveInt(process.env.JYOTISH_MAX_PROFILES, 25),
   },
 
   // Not read via the zod-validated `env` object, same as every RATE_LIMIT_*
