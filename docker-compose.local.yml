@@ -18,7 +18,8 @@
 # Without that file, LiveKit is simply off and everything else still works.
 #
 # Not available locally (they need AWS / outside services): photo & video
-# uploads (S3), real payments (Razorpay), push notifications to closed apps.
+# uploads (S3), real payments (Razorpay; test mode can be switched on, see
+# RAZORPAY_TEST_KEY_ID below), push notifications to closed apps.
 # Everything else works.
 # Everything is kept between runs (Docker volumes). Start fresh with:
 #   docker compose -f docker-compose.local.yml down -v
@@ -34,12 +35,17 @@ x-backend-env: &backend-env
   COGNITO_REGION: local
   COGNITO_USER_POOL_ID: local_test
   COGNITO_APP_CLIENT_ID: local-test-client
-  # Required settings — dummy values (payments don't work locally)
-  RAZORPAY_KEY_ID: rzp_local_dummy
-  RAZORPAY_KEY_SECRET: local_dummy_secret
-  # Jyotish Mitra (local only): the test login "Rajani" can write and approve explanations.
+  # Required settings. Dummy values by default (payments don't work). To try
+  # payments with Razorpay TEST MODE (no real money), start with
+  #   RAZORPAY_TEST_KEY_ID=rzp_test_... RAZORPAY_TEST_KEY_SECRET=... docker compose ...
+  # Never put live (rzp_live_) keys here.
+  RAZORPAY_KEY_ID: ${RAZORPAY_TEST_KEY_ID:-rzp_local_dummy}
+  RAZORPAY_KEY_SECRET: ${RAZORPAY_TEST_KEY_SECRET:-local_dummy_secret}
+  # Jyotish Mitra (local only): the test login "Rajani" can write and approve explanations,
+  # and (round 19) see, give and take away lifetime passes.
   JYOTISH_EDITOR_USER_IDS: local-rajani
   JYOTISH_APPROVER_USER_IDS: local-rajani
+  ADMIN_USER_IDS: local-rajani
 
 services:
   postgres:
@@ -136,7 +142,7 @@ services:
       COGNITO_DOMAIN: local.test
       CLOUDFRONT_DOMAIN: localhost
       S3_BUCKET: local
-      RAZORPAY_KEY_ID: rzp_local_dummy
+      RAZORPAY_KEY_ID: ${RAZORPAY_TEST_KEY_ID:-rzp_local_dummy}
       AWS_REGION: local
     ports:
       - "8080:80"

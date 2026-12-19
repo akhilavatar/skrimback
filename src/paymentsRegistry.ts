@@ -42,6 +42,7 @@ import { createOrderSchema, verifyPaymentSchema } from "./validators/paymentSche
 import { AdCampaignNotPayableError, AlreadyPaidError, createOrder, verifyAndMarkPaid, WorldNotForSaleError } from "./services/paymentsService.js";
 import { maybeCreditCoinPackPurchase, UnknownCoinPackError } from "./services/coinsService.js";
 import { maybeActivateAdCampaignPurchase } from "./services/promoteService.js";
+import { maybeActivatePassPurchase, PASS_PURCHASE_TYPE } from "./services/jyotish/passService.js";
 import { paymentOrdersCreatedTotal, paymentVerificationsTotal } from "./metrics/definitions.js";
 
 const createOrderLimiter = new TokenBucketRateLimiter("http-payments-create-order");
@@ -52,7 +53,7 @@ const VERIFY_RATE_LIMIT = config.paymentsRateLimits.verify;
 // See metrics/definitions.ts's paymentOrdersCreatedTotal doc comment for why
 // this bounding exists — the validator allows an open purchaseType string,
 // but the metric label must stay bounded cardinality.
-const KNOWN_PURCHASE_TYPES = new Set(["world_subscription", "ad_campaign", "coin_pack"]);
+const KNOWN_PURCHASE_TYPES = new Set(["world_subscription", "ad_campaign", "coin_pack", "jyotish_pass"]);
 function purchaseTypeMetricLabel(purchaseType: string): string {
   return KNOWN_PURCHASE_TYPES.has(purchaseType) ? purchaseType : "other";
 }
@@ -91,6 +92,10 @@ paymentsRouter.post("/payments/create-order", requireJwtAuth, (req: Request, res
       // Fix: Coin Wallet real-money/fake-balance gap — an unrecognized
       // coin_pack amount is rejected here, before any Razorpay order is
       // created (see paymentsService.ts's createOrder doc comment).
+      if (err instanceof AlreadyPaidError && purchaseType === PASS_PURCHASE_TYPE) {
+        res.status(409).json({ success: false, code: "ALREADY_PAID", alreadyPaid: true, error: "You already have the Jyotish Mitra pass." });
+        return;
+      }
       if (err instanceof AlreadyPaidError) {
         res.status(409).json({
           success: false,
@@ -180,6 +185,8 @@ paymentsRouter.post("/payments/verify", requireJwtAuth, (req: Request, res: Resp
         // see promoteService.ts's maybeActivateAdCampaignPurchase doc
         // comment.
         const adCampaignResult = await maybeActivateAdCampaignPurchase(userId, razorpay_order_id, result.purchaseType);
+        // Jyotish Mitra round 19: the lifetime pass. No-op for other purchase types.
+        const passResult = await maybeActivatePassPurchase(userId, razorpay_order_id, result.amount, result.purchaseType);
         logAudit("payment_verified", { actorUserId: userId, orderId: razorpay_order_id, amount: result.amount, currency: result.currency, purchaseType: result.purchaseType, coinsCredited: creditResult.credited ? creditResult.coins : 0 }, true);
 
         res.json({
@@ -187,6 +194,7 @@ paymentsRouter.post("/payments/verify", requireJwtAuth, (req: Request, res: Resp
           ...(repeat ? { alreadyVerified: true } : {}),
           ...(creditResult.credited ? { coinsCredited: creditResult.coins, balance: creditResult.balance } : {}),
           ...(adCampaignResult.activated ? { campaignActivated: true, campaign: adCampaignResult.campaign } : {}),
+          ...(passResult.activated ? { jyotishPassActivated: true } : {}),
         });
         return;
       }
