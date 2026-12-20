@@ -16,6 +16,8 @@
 //   JYOTISH_RULE_CHAR_CO_LORDS       nodes (default) | mars_saturn
 //   JYOTISH_RULE_PURNIMANTA_ADHIKA   keep (default) | shift
 //   JYOTISH_RULE_CHARA_KARAKAS       7 (default) | 8
+//   JYOTISH_RULE_SUNRISE             visible (default) | centre      (round 28)
+//   JYOTISH_RULE_NAGA_PANCHAMI       advance (default) | plain       (round 28)
 //
 // An unknown value falls back to the default. GET /jyotish/rules shows the
 // rules in use, so the app and the astrologer can see them.
@@ -142,6 +144,26 @@ export const RULE_DEFS = [
       { value: "8", label: "Eight, with Rahu counted backward from the end of its sign" },
     ],
     default: "7",
+  },
+  {
+    id: "sunrise",
+    env: "JYOTISH_RULE_SUNRISE",
+    label: "Sunrise and sunset (round 28)",
+    choices: [
+      { value: "visible", label: "When the Sun's upper edge touches the horizon, with the air's bending of light, as most printed Panchangs do" },
+      { value: "centre", label: "When the Sun's centre is on the horizon, without the air's bending (the geometric sunrise of the older texts)" },
+    ],
+    default: "visible",
+  },
+  {
+    id: "nagaPanchami",
+    env: "JYOTISH_RULE_NAGA_PANCHAMI",
+    label: "Naga Panchami date (round 28)",
+    choices: [
+      { value: "advance", label: "A day earlier when Panchami starts in the first 1.2 day-hours of Chaturthi's day and ends in the first tenth of the next day (Calendrical Calculations)" },
+      { value: "plain", label: "The day Panchami holds at sunrise" },
+    ],
+    default: "advance",
   },
 ] as const satisfies readonly RuleDef[];
 
