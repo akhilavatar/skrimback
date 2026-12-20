@@ -306,6 +306,15 @@ export const kpHoraryQuerySchema = nearPlaceQuerySchema.extend({
 });
 export const kpTimeCheckQuerySchema = nearPlaceQuerySchema;
 
+// ---- Round 29: KP transits ----
+const grahaIdSchema = z.enum(["sun", "moon", "mars", "mercury", "jupiter", "venus", "saturn", "rahu", "ketu"]);
+export const kpTransitQuerySchema = z.object({
+  planet: grahaIdSchema,
+  days: z.coerce.number().int().min(1).max(1098).default(30),
+  star: grahaIdSchema.optional(),
+  sub: grahaIdSchema.optional(),
+});
+
 // ---- Round 22: names and baby names ----
 
 export const nameQuerySchema = z.object({ name: z.string().trim().min(1, "Type a name").max(60) });

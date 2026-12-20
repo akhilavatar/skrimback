@@ -20,6 +20,7 @@ import type { BirthChart } from "./chartService.js";
 import { aspectHouses, NATURAL, SIGN_LORD, type Planet7 } from "./dignity.js";
 import { registerCatalogEntries } from "./textCatalog.js";
 import { beneficsOf, jyotishRules, type JyotishRules } from "./ruleSettings.js";
+import { vimshottari } from "./dasha.js";
 
 export const KOOTAS = [
   { id: "varna", label: "Varna", max: 1 },
@@ -45,6 +46,7 @@ registerCatalogEntries({ id: "matching", label: "Kundli matching" }, [
   { key: "match.bhakoot_dosha", label: "Bhakoot dosha", hasTone: false },
   { key: "match.manglik", label: "Manglik dosha", hasTone: false },
   { key: "match.manglik_bhanga", label: "Manglik dosha cancelled", hasTone: false },
+  { key: "match.dasa_porutham", label: "Dasa Porutham (the two Dasha timelines)", hasTone: false },
   ...PORUTHAMS.map((p) => ({ key: `porutham.${p}`, label: `Porutham: ${p.replace("_", " ")}`, hasTone: false })),
   { key: "match.synastry", label: "How the two charts touch each other", hasTone: false },
 ]);
@@ -311,7 +313,59 @@ export interface MatchResult {
   manglik: { groom: Manglik; bride: Manglik; bothManglik: boolean };
   poruthams: Porutham[];
   synastry: Overlay[];
+  dasaPorutham: DasaPorutham;
   notes: string[];
+}
+
+// ---- Dasa Porutham (round 29) ----
+// In our own words, following KP Reader 4's view that this is a weak check
+// beside each person's own chart:
+//   1. the Mahadasha lords both people were born in should not be enemies
+//   2. Dasa Sandhi: both should not change Mahadasha within six months of
+//      each other (checked over the next 30 years)
+//   3. the same Mahadasha lord running for both at once is shown for the
+//      astrologer, not counted against the match
+
+export interface DasaPorutham {
+  birthLords: { groom: GrahaId; bride: GrahaId; relation: "friends" | "neutral" | "enemies" };
+  sandhi: Array<{ groomChange: string; brideChange: string; groomNext: GrahaId; brideNext: GrahaId }>;
+  sameLord: Array<{ lord: GrahaId; from: string; to: string }>;
+  ok: boolean;
+  key: "match.dasa_porutham";
+}
+
+const NODE_AS: Record<string, Planet7> = { rahu: "saturn", ketu: "mars" };
+const asPlanet = (g: GrahaId): Planet7 => (g === "rahu" || g === "ketu" ? NODE_AS[g] : (g as Planet7));
+
+export function dasaPorutham(groom: BirthChart, bride: BirthChart, now = new Date()): DasaPorutham {
+  const moon = (c: BirthChart) => c.grahas.find((x) => x.id === "moon")!.longitude;
+  const vg = vimshottari(moon(groom), new Date(groom.birth.utc));
+  const vb = vimshottari(moon(bride), new Date(bride.birth.utc));
+  const lg = vg.balance.lord;
+  const lb = vb.balance.lord;
+  const a = asPlanet(lg), b = asPlanet(lb);
+  const ra = a === b ? 1 : (NATURAL[a][b] ?? 0);
+  const rb = a === b ? 1 : (NATURAL[b][a] ?? 0);
+  const relation = ra < 0 && rb < 0 ? "enemies" : ra > 0 && rb > 0 ? "friends" : "neutral";
+  const from = now.getTime();
+  const until = from + 30 * 365.25 * 86_400_000;
+  const changes = (v: typeof vg) =>
+    v.mahadashas.slice(1).map((m) => ({ at: Date.parse(m.start), lord: m.lord })).filter((c) => c.at >= from && c.at <= until);
+  const cg = changes(vg), cb = changes(vb);
+  const HALF_YEAR = 182.6 * 86_400_000;
+  const sandhi = cg.flatMap((x) => cb.filter((y) => Math.abs(x.at - y.at) <= HALF_YEAR).map((y) => ({
+    groomChange: new Date(x.at).toISOString(), brideChange: new Date(y.at).toISOString(), groomNext: x.lord, brideNext: y.lord,
+  })));
+  const sameLord: DasaPorutham["sameLord"] = [];
+  for (const m of vg.mahadashas) {
+    for (const n of vb.mahadashas) {
+      if (m.lord !== n.lord) continue;
+      const s = Math.max(Date.parse(m.start), Date.parse(n.start), from);
+      const e = Math.min(Date.parse(m.end), Date.parse(n.end), until);
+      if (e > s) sameLord.push({ lord: m.lord, from: new Date(s).toISOString(), to: new Date(e).toISOString() });
+    }
+  }
+  return { birthLords: { groom: lg, bride: lb, relation }, sandhi, sameLord, ok: relation !== "enemies" && sandhi.length === 0, key: "match.dasa_porutham" };
 }
 
 export function matchCharts(groom: BirthChart, bride: BirthChart): MatchResult {
@@ -327,9 +381,11 @@ export function matchCharts(groom: BirthChart, bride: BirthChart): MatchResult {
     manglik: { groom: mg, bride: mb, bothManglik },
     poruthams: poruthams(g, b),
     synastry: synastry(groom, bride),
+    dasaPorutham: dasaPorutham(groom, bride),
     notes: [
       "Guna Milan looks only at the two Moons. A full match also weighs the 7th house, Navamsa and Dashas.",
       "Vashya, Yoni and Gana tables vary between schools; this first version is for the astrologer to confirm.",
+      "Dasa Porutham is a weak check (KP Reader 4): each person's own chart for health, long life and harmony matters more.",
       ...(bothManglik ? ["Both charts are Manglik, which traditionally cancels the dosha for the couple."] : []),
     ],
   };
