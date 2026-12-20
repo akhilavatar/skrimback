@@ -44,6 +44,19 @@ x-backend-env: &backend-env
   # Jyotish Mitra (local only): the test login "Rajani" can write and approve explanations.
   JYOTISH_EDITOR_USER_IDS: local-rajani
   JYOTISH_APPROVER_USER_IDS: local-rajani
+  # Jyotish Mitra round 26 rule settings. Remove the # and change a value to
+  # try another school's rule; GET /jyotish/rules lists every choice.
+  # JYOTISH_RULE_KP_AYANAMSHA: krishnamurti      # or lahiri
+  # JYOTISH_RULE_SUN_MIN_RUPAS: "6.5"            # or "5"
+  # JYOTISH_RULE_ABDA_MASA: srishti              # or kali
+  # JYOTISH_RULE_MERCURY: joined                 # or benefic
+  # JYOTISH_RULE_GAJAKESARI: bphs                # or moon_kendra
+  # JYOTISH_RULE_KEMADRUMA: bphs                 # or moon_kendra
+  # JYOTISH_RULE_VIPARITA: bphs                  # or other_dusthana
+  # JYOTISH_RULE_MANGLIK: popular                # or bphs, weighted
+  # JYOTISH_RULE_CHAR_CO_LORDS: nodes            # or mars_saturn
+  # JYOTISH_RULE_PURNIMANTA_ADHIKA: keep         # or shift
+  # JYOTISH_RULE_CHARA_KARAKAS: "7"              # or "8"
 
 services:
   postgres:

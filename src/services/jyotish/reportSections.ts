@@ -33,6 +33,7 @@
 // -----------------------------------------------------------------------------
 import { GRAHA_ORDER, norm360, siderealAscendant, siderealMidheaven, sunDay, type GrahaId } from "./astro.js";
 import type { BirthChart } from "./chartService.js";
+import { jyotishRules, type JyotishRules } from "./ruleSettings.js";
 import { currentVimshottari } from "./dasha.js";
 import {
   aspectHouses,
@@ -147,10 +148,23 @@ export const STHIRA_KARAKA: Record<Planet7, string> = {
   sun: "Pitri (father)", moon: "Matri (mother)", mars: "Bhratri (siblings)", mercury: "Gnati (relatives)", jupiter: "Putra (children)", venus: "Dara (spouse)", saturn: "Ayu (longevity)",
 };
 
-export function jaiminiKarakas(chart: BirthChart) {
-  const sorted = [...PLANETS7].sort((a, b) => chart.grahas.find((x) => x.id === b)!.degreeInRashi - chart.grahas.find((x) => x.id === a)!.degreeInRashi);
+export const CHARA_KARAKAS_8 = ["Atmakaraka", "Amatyakaraka", "Bhratrukaraka", "Matrukaraka", "Pitrukaraka", "Putrakaraka", "Gnatikaraka", "Darakaraka"] as const;
+
+/**
+ * Chara Karakas by degrees in the sign, highest first. Round 26 setting
+ * JYOTISH_RULE_CHARA_KARAKAS: "7" (Sun to Saturn) or "8", which adds Rahu
+ * with its degrees counted back from the end of its sign and a Pitrukaraka.
+ */
+export function jaiminiKarakas(chart: BirthChart, rules: JyotishRules = jyotishRules()) {
+  const deg = (id: GrahaId) => chart.grahas.find((x) => x.id === id)!.degreeInRashi;
+  const eight = rules.charaKarakas === "8";
+  const counted = (id: GrahaId) => (id === "rahu" ? 30 - deg(id) : deg(id));
+  const ids: GrahaId[] = eight ? [...PLANETS7, "rahu"] : [...PLANETS7];
+  const sorted = ids.sort((a, b) => counted(b) - counted(a));
+  const names: readonly string[] = eight ? CHARA_KARAKAS_8 : CHARA_KARAKAS;
   return {
-    chara: sorted.map((p, i) => ({ planet: p, karaka: CHARA_KARAKAS[i], degreeInRashi: chart.grahas.find((x) => x.id === p)!.degreeInRashi })),
+    scheme: eight ? 8 : 7,
+    chara: sorted.map((p, i) => ({ planet: p, karaka: names[i], degreeInRashi: deg(p), countedDegree: Math.round(counted(p) * 100) / 100 })),
     sthira: PLANETS7.map((p) => ({ planet: p, karaka: STHIRA_KARAKA[p] })),
     key: "section.karakas",
   };

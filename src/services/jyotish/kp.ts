@@ -7,14 +7,16 @@
 //       2. occupants of the house
 //       3. planets in the star of the cusp's sign lord
 //       4. the cusp's sign lord
-// AYANAMSHA: this first version uses Lahiri. KP's own ("KP new") ayanamsha is
-// a few arcminutes smaller; it is an open item for the astrologer.
+// AYANAMSHA (round 26): Krishnamurti by default, about 6 minutes below Lahiri,
+// as the KP Readers use; JYOTISH_RULE_KP_AYANAMSHA=lahiri keeps Lahiri.
 // Placidus has no answer very near the poles; beyond 66° latitude cusps fall
 // back to equal houses from the Lagna (noted in the result).
 // -----------------------------------------------------------------------------
 import * as Astronomy from "astronomy-engine";
 import { norm360, skyMoment, type GrahaId } from "./astro.js";
 import { SIGN_LORD } from "./dignity.js";
+import { krishnamurtiAyanamshaDeg } from "./ayanamsha.js";
+import { jyotishRules, type JyotishRules } from "./ruleSettings.js";
 import type { BirthChart } from "./chartService.js";
 import { registerCatalogEntries } from "./textCatalog.js";
 
@@ -90,22 +92,28 @@ export interface KpChart {
   planets: Array<KpPoint & { id: GrahaId; house: number }>;
   significators: Array<{ house: number; levels: [GrahaId[], GrahaId[], GrahaId[], GrahaId[]] }>;
   houseSystem: "placidus" | "equal";
-  ayanamsha: "lahiri";
+  /** Round 26: which ayanamsha the KP chart uses (JYOTISH_RULE_KP_AYANAMSHA), and its value. */
+  ayanamsha: "lahiri" | "krishnamurti";
+  ayanamshaDeg: number;
 }
 
 /** Needs a known birth time; returns null otherwise. */
-export function kpChart(chart: BirthChart): KpChart | null {
+export function kpChart(chart: BirthChart, rules: JyotishRules = jyotishRules()): KpChart | null {
   if (!chart.lagna) return null;
   const utc = new Date(chart.birth.utc);
   const m = skyMoment(utc);
   const ramc = norm360(Astronomy.SiderealTime(m.time) * 15 + chart.birth.longitude);
   const eps = m.trueObliquity;
-  const shift = m.nutationLon + m.ayanamsha; // tropical (true equinox) → sidereal
-  const ascTrop = norm360(chart.lagna.longitude + shift);
+  const lahiriShift = m.nutationLon + m.ayanamsha; // the main chart is Lahiri
+  const ayanamsha = rules.kpAyanamsha;
+  const ayanDeg = ayanamsha === "krishnamurti" ? krishnamurtiAyanamshaDeg(m.jdUt) : m.ayanamsha;
+  const shift = m.nutationLon + ayanDeg; // tropical (true equinox) → KP sidereal
+  const toKp = (lahiriLon: number) => norm360(lahiriLon + m.ayanamsha - ayanDeg);
+  const ascTrop = norm360(chart.lagna.longitude + lahiriShift);
   const mcTrop = norm360(Math.atan2(Math.sin(ramc * DEG), Math.cos(ramc * DEG) * Math.cos(eps * DEG)) / DEG);
   const trop = placidusCusps(ramc, chart.birth.latitude, eps, ascTrop, mcTrop);
   const houseSystem = trop ? "placidus" : "equal";
-  const sidCusps = trop ? trop.map((c) => norm360(c - shift)) : Array.from({ length: 12 }, (_, i) => norm360(chart.lagna!.longitude + i * 30));
+  const sidCusps = trop ? trop.map((c) => norm360(c - shift)) : Array.from({ length: 12 }, (_, i) => norm360(toKp(chart.lagna!.longitude) + i * 30));
 
   const houseOf = (lon: number): number => {
     for (let i = 0; i < 12; i++) {
@@ -118,7 +126,7 @@ export function kpChart(chart: BirthChart): KpChart | null {
   };
 
   const cusps = sidCusps.map((c, i) => ({ house: i + 1, ...kpLords(c) }));
-  const planets = chart.grahas.map((g) => ({ id: g.id, house: houseOf(g.longitude), ...kpLords(g.longitude) }));
+  const planets = chart.grahas.map((g) => ({ id: g.id, house: houseOf(toKp(g.longitude)), ...kpLords(toKp(g.longitude)) }));
 
   const significators = cusps.map((c) => {
     const occupants = planets.filter((p) => p.house === c.house).map((p) => p.id);
@@ -129,5 +137,5 @@ export function kpChart(chart: BirthChart): KpChart | null {
       levels: [inStarOf(occupants), occupants, inStarOf([owner]), [owner]] as [GrahaId[], GrahaId[], GrahaId[], GrahaId[]],
     };
   });
-  return { cusps, planets, significators, houseSystem, ayanamsha: "lahiri" };
+  return { cusps, planets, significators, houseSystem, ayanamsha, ayanamshaDeg: Math.round(ayanDeg * 1e6) / 1e6 };
 }

@@ -5,7 +5,8 @@
 // astrologer's approved text "yoga.<id>". The astrologer can ask for any rule
 // to be tightened (cancellations, strength conditions) later.
 // -----------------------------------------------------------------------------
-import { DEBILITATION_SIGN, EXALTATION_SIGN, OWN_SIGNS, PLANETS7, SIGN_LORD, type Planet7 } from "./dignity.js";
+import { aspectHouses, DEBILITATION_SIGN, EXALTATION_SIGN, NATURAL, OWN_SIGNS, PLANETS7, SIGN_LORD, type Planet7 } from "./dignity.js";
+import { beneficsOf, jyotishRules, type JyotishRules } from "./ruleSettings.js";
 import type { GrahaId } from "./astro.js";
 import type { BirthChart } from "./chartService.js";
 import { registerCatalogEntries } from "./textCatalog.js";
@@ -51,8 +52,10 @@ registerCatalogEntries(
 const GRAHA_LABEL: Record<GrahaId, string> = { sun: "Sun", moon: "Moon", mars: "Mars", mercury: "Mercury", jupiter: "Jupiter", venus: "Venus", saturn: "Saturn", rahu: "Rahu", ketu: "Ketu" };
 const nth = (from: number, to: number) => ((to - from + 12) % 12) + 1;
 
-export function findYogas(chart: BirthChart): YogaFound[] {
+export function findYogas(chart: BirthChart, rules: JyotishRules = jyotishRules()): YogaFound[] {
   const out: YogaFound[] = [];
+  const benefics = beneficsOf(chart, rules);
+  const graha = (id: GrahaId) => chart.grahas.find((g) => g.id === id)!;
   const sign = Object.fromEntries(chart.grahas.map((g) => [g.id, g.rashi])) as Record<GrahaId, number>;
   const first = chart.houses[0].rashi; // Lagna sign, or the Moon's when time is unknown
   const houseOfSign = (s: number) => nth(first, s);
@@ -67,8 +70,23 @@ export function findYogas(chart: BirthChart): YogaFound[] {
   const exchange = (a: Planet7, b: Planet7) => a !== b && SIGN_LORD[sign[a]] === b && SIGN_LORD[sign[b]] === a;
   const linked = (a: Planet7, b: Planet7) => a !== b && (together(a, b) || mutual7(a, b) || exchange(a, b));
 
-  // Gajakesari: Jupiter in a kendra (1, 4, 7, 10) from the Moon.
-  if ([1, 4, 7, 10].includes(fromMoon("jupiter"))) add("gajakesari", ["jupiter", "moon"], `Jupiter is in house ${fromMoon("jupiter")} counted from the Moon.`);
+  // Gajakesari (round 26, JYOTISH_RULE_GAJAKESARI).
+  //   moon_kendra: Jupiter in a kendra (1, 4, 7, 10) from the Moon.
+  //   bphs: Jupiter in a kendra from the Lagna or the Moon, joined or aspected
+  //   by a benefic, and not debilitated, combust or in an enemy's sign.
+  const aspectsSign = (p: GrahaId, target: number) => aspectHouses(p).some((n) => nth(sign[p], target) === n);
+  if (rules.gajakesari === "moon_kendra") {
+    if ([1, 4, 7, 10].includes(fromMoon("jupiter"))) add("gajakesari", ["jupiter", "moon"], `Jupiter is in house ${fromMoon("jupiter")} counted from the Moon.`);
+  } else {
+    const kMoon = [1, 4, 7, 10].includes(fromMoon("jupiter"));
+    const kLagna = chart.lagna ? [1, 4, 7, 10].includes(houseOfSign(sign.jupiter)) : false;
+    const helper = [...benefics].find((b) => b !== "jupiter" && (sign[b] === sign.jupiter || aspectsSign(b, sign.jupiter)));
+    const weak = DEBILITATION_SIGN.jupiter === sign.jupiter || graha("jupiter").combust || NATURAL.jupiter[SIGN_LORD[sign.jupiter]] === -1;
+    if ((kMoon || kLagna) && helper && !weak) {
+      const where = kMoon ? `house ${fromMoon("jupiter")} from the Moon` : `house ${houseOfSign(sign.jupiter)} from the Lagna`;
+      add("gajakesari", ["jupiter", "moon"], `Jupiter is in ${where}, ${GRAHA_LABEL[helper]} joins or aspects it, and Jupiter is not debilitated, combust or in an enemy's sign.`);
+    }
+  }
   // Budhaditya: Sun and Mercury in the same sign.
   if (together("sun", "mercury")) add("budhaditya", ["sun", "mercury"], "The Sun and Mercury are in the same sign.");
   // Chandra-Mangala: Moon and Mars together.
@@ -101,8 +119,12 @@ export function findYogas(chart: BirthChart): YogaFound[] {
   if (second.length && twelfth.length) add("durudhara", ["moon", ...second, ...twelfth], "There are planets in both the 2nd and the 12th sign from the Moon.");
   else if (second.length) add("sunapha", ["moon", ...second], "There are planets in the 2nd sign from the Moon.");
   else if (twelfth.length) add("anapha", ["moon", ...twelfth], "There are planets in the 12th sign from the Moon.");
-  const moonKendraFromLagna = [1, 4, 7, 10].includes(houseOfSign(sign.moon));
-  if (!second.length && !twelfth.length && !withMoon.length && !moonKendraFromLagna) add("kemadruma", ["moon"], "No planet (other than the Sun, Rahu and Ketu) is with the Moon or on either side of it.");
+  // Kemadruma cancels (round 26, JYOTISH_RULE_KEMADRUMA): bphs = any planet
+  // other than the Sun in a kendra from the Lagna; moon_kendra = only the Moon
+  // itself there. Without a birth time there is no Lagna to count from.
+  const kendraFromLagna = (p: Planet7) => chart.lagna !== null && [1, 4, 7, 10].includes(houseOfSign(sign[p]));
+  const kemaCancel = rules.kemadruma === "moon_kendra" ? kendraFromLagna("moon") : PLANETS7.some((p) => p !== "sun" && kendraFromLagna(p));
+  if (!second.length && !twelfth.length && !withMoon.length && !kemaCancel) add("kemadruma", ["moon"], "No planet (other than the Sun, Rahu and Ketu) is with the Moon or on either side of it, and none cancels it from a kendra.");
 
   // Sun's neighbours (Moon and the nodes don't count).
   const sSecond = others(["sun", "moon"]).filter((p) => fromSun(p) === 2);
@@ -127,10 +149,24 @@ export function findYogas(chart: BirthChart): YogaFound[] {
     const helper = helpers.find((h) => [1, 4, 7, 10].includes(houseOfSign(sign[h])) || [1, 4, 7, 10].includes(fromMoon(h)));
     if (helper) add("neecha_bhanga", [p, helper], `${GRAHA_LABEL[p]} is debilitated, and ${GRAHA_LABEL[helper]} cancels it from a kendra.`);
   }
-  // Viparita: lord of 6, 8 or 12 placed in 6, 8 or 12.
+  // Viparita (round 26, JYOTISH_RULE_VIPARITA): lord of 6, 8 or 12 in 6, 8 or 12.
+  //   bphs: its own house counts too; Harsha (6th lord) needs a malefic in the
+  //   6th, Vimala (12th lord) needs a malefic with the 12th lord.
+  //   other_dusthana: only in another of those houses, no other condition.
+  const VIPARITA_NAME: Record<number, string> = { 6: "Harsha", 8: "Sarala", 12: "Vimala" };
+  const maleficsIn = (s: number, except: GrahaId) => (chart.grahas.map((g) => g.id) as GrahaId[]).filter((id) => id !== except && !benefics.has(id) && sign[id] === s);
   for (const h of [6, 8, 12]) {
     const lord = lordOfHouse(h);
-    if ([6, 8, 12].includes(houseOfSign(sign[lord])) && houseOfSign(sign[lord]) !== h) add("viparita", [lord], `${GRAHA_LABEL[lord]}, lord of house ${h}, sits in house ${houseOfSign(sign[lord])}.`);
+    const at = houseOfSign(sign[lord]);
+    if (![6, 8, 12].includes(at)) continue;
+    if (rules.viparita === "other_dusthana") {
+      if (at !== h) add("viparita", [lord], `${GRAHA_LABEL[lord]}, lord of house ${h}, sits in house ${at}.`);
+      continue;
+    }
+    const sixthSign = ((first - 1 + 5) % 12) + 1;
+    if (h === 6 && !maleficsIn(sixthSign, lord).length) continue;
+    if (h === 12 && !maleficsIn(sign[lord], lord).length) continue;
+    add("viparita", [lord], `${VIPARITA_NAME[h]}: ${GRAHA_LABEL[lord]}, lord of house ${h}, sits in house ${at}.`);
   }
   // Parivartana: two planets in each other's signs.
   for (let i = 0; i < PLANETS7.length; i++) for (let j = i + 1; j < PLANETS7.length; j++) {
