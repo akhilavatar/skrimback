@@ -19,6 +19,9 @@
 //       Arudhas, Upagrahas, Avasthas, Bhava Spashta and Chalit, Ishta and
 //       Kashta Phala, Bhava Bala, Dasha support indices, Sookshma and Prana,
 //       friendship and aspect tables, Shodasha Varga with Vimshopaka.
+//   GET /jyotish/rules                                            (round 26)
+//       the rule settings in use where the books and schools differ, with
+//       the other choices (set on the server with JYOTISH_RULE_* variables).
 //   GET /jyotish/places/near?lat=&lon=
 //       the Indian place nearest to the device (after the person allows
 //       location). Worked out on the server from the offline India Post
@@ -39,6 +42,7 @@ import { dailyPanchang } from "./services/jyotish/panchang.js";
 import { nadiReading } from "./services/jyotish/nadi.js";
 import { reportSections } from "./services/jyotish/reportSections.js";
 import { analyseChart } from "./services/jyotish/analysis.js";
+import { describeRules } from "./services/jyotish/ruleSettings.js";
 import { inIndia, offlineAreaByVote } from "./services/geoService.js";
 
 const limiter = new TokenBucketRateLimiter("http-jyotish-extras");
@@ -47,6 +51,13 @@ const placeLimiter = new TokenBucketRateLimiter("http-jyotish-places-near");
 export const jyotishExtrasRouter = Router();
 
 const tooMany = (res: Response) => res.status(429).json({ success: false, error: "Too many requests. Try again in a minute." });
+
+jyotishExtrasRouter.get("/jyotish/rules", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  (async () => {
+    if (!(await limiter.consume(req.authUser!.userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
+    res.json({ success: true, rules: describeRules() });
+  })().catch(next);
+});
 
 jyotishExtrasRouter.get("/jyotish/profiles/:id/extras", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
   const id = profileIdParamSchema.safeParse(req.params);

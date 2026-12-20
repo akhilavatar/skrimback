@@ -123,7 +123,9 @@ export function doshaReport(c: BirthChart, now = new Date()): DoshaReport {
 
   const m = manglik(c);
   const from = [m.fromLagna ? "Lagna" : null, m.fromMoon ? "Moon" : null, m.fromVenus ? "Venus" : null].filter(Boolean).join(", ");
-  add("manglik", m.level !== "none", m.level === "none" ? "Mars is not in houses 1, 2, 4, 7, 8 or 12 from Lagna, Moon or Venus." : `Mars counts from ${from} (${m.level === "strong" ? "strong" : "mild"}).`, m.cancelledBy);
+  const noneText = m.style === "bphs" ? "Mars is not in houses 1, 4, 7, 8 or 12 from the Lagna." : "Mars is not in houses 1, 2, 4, 7, 8 or 12 from Lagna, Moon or Venus.";
+  const share = m.percent !== null ? `, ${m.percent}%` : "";
+  add("manglik", m.level !== "none", m.level === "none" ? noneText : `Mars counts from ${from} (${m.level === "strong" ? "strong" : "mild"}${share}).`, m.cancelledBy);
 
   const spell = saturnSpells(c, 100).find((s) => s.kind === "sade_sati" && Date.parse(s.start) <= now.getTime() && Date.parse(s.end) > now.getTime());
   add("sade_sati", !!spell, spell ? `Sade Sati runs until ${spell.end.slice(0, 7)}.` : "Sade Sati is not running now.");

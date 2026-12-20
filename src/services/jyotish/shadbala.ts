@@ -10,14 +10,18 @@
 //   5. Naisargika bala: fixed natural strength
 //   6. Drik bala: aspects received (benefic minus malefic, quartered)
 //
-// FIRST VERSION: planetary war (yuddha bala) is not counted yet, Mercury is
-// treated as a benefic, and the Moon is a benefic while waxing. The astrologer
-// should compare 5 to 10 charts with a reference program before relying on it.
+// FIRST VERSION: planetary war (yuddha bala) is not counted yet. The Moon is a
+// benefic while waxing. Round 26 settings (ruleSettings.ts): Mercury turns
+// malefic when it shares a sign with a malefic; the Sun needs 6.5 rupas
+// (BPHS); the year and month lords count days from creation, as in the BPHS
+// worked example. The astrologer should compare 5 to 10 charts with a
+// reference program before relying on it.
 // -----------------------------------------------------------------------------
-import { arc, BENEFICS, compoundRel, EXALTATION_POINT, MOOLATRIKONA, OWN_SIGNS, PLANETS7, SIGN_LORD, type Planet7 } from "./dignity.js";
+import { arc, compoundRel, EXALTATION_POINT, MOOLATRIKONA, OWN_SIGNS, PLANETS7, SIGN_LORD, type Planet7 } from "./dignity.js";
 import { vargaSign, type Varga } from "./vargas.js";
 import { declination, norm360, sunDay } from "./astro.js";
 import type { BirthChart } from "./chartService.js";
+import { beneficsOf, jyotishRules, type JyotishRules } from "./ruleSettings.js";
 
 const SAPTA_VARGAS: Varga[] = ["D1", "D2", "D3", "D7", "D9", "D12", "D30"];
 export const NAISARGIKA: Record<Planet7, number> = { sun: 60, moon: 51.43, venus: 42.86, jupiter: 34.29, mercury: 25.71, mars: 17.14, saturn: 8.57 };
@@ -26,6 +30,16 @@ export const REQUIRED_RUPAS: Record<Planet7, number> = { sun: 5, moon: 6, mars: 
 const WEEKDAY_LORD: Planet7[] = ["sun", "moon", "mars", "mercury", "jupiter", "venus", "saturn"];
 const CHALDEAN: Planet7[] = ["saturn", "jupiter", "mars", "sun", "venus", "mercury", "moon"];
 const KALI_EPOCH_JD = 588465.5; // 18 Feb 3102 BCE (Julian), a Friday
+// Days counted from creation (Srishti), for the year and month lords in the
+// BPHS way: the day number at JD 2400410.5, chosen so that 1 June 1984 is a
+// Friday whose year lord is Jupiter and month lord is Venus, as in BPHS's
+// worked example. Day number n falls on weekday (n mod 7), 0 = Saturday.
+const SRISHTI_DAY_AT_JD = 714404108573;
+const SRISHTI_REF_JD = 2400410.5;
+/** Required Shadbala with the Sun's value from the rule setting. */
+export function requiredRupas(rules: JyotishRules = jyotishRules()): Record<Planet7, number> {
+  return { ...REQUIRED_RUPAS, sun: Number(rules.sunMinRupas) };
+}
 const J2000 = 2451545.0;
 
 /** Mean tropical longitudes (Meeus, mean equinox of date), T = Julian centuries from J2000. */
@@ -84,7 +98,7 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
  * Shadbala needs a known birth time (Lagna, houses, sunrise). Returns null
  * when the chart has no Lagna.
  */
-export function shadbala(chart: BirthChart, midheaven: number): Shadbala | null {
+export function shadbala(chart: BirthChart, midheaven: number, rules: JyotishRules = jyotishRules()): Shadbala | null {
   if (!chart.lagna) return null;
   const notes: string[] = ["yuddha_not_counted"];
   const utc = new Date(chart.birth.utc);
@@ -104,7 +118,9 @@ export function shadbala(chart: BirthChart, midheaven: number): Shadbala | null 
   const elong = norm360(lon.moon - lon.sun); // 0..360, waxing below 180
   const pakshaArc = elong > 180 ? 360 - elong : elong;
   const moonWaxing = elong < 180;
-  const isBenefic = (p: Planet7) => (p === "moon" ? moonWaxing : BENEFICS.has(p));
+  const benefics = beneficsOf(chart, rules);
+  const isBenefic = (p: Planet7) => (p === "moon" ? moonWaxing : benefics.has(p));
+  const required = requiredRupas(rules);
 
   // ---- time pieces
   const day = sunDay(utc, latitude, longitude);
@@ -122,8 +138,15 @@ export function shadbala(chart: BirthChart, midheaven: number): Shadbala | null 
     const jd0 = Math.floor(jdSunriseLmt - 0.5) + 0.5; // local civil date of the sunrise
     const ahargana = Math.round(jd0 - KALI_EPOCH_JD);
     varaLord = WEEKDAY_LORD[weekday(jd0)];
-    abdaLord = WEEKDAY_LORD[weekday(KALI_EPOCH_JD + Math.floor(ahargana / 360) * 360)];
-    masaLord = WEEKDAY_LORD[weekday(KALI_EPOCH_JD + Math.floor(ahargana / 30) * 30)];
+    if (rules.abdaMasa === "kali") {
+      abdaLord = WEEKDAY_LORD[weekday(KALI_EPOCH_JD + Math.floor(ahargana / 360) * 360)];
+      masaLord = WEEKDAY_LORD[weekday(KALI_EPOCH_JD + Math.floor(ahargana / 30) * 30)];
+    } else {
+      const n = SRISHTI_DAY_AT_JD + Math.round(jd0 - SRISHTI_REF_JD);
+      const lordOfDay = (d: number) => WEEKDAY_LORD[((d % 7) + 6) % 7]; // 0 = Saturday
+      abdaLord = lordOfDay(Math.floor(n / 360) * 360 + 1);
+      masaLord = lordOfDay(Math.floor(n / 30) * 30 + 1);
+    }
     const hoursSinceSunrise = Math.floor((utc.getTime() - sr.getTime()) / 3_600_000);
     horaLord = CHALDEAN[(CHALDEAN.indexOf(varaLord) + hoursSinceSunrise) % 7];
     if (day.sunset && day.nextSunrise) {
@@ -222,8 +245,8 @@ export function shadbala(chart: BirthChart, midheaven: number): Shadbala | null 
       drik: r2(drik),
       totalVirupas: r2(total),
       rupas: r2(rupas),
-      requiredRupas: REQUIRED_RUPAS[p],
-      ratio: r2(rupas / REQUIRED_RUPAS[p]),
+      requiredRupas: required[p],
+      ratio: r2(rupas / required[p]),
     };
   });
   return { rows, notes };

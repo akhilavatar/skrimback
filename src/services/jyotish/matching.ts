@@ -4,7 +4,8 @@
 //   - Ashtakoota Guna Milan (36 points): Varna, Vashya, Tara, Yoni,
 //     Graha Maitri, Gana, Bhakoot, Nadi, with the common cancellations of
 //     Nadi and Bhakoot dosha
-//   - Manglik (Mars in 1, 2, 4, 7, 8 or 12 from Lagna, Moon and Venus) and
+//   - Manglik (by default Mars in 1, 2, 4, 7, 8 or 12 from Lagna, Moon and
+//     Venus; round 26 adds the BPHS and weighted ways as a setting) and
 //     the main Dosha Bhanga rules
 //   - the ten South Indian Poruthams
 //   - a short synastry: where each person's Moon, Venus, Mars and Jupiter
@@ -18,6 +19,7 @@ import type { GrahaId } from "./astro.js";
 import type { BirthChart } from "./chartService.js";
 import { aspectHouses, NATURAL, SIGN_LORD, type Planet7 } from "./dignity.js";
 import { registerCatalogEntries } from "./textCatalog.js";
+import { beneficsOf, jyotishRules, type JyotishRules } from "./ruleSettings.js";
 
 export const KOOTAS = [
   { id: "varna", label: "Varna", max: 1 },
@@ -176,37 +178,81 @@ export function gunaMilan(groom: Person, bride: Person): { kootas: KootaResult[]
 }
 
 // ---- Manglik ----
+// Round 26: three ways, chosen by JYOTISH_RULE_MANGLIK (ruleSettings.ts).
+//   popular  Mars in 1, 2, 4, 7, 8 or 12 counted from the Lagna, the Moon and
+//            Venus; one = mild, two or more = strong.
+//   bphs     Mars in 1, 4, 7, 8 or 12 from the Lagna only (from the Moon
+//            without a birth time); any benefic joining or aspecting Mars
+//            cancels it.
+//   weighted Same houses as popular, weighted Moon 100%, Venus 50%, Lagna 25%
+//            (Astro Secrets and KP), with its longer list of cancellations.
+// A Manglik marrying a Manglik cancels it in every style (see matchCharts).
 
 const MANGLIK_HOUSES = new Set([1, 2, 4, 7, 8, 12]);
+const BPHS_MANGLIK_HOUSES = new Set([1, 4, 7, 8, 12]);
 
 export interface Manglik {
+  style: "popular" | "bphs" | "weighted";
   fromLagna: boolean | null;
   fromMoon: boolean;
   fromVenus: boolean;
-  /** "none", "mild" (one of the three), or "strong" (two or more). */
+  /** "none", "mild" or "strong" (see the style notes above). */
   level: "none" | "mild" | "strong";
+  /** Weighted style only: 0 to 100. */
+  percent: number | null;
   cancelledBy: string[];
 }
 
-export function manglik(c: BirthChart): Manglik {
+export function manglik(c: BirthChart, rules: JyotishRules = jyotishRules()): Manglik {
+  const style = rules.manglik;
   const mars = c.grahas.find((g) => g.id === "mars")!;
   const sign = (id: GrahaId) => c.grahas.find((g) => g.id === id)!.rashi;
+  const aspects = (id: GrahaId, target: number) => aspectHouses(id).some((n) => count(sign(id), target, 12) === n);
+  const cancelledBy: string[] = [];
+
+  if (style === "bphs") {
+    const base = c.lagna ? c.lagna.rashi : sign("moon");
+    const hit = BPHS_MANGLIK_HOUSES.has(count(base, mars.rashi, 12));
+    if (hit) {
+      const benefics = beneficsOf(c, rules);
+      const helper = [...benefics].find((b) => sign(b) === mars.rashi || aspects(b, mars.rashi));
+      if (helper) cancelledBy.push(`${helper[0].toUpperCase()}${helper.slice(1)} joins or aspects Mars.`);
+    }
+    return {
+      style,
+      fromLagna: c.lagna ? hit : null,
+      fromMoon: c.lagna ? false : hit,
+      fromVenus: false,
+      level: hit ? "strong" : "none",
+      percent: null,
+      cancelledBy,
+    };
+  }
+
   const from = (base: number) => MANGLIK_HOUSES.has(count(base, mars.rashi, 12));
   const fromLagna = c.lagna ? from(c.lagna.rashi) : null;
   const fromMoon = from(sign("moon"));
   const fromVenus = from(sign("venus"));
   const hits = [fromLagna, fromMoon, fromVenus].filter(Boolean).length;
-  const cancelledBy: string[] = [];
   if (hits > 0) {
     if ([1, 8, 10].includes(mars.rashi)) cancelledBy.push("Mars is in its own sign or exalted (Mesha, Vrishchika or Makara).");
-    const jup = c.grahas.find((g) => g.id === "jupiter")!;
-    const jupAspects = aspectHouses("jupiter").map((n) => ((jup.rashi - 1 + n - 1) % 12) + 1);
-    if (jup.rashi === mars.rashi || jupAspects.includes(mars.rashi)) cancelledBy.push("Jupiter is with Mars or aspects it.");
+    if (sign("jupiter") === mars.rashi || aspects("jupiter", mars.rashi)) cancelledBy.push("Jupiter is with Mars or aspects it.");
     const h = c.lagna ? count(c.lagna.rashi, mars.rashi, 12) : null;
     const special: Record<number, number[]> = { 2: [3, 6], 4: [1, 8], 7: [4, 10], 8: [9, 12], 12: [2, 7] };
     if (h && special[h]?.includes(mars.rashi)) cancelledBy.push(`Mars in the ${h}th house in this sign is a classical exception.`);
+    if (style === "weighted") {
+      if (sign("moon") === mars.rashi) cancelledBy.push("Mars is with the Moon.");
+      if (sign("saturn") === mars.rashi || aspects("saturn", mars.rashi)) cancelledBy.push("Saturn is with Mars or aspects it.");
+      if (mars.rashi === 4) cancelledBy.push("Mars is debilitated (Karka).");
+      if ([4, 8, 12].includes(mars.rashi)) cancelledBy.push("Mars is in a water sign.");
+      if ([5, 11].includes(mars.rashi)) cancelledBy.push("Mars is in Simha or Kumbha.");
+    }
   }
-  return { fromLagna, fromMoon, fromVenus, level: hits === 0 ? "none" : hits === 1 ? "mild" : "strong", cancelledBy };
+  if (style === "weighted") {
+    const percent = Math.min(100, (fromLagna ? 25 : 0) + (fromMoon ? 100 : 0) + (fromVenus ? 50 : 0));
+    return { style, fromLagna, fromMoon, fromVenus, level: percent === 0 ? "none" : percent < 50 ? "mild" : "strong", percent, cancelledBy };
+  }
+  return { style, fromLagna, fromMoon, fromVenus, level: hits === 0 ? "none" : hits === 1 ? "mild" : "strong", percent: null, cancelledBy };
 }
 
 // ---- Poruthams ----

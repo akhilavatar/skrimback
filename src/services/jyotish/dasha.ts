@@ -16,6 +16,7 @@ import type { BirthChart } from "./chartService.js";
 import { DEBILITATION_SIGN, EXALTATION_SIGN, SIGN_LORD, type Planet7 } from "./dignity.js";
 import { VIMSHOTTARI } from "./kp.js";
 import { registerCatalogEntries } from "./textCatalog.js";
+import { jyotishRules, type JyotishRules } from "./ruleSettings.js";
 
 export const DASHA_YEAR_DAYS = 365.25;
 const YEAR_MS = DASHA_YEAR_DAYS * 86_400_000;
@@ -186,24 +187,53 @@ export interface CharPeriod extends Period<string> {
  * forward when the 9th sign from it is savya, backward otherwise. A sign's
  * years: count from the sign to its lord's sign (forward for savya signs,
  * backward otherwise), less one; 12 when the lord sits in the sign; one year
- * more when the lord is exalted, one less when debilitated. Scorpio and
- * Aquarius use Mars and Saturn (the co-lord rule is for the astrologer).
+ * more when the lord is exalted, one less when debilitated.
+ * Scorpio and Aquarius (round 26, JYOTISH_RULE_CHAR_CO_LORDS): by default
+ * each has two lords, Mars and Ketu for Scorpio, Saturn and Rahu for Aquarius
+ * (BPHS). Both in the sign: 12 years. One in the sign: count to the other.
+ * Neither: the stronger one counts: more planets with it, then exalted, then
+ * a dual sign over a fixed over a movable one, then more degrees in its sign.
+ * "mars_saturn" uses Mars and Saturn only.
  * The second cycle gives each sign 12 minus its first-cycle years.
  */
-export function charDasha(chart: BirthChart): CharPeriod[] | null {
+const CO_LORD: Record<number, GrahaId> = { 8: "ketu", 11: "rahu" };
+const NODE_EXALT: Partial<Record<GrahaId, number>> = { rahu: 2, ketu: 8 };
+const NODE_DEBIL: Partial<Record<GrahaId, number>> = { rahu: 8, ketu: 2 };
+const modality = (sign: number) => ((sign - 1) % 3); // 0 movable, 1 fixed, 2 dual
+
+export function charDasha(chart: BirthChart, rules: JyotishRules = jyotishRules()): CharPeriod[] | null {
   if (!chart.lagna) return null;
   const lagna = chart.lagna.rashi;
   const ninth = ((lagna + 7) % 12) + 1;
   const forward = SAVYA.has(ninth);
   const signOf = Object.fromEntries(chart.grahas.map((g) => [g.id, g.rashi])) as Record<GrahaId, number>;
+  const degreeOf = Object.fromEntries(chart.grahas.map((g) => [g.id, g.degreeInRashi])) as Record<GrahaId, number>;
+  const lordFor = (sign: number): { lord: GrahaId; both: boolean } => {
+    const main: GrahaId = signLord(sign);
+    const co = rules.charCoLords === "nodes" ? CO_LORD[sign] : undefined;
+    if (!co) return { lord: main, both: false };
+    const inMain = signOf[main] === sign;
+    const inCo = signOf[co] === sign;
+    if (inMain && inCo) return { lord: main, both: true };
+    if (inMain) return { lord: co, both: false };
+    if (inCo) return { lord: main, both: false };
+    const company = (g: GrahaId) => chart.grahas.filter((x) => x.id !== g && x.rashi === signOf[g]).length;
+    const exalted = (g: GrahaId) => (g === "rahu" || g === "ketu" ? NODE_EXALT[g] : EXALTATION_SIGN[g as Planet7]) === signOf[g];
+    const score = (g: GrahaId): number[] => [company(g), exalted(g) ? 1 : 0, modality(signOf[g]), degreeOf[g]];
+    const a = score(main), b = score(co);
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return { lord: a[i] > b[i] ? main : co, both: false };
+    return { lord: main, both: false };
+  };
   const yearsOf = (sign: number): number => {
-    const lord = signLord(sign);
+    const { lord, both } = lordFor(sign);
+    if (both) return 12;
     const at = signOf[lord];
     let n = SAVYA.has(sign) ? ((at - sign + 12) % 12) + 1 : ((sign - at + 12) % 12) + 1;
     n = n - 1;
     if (n === 0) n = 12;
-    if (EXALTATION_SIGN[lord] === at) n += 1;
-    if (DEBILITATION_SIGN[lord] === at) n -= 1;
+    const node = lord === "rahu" || lord === "ketu";
+    if ((node ? NODE_EXALT[lord] : EXALTATION_SIGN[lord as Planet7]) === at) n += 1;
+    if ((node ? NODE_DEBIL[lord] : DEBILITATION_SIGN[lord as Planet7]) === at) n -= 1;
     return Math.max(1, Math.min(12, n));
   };
   const order = Array.from({ length: 12 }, (_, i) => (forward ? ((lagna - 1 + i) % 12) + 1 : ((lagna - 1 - i + 24) % 12) + 1));
@@ -216,7 +246,7 @@ export function charDasha(chart: BirthChart): CharPeriod[] | null {
       const years = cycle === 1 ? first : 12 - first;
       if (years <= 0) continue;
       const end = t + years * YEAR_MS;
-      out.push({ lord: signLord(sign), sign, years, start: iso(t), end: iso(end) });
+      out.push({ lord: lordFor(sign).lord, sign, years, start: iso(t), end: iso(end) });
       t = end;
     }
   }

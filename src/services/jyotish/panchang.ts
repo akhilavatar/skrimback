@@ -20,6 +20,7 @@ import { angleDiff, norm360, siderealAscendant, siderealBodyLongitude, type Grah
 import { wallClockMs, zoneOffsetSeconds } from "./birthTime.js";
 import { NAKSHATRAS } from "./chartService.js";
 import { registerCatalogEntries } from "./textCatalog.js";
+import { jyotishRules, type JyotishRules } from "./ruleSettings.js";
 
 export const TITHI_NAMES = [
   "Pratipada", "Dwitiya", "Tritiya", "Chaturthi", "Panchami", "Shashthi", "Saptami", "Ashtami",
@@ -108,7 +109,7 @@ export const DISHA_SHOOL = ["W", "E", "N", "N", "S", "W", "E"] as const;
 export const PANCHANG_NOTES = [
   "Sunrise and sunset use the Sun's upper edge with normal refraction.",
   "Tithi, Nakshatra, Yoga and Karana are those running at sunrise, with their end times.",
-  "Month names: Amanta (new moon to new moon) and Purnimanta (full moon to full moon). Adhika when no Sankranti falls in the month.",
+  "Month names: Amanta (new moon to new moon) and Purnimanta (full moon to full moon). Adhika when no Sankranti falls in the month; Kshaya (a skipped month) when two fall in it. In an Adhika month the dark half keeps its name in the Purnimanta count unless the setting says otherwise.",
   "Durmuhurta table and Abhijit on Wednesdays are for the astrologer to confirm.",
   "Varjyam and Amrit Kalam: 4 ghatis of the Nakshatra from the common tables; Vijaya Muhurta is the 11th of the 15 day muhurtas; Godhuli is the 24 minutes from sunset.",
   "Samvatsara: South Indian (Chaitradi) name, with the North Indian name beside it. Ritu follows the lunar month.",
@@ -267,16 +268,30 @@ export interface LunarMonth {
   amanta: string;
   purnimanta: string;
   adhika: boolean;
+  /**
+   * Round 26: when the Sun enters two signs in this month, the month between
+   * them is skipped (Kshaya). Its name is given here; the festival calendar
+   * moves its festivals to the month that follows. Null in every other month.
+   */
+  kshaya: string | null;
 }
 
-function lunarMonth(at: Date, krishna: boolean): LunarMonth | null {
+/**
+ * Amanta month (new moon to new moon), named by the Sun's sign at the new
+ * moon it starts with. Purnimanta: the dark half takes the next month's name,
+ * except in an Adhika month when JYOTISH_RULE_PURNIMANTA_ADHIKA is "keep".
+ */
+export function lunarMonth(at: Date, krishna: boolean, rules: JyotishRules = jyotishRules()): LunarMonth | null {
   const prev = Astronomy.SearchMoonPhase(0, at, -32);
   const next = Astronomy.SearchMoonPhase(0, at, 32);
   if (!prev || !next) return null;
   const r1 = rashiOf(sunLon(prev.date));
   const r2 = rashiOf(sunLon(next.date));
   const m = r1 % 12;
-  return { amanta: LUNAR_MONTHS[m], purnimanta: LUNAR_MONTHS[krishna ? (m + 1) % 12 : m], adhika: r1 === r2 };
+  const adhika = r1 === r2;
+  const shift = krishna && !(adhika && rules.purnimantaAdhika === "keep");
+  const kshaya = (r2 - r1 + 12) % 12 === 2 ? LUNAR_MONTHS[(m + 1) % 12] : null;
+  return { amanta: LUNAR_MONTHS[m], purnimanta: LUNAR_MONTHS[shift ? (m + 1) % 12 : m], adhika, kshaya };
 }
 
 function samvat(at: Date): { shaka: number; vikram: number } {

@@ -75,6 +75,7 @@ const ADHIKA_EKADASHI: [string, string] = ["Padmini", "Parama"];
 
 export const CALENDAR_NOTES = [
   "Months are Amanta (new moon to new moon). In Purnimanta regions the Krishna half carries the next month's name.",
+  "When a lunar month is skipped (Kshaya, very rare), its festivals are kept on the same Tithi in the month that follows.",
   "Ekadashi follows the Smarta rule (Ekadashi at sunrise). Vaishnava dates can be a day later.",
   "Raksha Bandhan moves to the next day when the afternoon is in Bhadra and Purnima holds at the next sunrise; check the Bhadra end time before tying a rakhi.",
   "Combustion distances: Mars 17°, Mercury 14° (12° retrograde), Jupiter 11°, Venus 10° (8° retrograde), Saturn 15°.",
@@ -114,6 +115,8 @@ interface NewMoon {
   at: Date;
   month: number;
   adhika: boolean;
+  /** Round 26: a Kshaya (skipped) month just before this one; its festivals fall in this month. */
+  alsoMonth: number | null;
 }
 
 function newMoonsAround(year: number): NewMoon[] {
@@ -129,7 +132,10 @@ function newMoonsAround(year: number): NewMoon[] {
   return raw.map((at, i) => {
     const r = rashiOf(sunLon(at));
     const next = raw[i + 1];
-    return { at, month: r % 12, adhika: next ? rashiOf(sunLon(next)) === r : false };
+    const prev = raw[i - 1];
+    const prevSign = prev ? rashiOf(sunLon(prev)) : null;
+    const skipped = prevSign !== null && (r - prevSign + 12) % 12 === 2 ? prevSign % 12 + 1 : null;
+    return { at, month: r % 12, adhika: next ? rashiOf(sunLon(next)) === r : false, alsoMonth: skipped === null ? null : skipped % 12 };
   });
 }
 
@@ -142,6 +148,8 @@ interface CalDay {
   moonrise: Date | null;
   month: number;
   adhika: boolean;
+  /** Round 26: the Kshaya month whose festivals also fall in this month, if any. */
+  alsoMonth: number | null;
   /** Tithi index at each rule moment (null when that moment doesn't exist, e.g. no moonrise). */
   at: Record<RuleMoment, number | null>;
   /** Is the afternoon (aparahna) inside Vishti Karana (Bhadra)? */
@@ -215,6 +223,7 @@ function computeYearDays(year: number, place: PanchangPlace): CalDay[] {
       moonrise,
       month: nm ? nm.month : 0,
       adhika: nm ? nm.adhika : false,
+      alsoMonth: nm ? nm.alsoMonth : null,
       at,
       bhadraAtAparahna,
     });
@@ -287,7 +296,7 @@ export function yearCalendar(year: number, place: PanchangPlace, nodeType: NodeT
 
   for (const f of FESTIVAL_RULES) {
     for (let i of findTithiDays(days, f.tithi, f.at)) {
-      if (days[i].month !== f.month || days[i].adhika) continue;
+      if ((days[i].month !== f.month && days[i].alsoMonth !== f.month) || days[i].adhika) continue;
       // Raksha Bandhan avoids Bhadra: if the afternoon falls in Bhadra and Purnima
       // still holds at the next sunrise, the rakhi is tied that day.
       if (f.id === "raksha_bandhan" && days[i].bhadraAtAparahna && days[i + 1]?.at.sunrise === 14) i += 1;

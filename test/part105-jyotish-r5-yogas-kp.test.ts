@@ -9,6 +9,7 @@ import { buildChart } from "../src/services/jyotish/chartService.js";
 import { findYogas } from "../src/services/jyotish/yogas.js";
 import { kpChart, kpLords, placidusCusps } from "../src/services/jyotish/kp.js";
 import { namingReport, PADA_SYLLABLES } from "../src/services/jyotish/naming.js";
+import { jyotishRules } from "../src/services/jyotish/ruleSettings.js";
 
 const base = { date: "1990-05-15", time: "10:30", timeAccuracy: "exact" as const, latitude: 17.385, longitude: 78.4867, timeZone: "Asia/Kolkata", nodeType: "mean" as const };
 
@@ -18,7 +19,7 @@ describe("Part 105 — round 5 (pure)", () => {
   const chart = r.chart;
 
   it("Yogas follow the chart: Jupiter 7th from the Moon gives Gajakesari; Sun and Mercury apart give no Budhaditya", () => {
-    const yogas = findYogas(chart);
+    const yogas = findYogas(chart, jyotishRules({ gajakesari: "moon_kendra" })); // the popular rule; round 26 made BPHS the default
     const sign = Object.fromEntries(chart.grahas.map((g) => [g.id, g.rashi]));
     const jupFromMoon = ((sign.jupiter - sign.moon + 12) % 12) + 1;
     expect(yogas.some((y) => y.id === "gajakesari")).toBe([1, 4, 7, 10].includes(jupFromMoon));
@@ -47,7 +48,7 @@ describe("Part 105 — round 5 (pure)", () => {
   });
 
   it("KP chart: 12 cusps, 9 planets, 4 significator levels; none without a birth time", () => {
-    const kp = kpChart(chart)!;
+    const kp = kpChart(chart, jyotishRules({ kpAyanamsha: "lahiri" }))!;
     expect(kp.cusps).toHaveLength(12);
     expect(kp.planets).toHaveLength(9);
     expect(kp.houseSystem).toBe("placidus");
