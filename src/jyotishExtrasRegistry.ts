@@ -14,6 +14,11 @@
 //   GET /jyotish/profiles/:id/nadi                                 (round 24)
 //       a Nadi-style reading: planets linked by sign, and this year's
 //       links from Jupiter. Labelled as "Nadi-style", never as a leaf reading.
+//   GET /jyotish/profiles/:id/sections                             (round 25)
+//       the report sections: Ghata Chakra, Avakahada, Jaimini Karakas,
+//       Arudhas, Upagrahas, Avasthas, Bhava Spashta and Chalit, Ishta and
+//       Kashta Phala, Bhava Bala, Dasha support indices, Sookshma and Prana,
+//       friendship and aspect tables, Shodasha Varga with Vimshopaka.
 //   GET /jyotish/places/near?lat=&lon=
 //       the Indian place nearest to the device (after the person allows
 //       location). Worked out on the server from the offline India Post
@@ -32,6 +37,8 @@ import { chartForProfile, getProfile } from "./services/jyotish/profileService.j
 import { houseFacing, ishtaDevata, jobOrBusiness, luckyThings, luckyTimes, marriageNakshatras, rudraksha } from "./services/jyotish/extras.js";
 import { dailyPanchang } from "./services/jyotish/panchang.js";
 import { nadiReading } from "./services/jyotish/nadi.js";
+import { reportSections } from "./services/jyotish/reportSections.js";
+import { analyseChart } from "./services/jyotish/analysis.js";
 import { inIndia, offlineAreaByVote } from "./services/geoService.js";
 
 const limiter = new TokenBucketRateLimiter("http-jyotish-extras");
@@ -158,5 +165,28 @@ jyotishExtrasRouter.get("/jyotish/profiles/:id/nadi", requireJwtAuth, (req: Requ
       return;
     }
     res.json({ success: true, timeAccuracy: chart.birth.timeAccuracy, nadi: nadiReading(chart) });
+  })().catch(next);
+});
+
+jyotishExtrasRouter.get("/jyotish/profiles/:id/sections", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const id = profileIdParamSchema.safeParse(req.params);
+  if (!id.success) {
+    sendValidationError(res, "Invalid profile");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await limiter.consume(userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
+    const profile = await getProfile(userId, id.data.id);
+    if (!profile) {
+      res.status(404).json({ success: false, error: "We couldn't find that profile." });
+      return;
+    }
+    const chart = chartForProfile(profile, config.jyotish.defaultNodeType);
+    if (!chart) {
+      sendValidationError(res, "This profile's birth details need checking.");
+      return;
+    }
+    res.json({ success: true, timeAccuracy: chart.birth.timeAccuracy, sections: reportSections(chart, analyseChart(chart).shadbala) });
   })().catch(next);
 });
