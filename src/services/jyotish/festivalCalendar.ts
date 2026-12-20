@@ -18,10 +18,12 @@
 // differences are for the astrologer to confirm (see CALENDAR_NOTES).
 // -----------------------------------------------------------------------------
 import * as Astronomy from "astronomy-engine";
-import { angleDiff, norm360, rahuTropicalMeanEquinox, siderealBodyLongitude, skyMoment, type GrahaId, type NodeType } from "./astro.js";
+import { angleDiff, norm360, rahuTropicalMeanEquinox, siderealBodyLongitude, skyMoment, sunRiseSet, type GrahaId, type NodeType } from "./astro.js";
 import { COMBUST_DEG, RASHIS } from "./chartService.js";
 import { LUNAR_MONTHS, localMidnightUtc, tithiName, type PanchangPlace } from "./panchang.js";
 import { registerCatalogEntries } from "./textCatalog.js";
+import { jyotishRules } from "./ruleSettings.js";
+import { regionalMonthStart, type SolarRegion } from "./regionalCalendar.js";
 
 export type RuleMoment = "sunrise" | "madhyahna" | "aparahna" | "pradosh" | "nishita" | "moonrise";
 
@@ -50,6 +52,7 @@ export const FESTIVAL_RULES: FestivalRule[] = [
   { id: "anant_chaturdashi", name: "Anant Chaturdashi", month: 5, tithi: 14, at: "sunrise" },
   { id: "sharad_navratri", name: "Sharad Navratri begins", month: 6, tithi: 1, at: "sunrise" },
   { id: "durga_ashtami", name: "Durga Ashtami", month: 6, tithi: 8, at: "sunrise" },
+  { id: "saraswati_puja_south", name: "Saraswati Puja and Ayudha Puja (South India)", month: 6, tithi: 9, at: "sunrise" },
   { id: "dussehra", name: "Dussehra (Vijayadashami)", month: 6, tithi: 10, at: "aparahna" },
   { id: "sharad_purnima", name: "Sharad Purnima", month: 6, tithi: 15, at: "pradosh" },
   { id: "karwa_chauth", name: "Karwa Chauth", month: 6, tithi: 19, at: "moonrise" },
@@ -65,6 +68,19 @@ export const FESTIVAL_RULES: FestivalRule[] = [
   { id: "holika_dahan", name: "Holika Dahan", month: 11, tithi: 15, at: "pradosh" },
 ];
 
+/** Round 28: festivals set by regional solar months, or by a weekday. */
+export const REGIONAL_FESTIVALS = [
+  { id: "puthandu", name: "Puthandu (Tamil New Year)" },
+  { id: "vishu", name: "Vishu (Kerala)" },
+  { id: "pohela_boishakh", name: "Pohela Boishakh (Bengali New Year)" },
+  { id: "pana_sankranti", name: "Pana Sankranti (Odia New Year)" },
+  { id: "pongal", name: "Thai Pongal" },
+  { id: "malayalam_new_year", name: "Malayalam New Year (Chingam 1)" },
+  { id: "karthikai_deepam", name: "Karthikai Deepam" },
+  { id: "vaikunta_ekadashi", name: "Vaikunta Ekadashi" },
+  { id: "varalakshmi_vratam", name: "Varalakshmi Vratam" },
+] as const;
+
 /** Ekadashi names by Amanta month: [Shukla, Krishna]. */
 export const EKADASHI_NAMES: Array<[string, string]> = [
   ["Kamada", "Varuthini"], ["Mohini", "Apara"], ["Nirjala", "Yogini"], ["Devshayani", "Kamika"],
@@ -79,13 +95,15 @@ export const CALENDAR_NOTES = [
   "Ekadashi follows the Smarta rule (Ekadashi at sunrise). Vaishnava dates can be a day later.",
   "Raksha Bandhan moves to the next day when the afternoon is in Bhadra and Purnima holds at the next sunrise; check the Bhadra end time before tying a rakhi.",
   "Combustion distances: Mars 17°, Mercury 14° (12° retrograde), Jupiter 11°, Venus 10° (8° retrograde), Saturn 15°.",
-  "Regional rules (Bengal, Odisha, Tamil Nadu, Kerala solar months) are for the astrologer to confirm.",
+  "Regional solar new years and South Indian festivals (Puthandu, Vishu, Pohela Boishakh, Pana Sankranti, Pongal, Karthikai Deepam, Vaikunta Ekadashi) follow each region's solar month rule; the astrologer should confirm local custom.",
+  "Saraswati Puja (South) is on Ashvina Shukla Navami at sunrise; some places tie it to the Moola Nakshatra instead.",
 ];
 
 registerCatalogEntries({ id: "calendar", label: "Festival and vrat calendar" }, [
   ...FESTIVAL_RULES.map((f) => ({ key: `festival.${f.id}`, label: `Festival: ${f.name}`, hasTone: false })),
   { key: "festival.holi", label: "Festival: Holi", hasTone: false },
   { key: "festival.makar_sankranti", label: "Festival: Makar Sankranti", hasTone: false },
+  ...REGIONAL_FESTIVALS.map((f) => ({ key: `festival.${f.id}`, label: `Festival: ${f.name}`, hasTone: false })),
   { key: "vrat.ekadashi", label: "Vrat: Ekadashi", hasTone: false },
   { key: "vrat.pradosh", label: "Vrat: Pradosh", hasTone: false },
   { key: "vrat.sankashti", label: "Vrat: Sankashti Chaturthi", hasTone: false },
@@ -192,7 +210,8 @@ function yearDays(year: number, place: PanchangPlace): CalDay[] {
 function computeYearDays(year: number, place: PanchangPlace): CalDay[] {
   const obs = new Astronomy.Observer(place.latitude, place.longitude, 0);
   const nms = newMoonsAround(year);
-  const riseAfter = (body: Astronomy.Body, dir: 1 | -1, from: Date, limit = 1.2) => Astronomy.SearchRiseSet(body, obs, dir, from, limit)?.date ?? null;
+  const riseAfter = (body: Astronomy.Body, dir: 1 | -1, from: Date, limit = 1.2) =>
+    (body === Astronomy.Body.Sun ? sunRiseSet(obs, dir, from, limit) : Astronomy.SearchRiseSet(body, obs, dir, from, limit))?.date ?? null;
   // Sunrises from 31 Dec of the year before to 2 Jan of the year after.
   const dates: string[] = [];
   for (let t = Date.UTC(year - 1, 11, 31); t <= Date.UTC(year + 1, 0, 2); t += DAY) dates.push(new Date(t).toISOString().slice(0, 10));
@@ -300,6 +319,16 @@ export function yearCalendar(year: number, place: PanchangPlace, nodeType: NodeT
       // Raksha Bandhan avoids Bhadra: if the afternoon falls in Bhadra and Purnima
       // still holds at the next sunrise, the rakhi is tied that day.
       if (f.id === "raksha_bandhan" && days[i].bhadraAtAparahna && days[i + 1]?.at.sunrise === 14) i += 1;
+      // Naga Panchami (round 28 setting): a day earlier when Panchami begins in the first 1.2
+      // day-hours of the day before and ends in the first tenth of its own day.
+      if (f.id === "nag_panchami" && i > 0 && jyotishRules().nagaPanchami === "advance") {
+        const prev = days[i - 1];
+        const dayHour = (prev.sunset.getTime() - prev.sunrise.getTime()) / 12;
+        const startsEarly = tithiAt(prev.sunrise) === 3 && tithiAt(new Date(prev.sunrise.getTime() + 1.2 * dayHour)) === 4;
+        const tenth = (days[i].nextSunrise.getTime() - days[i].sunrise.getTime()) / 10;
+        const endsEarly = tithiAt(new Date(days[i].sunrise.getTime() + tenth)) !== 4;
+        if (startsEarly && endsEarly) i -= 1;
+      }
       push({ id: f.id, kind: "festival", name: f.name, date: days[i].date, key: `festival.${f.id}` }, i);
       if (f.id === "holika_dahan" && days[i + 1]) push({ id: "holi", kind: "festival", name: "Holi", date: days[i + 1].date, key: "festival.holi" }, i + 1);
     }
@@ -332,6 +361,39 @@ export function yearCalendar(year: number, place: PanchangPlace, nodeType: NodeT
     const i = days.findIndex((d) => d.date === s.date);
     if (i >= 0) push({ id: s.to === 10 ? "makar_sankranti" : `sankranti_${s.to}`, kind: "sankranti", name, date: s.date, key: s.to === 10 ? "festival.makar_sankranti" : "calendar.sankranti" }, i);
   }
+
+  // Round 28: regional solar new years and South Indian festivals.
+  const at = (date: string | null) => (date ? days.findIndex((d) => d.date === date) : -1);
+  const regional = (id: (typeof REGIONAL_FESTIVALS)[number]["id"], region: SolarRegion, sign: number, y = year) => {
+    const i = at(regionalMonthStart(region, sign, y, place));
+    const f = REGIONAL_FESTIVALS.find((x) => x.id === id)!;
+    if (i >= 0) push({ id, kind: "festival", name: f.name, date: days[i].date, key: `festival.${id}` }, i);
+  };
+  regional("puthandu", "tamil", 1);
+  regional("vishu", "malayalam", 1);
+  regional("pohela_boishakh", "bengali", 1);
+  regional("pana_sankranti", "odia", 1);
+  regional("pongal", "tamil", 10);
+  regional("malayalam_new_year", "malayalam", 5);
+  // Karthikai Deepam: in Tamil Karthigai, the first day the Moon is in Krittika at sunset.
+  const karthigai = [regionalMonthStart("tamil", 8, year, place), regionalMonthStart("tamil", 9, year, place)];
+  if (karthigai[0] && karthigai[1]) {
+    const i = days.findIndex((d) => d.date >= karthigai[0]! && d.date < karthigai[1]! && Math.floor(moonLon(d.sunset) / (360 / 27)) === 2);
+    if (i >= 0) push({ id: "karthikai_deepam", kind: "festival", name: "Karthikai Deepam", date: days[i].date, key: "festival.karthikai_deepam" }, i);
+  }
+  // Vaikunta Ekadashi: Shukla Ekadashi in Tamil Margazhi (Dhanu), which runs mid-December to mid-January.
+  for (const y of [year - 1, year]) {
+    const from = regionalMonthStart("tamil", 9, y, place);
+    const to = regionalMonthStart("tamil", 10, y + 1, place);
+    if (!from || !to) continue;
+    for (const i of findTithiDays(days, 11, "sunrise")) {
+      if (days[i].date >= from && days[i].date < to) push({ id: "vaikunta_ekadashi", kind: "festival", name: "Vaikunta Ekadashi", date: days[i].date, key: "festival.vaikunta_ekadashi" }, i);
+    }
+  }
+  // Varalakshmi Vratam: the last Friday of the bright half of Shravana, up to Purnima.
+  const fridays = days.map((d, i) => ({ d, i })).filter(({ d }) => d.weekday === 5 && d.month === 4 && !d.adhika && d.at.sunrise !== null && d.at.sunrise <= 14);
+  const lastFriday = fridays[fridays.length - 1];
+  if (lastFriday) push({ id: "varalakshmi_vratam", kind: "festival", name: "Varalakshmi Vratam", date: lastFriday.d.date, key: "festival.varalakshmi_vratam" }, lastFriday.i);
 
   events.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
 

@@ -17,6 +17,7 @@
 // observer's latitude and the true obliquity of the ecliptic.
 // -----------------------------------------------------------------------------
 import * as Astronomy from "astronomy-engine";
+import { jyotishRules } from "./ruleSettings.js";
 import { lahiriAyanamshaDeg } from "./ayanamsha.js";
 
 export type GrahaId = "sun" | "moon" | "mars" | "mercury" | "jupiter" | "venus" | "saturn" | "rahu" | "ketu";
@@ -186,6 +187,23 @@ export function declination(id: Exclude<GrahaId, "rahu" | "ketu">, utc: Date): n
   return Astronomy.Equator(BODY[id], utc, observer, true, true).dec;
 }
 
+/**
+ * Round 28: sunrise or sunset of the Sun by the JYOTISH_RULE_SUNRISE setting.
+ * "visible": the upper edge with normal refraction (Astronomy Engine's
+ * rise/set); "centre": the Sun's centre at 0° altitude with no refraction.
+ */
+export function sunRiseSet(
+  observer: Astronomy.Observer,
+  direction: 1 | -1,
+  from: Astronomy.FlexibleDateTime,
+  limitDays: number,
+  mode: "visible" | "centre" = jyotishRules().sunrise,
+): Astronomy.AstroTime | null {
+  return mode === "centre"
+    ? Astronomy.SearchAltitude(Astronomy.Body.Sun, observer, direction, from, limitDays, 0)
+    : Astronomy.SearchRiseSet(Astronomy.Body.Sun, observer, direction, from, limitDays);
+}
+
 export interface SunDay {
   /** Sunrise that starts the Vedic day containing `utc` (null near the poles). */
   sunrise: Date | null;
@@ -202,11 +220,12 @@ export interface SunDay {
  */
 export function sunDay(utc: Date, latitude: number, longitude: number): SunDay {
   const observer = new Astronomy.Observer(latitude, longitude, 0);
+  const mode = jyotishRules().sunrise;
   // The sunrise before `utc`: look from 1.2 days earlier and keep the last one before it.
   let sunrise: Date | null = null;
   let t = Astronomy.MakeTime(new Date(utc.getTime() - 1.2 * 86_400_000));
   for (let i = 0; i < 3; i++) {
-    const r = Astronomy.SearchRiseSet(Astronomy.Body.Sun, observer, +1, t, 1.5);
+    const r = sunRiseSet(observer, +1, t, 1.5, mode);
     if (!r || r.date.getTime() > utc.getTime()) break;
     sunrise = r.date;
     t = r.AddDays(0.01);
@@ -215,8 +234,8 @@ export function sunDay(utc: Date, latitude: number, longitude: number): SunDay {
     const alt = Astronomy.Horizon(utc, observer, ...raDec(utc, observer), "normal").altitude;
     return { sunrise: null, sunset: null, nextSunrise: null, isDay: alt > 0 };
   }
-  const set = Astronomy.SearchRiseSet(Astronomy.Body.Sun, observer, -1, Astronomy.MakeTime(sunrise), 1.5);
-  const next = Astronomy.SearchRiseSet(Astronomy.Body.Sun, observer, +1, Astronomy.MakeTime(new Date(sunrise.getTime() + 60_000)), 1.5);
+  const set = sunRiseSet(observer, -1, Astronomy.MakeTime(sunrise), 1.5, mode);
+  const next = sunRiseSet(observer, +1, Astronomy.MakeTime(new Date(sunrise.getTime() + 60_000)), 1.5, mode);
   const sunset = set ? set.date : null;
   return { sunrise, sunset, nextSunrise: next ? next.date : null, isDay: !!sunset && utc.getTime() < sunset.getTime() };
 }

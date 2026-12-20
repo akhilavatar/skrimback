@@ -16,11 +16,12 @@
 // Defaults for the astrologer to confirm are listed in PANCHANG_NOTES.
 // -----------------------------------------------------------------------------
 import * as Astronomy from "astronomy-engine";
-import { angleDiff, norm360, siderealAscendant, siderealBodyLongitude, type GrahaId } from "./astro.js";
+import { angleDiff, norm360, siderealAscendant, siderealBodyLongitude, sunRiseSet, type GrahaId } from "./astro.js";
 import { wallClockMs, zoneOffsetSeconds } from "./birthTime.js";
 import { NAKSHATRAS } from "./chartService.js";
 import { registerCatalogEntries } from "./textCatalog.js";
 import { jyotishRules, type JyotishRules } from "./ruleSettings.js";
+import { regionalDates, REGIONAL_NOTES, type SolarDate } from "./regionalCalendar.js";
 
 export const TITHI_NAMES = [
   "Pratipada", "Dwitiya", "Tritiya", "Chaturthi", "Panchami", "Shashthi", "Saptami", "Ashtami",
@@ -107,12 +108,14 @@ export const RITUS = ["Vasanta", "Grishma", "Varsha", "Sharad", "Hemanta", "Shis
 export const DISHA_SHOOL = ["W", "E", "N", "N", "S", "W", "E"] as const;
 
 export const PANCHANG_NOTES = [
-  "Sunrise and sunset use the Sun's upper edge with normal refraction.",
+  "Sunrise and sunset use the Sun's upper edge with normal refraction (a server setting can switch to the Sun's centre with no refraction).",
   "Tithi, Nakshatra, Yoga and Karana are those running at sunrise, with their end times.",
   "Month names: Amanta (new moon to new moon) and Purnimanta (full moon to full moon). Adhika when no Sankranti falls in the month; Kshaya (a skipped month) when two fall in it. In an Adhika month the dark half keeps its name in the Purnimanta count unless the setting says otherwise.",
   "Durmuhurta table and Abhijit on Wednesdays are for the astrologer to confirm.",
   "Varjyam and Amrit Kalam: 4 ghatis of the Nakshatra from the common tables; Vijaya Muhurta is the 11th of the 15 day muhurtas; Godhuli is the 24 minutes from sunset.",
   "Samvatsara: South Indian (Chaitradi) name, with the North Indian name beside it. Ritu follows the lunar month.",
+  "Vikram year: from Chaitra (North India) and from Kartika, the day after Diwali (Gujarat).",
+  ...REGIONAL_NOTES,
 ];
 
 registerCatalogEntries({ id: "panchang", label: "Panchang" }, [
@@ -227,7 +230,8 @@ export function localMidnightUtc(date: string, zone: string): Date | null {
 }
 
 function rise(body: Astronomy.Body, obs: Astronomy.Observer, direction: 1 | -1, from: Date, limitDays: number): Date | null {
-  const r = Astronomy.SearchRiseSet(body, obs, direction, from, limitDays);
+  // The Sun follows the sunrise setting (round 28); the Moon always uses its visible edge.
+  const r = body === Astronomy.Body.Sun ? sunRiseSet(obs, direction, from, limitDays) : Astronomy.SearchRiseSet(body, obs, direction, from, limitDays);
   return r ? r.date : null;
 }
 
@@ -332,7 +336,11 @@ export interface DailyPanchang {
   moonRashi: Array<{ rashi: number; end: string | null }>;
   sunRashi: number;
   month: LunarMonth | null;
-  samvat: { shaka: number; vikram: number };
+  /**
+   * Vikram year counted from Chaitra (North India); round 28 adds
+   * `vikramKartikadi`, counted from the day after Diwali (Gujarat).
+   */
+  samvat: { shaka: number; vikram: number; vikramKartikadi?: number };
   ayana: "uttarayana" | "dakshinayana";
   /** Only in the full version (not in the month view). */
   timings?: {
@@ -349,6 +357,8 @@ export interface DailyPanchang {
   panchaka?: Array<{ start: string; end: string | null }>;
   /** Round 21: only in the full version. */
   extras?: PanchangExtras;
+  /** Round 28, full version only: the Tamil, Malayalam, Bengali and Odia solar dates. */
+  regional?: SolarDate[];
   notes: string[];
 }
 
@@ -459,8 +469,14 @@ export function dailyPanchang(date: string, place: PanchangPlace, opts: { full: 
     });
     p.panchaka = panchaka;
     p.extras = panchangExtras(p, sunrise, sunset, dayEnd, wd);
+    p.regional = regionalDates(date, place);
   }
 
+  // Kartikadi Vikram year: the Chaitradi year, less one before Kartika (Amanta months 0..6).
+  if (p.month) {
+    const mi = LUNAR_MONTHS.indexOf(p.month.amanta as (typeof LUNAR_MONTHS)[number]);
+    if (mi >= 0) p.samvat.vikramKartikadi = mi >= 7 ? p.samvat.vikram : p.samvat.vikram - 1;
+  }
   if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
   cache.set(key, p);
   return { ok: true, panchang: p };

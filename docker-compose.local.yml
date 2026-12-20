@@ -57,6 +57,8 @@ x-backend-env: &backend-env
   # JYOTISH_RULE_CHAR_CO_LORDS: nodes            # or mars_saturn
   # JYOTISH_RULE_PURNIMANTA_ADHIKA: keep         # or shift
   # JYOTISH_RULE_CHARA_KARAKAS: "7"              # or "8"
+  # JYOTISH_RULE_SUNRISE: visible               # or centre
+  # JYOTISH_RULE_NAGA_PANCHAMI: advance          # or plain
 
 services:
   postgres:
