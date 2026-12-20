@@ -19,6 +19,10 @@
 //   GET    /jyotish/editor/export?lang=       the whole catalog as CSV for translators
 //   POST   /jyotish/editor/import             {lang, rows[<=200]} saves drafts only
 //   POST   /jyotish/editor/approve-all        {lang, expectedCount} (approvers)
+//   Round 30:
+//   GET    /jyotish/editor/starter            languages that have starter drafts, with counts
+//   POST   /jyotish/editor/load-starter       {lang} fills only EMPTY slots with starter
+//                                             drafts; nothing is published until approved
 // -----------------------------------------------------------------------------
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
@@ -33,6 +37,7 @@ import { catalogEntry } from "./services/jyotish/textCatalog.js";
 import { RTL_LANGUAGES } from "./services/jyotish/languages.js";
 import { approveAll, exportCsv, forgetCoverage, importRows, languageList } from "./services/jyotish/languageService.js";
 import "./services/jyotish/uiStrings.js";
+import { loadStarter, starterSummary } from "./services/jyotish/starterService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-jyotish-texts");
 const writeLimiter = new TokenBucketRateLimiter("http-jyotish-editor-write");
@@ -213,5 +218,31 @@ jyotishTextsRouter.post("/jyotish/editor/approve-all", requireJwtAuth, (req: Req
     }
     logAudit("jyotish_texts_approved_all", { lang: b.data.lang, count: r.count, actorUserId: userId }, true);
     res.json({ success: true, approved: r.count });
+  })().catch(next);
+});
+
+// ---- Round 30: starter drafts ----
+jyotishTextsRouter.get("/jyotish/editor/starter", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  if (!canEdit(userId)) return notFound(res);
+  (async () => {
+    res.json({ success: true, packs: await starterSummary() });
+  })().catch(next);
+});
+
+jyotishTextsRouter.post("/jyotish/editor/load-starter", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  if (!canEdit(userId)) return notFound(res);
+  const b = langBodySchema.safeParse(req.body);
+  if (!b.success) return sendValidationError(res, b.error.issues[0]?.message ?? "Invalid request");
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.jyotish.editorWriteRateLimit))) return tooMany(res);
+    const r = await loadStarter(b.data.lang);
+    if (!r) {
+      res.status(404).json({ success: false, error: "There are no starter drafts for this language yet." });
+      return;
+    }
+    logAudit("jyotish_starter_loaded", { lang: b.data.lang, loaded: r.loaded, kept: r.kept, skipped: r.skipped, actorUserId: userId }, true);
+    res.json({ success: true, ...r });
   })().catch(next);
 });

@@ -17,7 +17,8 @@
 //   - the running year: Jupiter's sign today links to natal planets the
 //     same ways, which shows what the year brings forward
 // Every link has a text key (nadi.<a>.<b>.<link>) for the astrologer to
-// write. Nothing is written by a machine.
+// write. Round 30 adds starter drafts for these keys (starterService.ts);
+// users see a text only after the astrologer approves it.
 // -----------------------------------------------------------------------------
 import { GRAHA_ORDER, siderealBodyLongitude, type GrahaId } from "./astro.js";
 import type { BirthChart } from "./chartService.js";
