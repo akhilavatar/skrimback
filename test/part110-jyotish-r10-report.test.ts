@@ -64,7 +64,7 @@ describe("Part 110 — route", () => {
     const rep = await call("GET", `/jyotish/profiles/${id}/report`, asha);
     expect(rep.status).toBe(200);
     expect(rep.j.profile.name).toBe("Asha");
-    expect(rep.j.report.areas).toHaveLength(9);
+    expect(rep.j.report.areas).toHaveLength(LIFE_AREAS.length);
     expect((await call("GET", `/jyotish/profiles/${id}/report`, ravi)).status).toBe(404);
   });
 });

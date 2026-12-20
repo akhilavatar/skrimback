@@ -38,6 +38,9 @@ export const LIFE_AREAS: AreaDef[] = [
   { id: "property", label: "Home, property and vehicles", houses: [4, 11], karakas: ["mars", "venus", "moon"] },
   { id: "abroad", label: "Travel and life abroad", houses: [12, 9, 3], karakas: ["rahu", "moon"] },
   { id: "spiritual", label: "Spiritual life", houses: [9, 12, 5], karakas: ["jupiter", "ketu"] },
+  // Round 21.
+  { id: "business", label: "Business and trade", houses: [7, 10, 11, 3], karakas: ["mercury", "rahu"] },
+  { id: "love", label: "Love and romance", houses: [5, 7, 11], karakas: ["venus", "moon"] },
 ];
 
 registerCatalogEntries({ id: "life_area", label: "Life-area reports" }, [
