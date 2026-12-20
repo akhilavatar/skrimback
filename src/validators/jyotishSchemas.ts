@@ -298,3 +298,28 @@ export const nearPlaceQuerySchema = z.object({
   lat: z.coerce.number().min(-90).max(90).transform((v) => Math.round(v * 100) / 100),
   lon: z.coerce.number().min(-180).max(180).transform((v) => Math.round(v * 100) / 100),
 });
+
+// ---- Round 22: names and baby names ----
+
+export const nameQuerySchema = z.object({ name: z.string().trim().min(1, "Type a name").max(60) });
+const genderSchema = z.enum(["boy", "girl", "any"]);
+export const babyNamesQuerySchema = z.object({
+  sounds: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .transform((s) => s.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 12)),
+  gender: genderSchema.default("any"),
+});
+export const profileBabyNamesQuerySchema = z.object({ gender: genderSchema.default("any") });
+export const babyNameBodySchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  syllable: z.string().trim().min(1).max(8),
+  gender: genderSchema.default("any"),
+  meaning: z.string().trim().max(300).default(""),
+  origin: z.string().trim().max(60).default(""),
+  approved: z.boolean().default(false),
+});
+export const babyNameIdParamSchema = z.object({ id: z.string().regex(UUID_RE, "Invalid name") });
+export const babyNameApproveBodySchema = z.object({ approved: z.boolean() });

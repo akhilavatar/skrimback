@@ -16,6 +16,8 @@ export const UI_STRINGS: Array<[string, string]> = [
   ["ui.home.matching", "Matching"],
   ["ui.home.muhurat", "Muhurat"],
   ["ui.home.more", "Numbers, Tarot, Vastu, Pancha Pakshi"],
+  ["ui.home.names", "Name sign and baby names"],
+  ["ui.screen.names", "Names"],
   ["ui.home.start_title", "Start with your birth details"],
   ["ui.home.start_line", "Date, time and place of birth. You enter them once; every part of Jyotish Mitra uses them."],
   ["ui.home.add_mine", "Add my details"],
