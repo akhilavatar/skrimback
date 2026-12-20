@@ -49,7 +49,7 @@ registerCatalogEntries({ id: "matching", label: "Kundli matching" }, [
 
 // ---- tables ----
 
-const VARNA_RANK = [3, 2, 1, 4, 3, 2, 1, 4, 3, 2, 1, 4]; // by sign: Kshatriya 3, Vaishya 2, Shudra 1, Brahmin 4
+export const VARNA_RANK = [3, 2, 1, 4, 3, 2, 1, 4, 3, 2, 1, 4]; // by sign: Kshatriya 3, Vaishya 2, Shudra 1, Brahmin 4
 type Vashya = "chatushpada" | "manava" | "jalachara" | "vanachara" | "keeta";
 /** Vashya group of a Moon position (Dhanu and Makara are split at 15°). */
 export function vashyaOf(sign: number, degree: number): Vashya {
@@ -77,7 +77,7 @@ const YONI_ENEMIES: Array<[string, string]> = [["Horse", "Buffalo"], ["Elephant"
 const yoniEnemy = (a: string, b: string) => YONI_ENEMIES.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
 
 export type Gana = "deva" | "manushya" | "rakshasa";
-const GANA: Gana[] = ["deva", "manushya", "rakshasa", "manushya", "deva", "manushya", "deva", "deva", "rakshasa", "rakshasa", "manushya", "manushya", "deva", "rakshasa", "deva", "rakshasa", "deva", "rakshasa", "rakshasa", "manushya", "manushya", "deva", "rakshasa", "rakshasa", "manushya", "manushya", "deva"];
+export const GANA: Gana[] = ["deva", "manushya", "rakshasa", "manushya", "deva", "manushya", "deva", "deva", "rakshasa", "rakshasa", "manushya", "manushya", "deva", "rakshasa", "deva", "rakshasa", "deva", "rakshasa", "rakshasa", "manushya", "manushya", "deva", "rakshasa", "rakshasa", "manushya", "manushya", "deva"];
 /** Gana points, groom (row) against bride (column). First version. */
 const GANA_POINTS: Record<Gana, Record<Gana, number>> = {
   deva: { deva: 6, manushya: 5, rakshasa: 1 },
