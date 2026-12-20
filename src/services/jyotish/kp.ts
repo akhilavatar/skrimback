@@ -128,7 +128,16 @@ export function kpChart(chart: BirthChart, rules: JyotishRules = jyotishRules())
   const cusps = sidCusps.map((c, i) => ({ house: i + 1, ...kpLords(c) }));
   const planets = chart.grahas.map((g) => ({ id: g.id, house: houseOf(toKp(g.longitude)), ...kpLords(toKp(g.longitude)) }));
 
-  const significators = cusps.map((c) => {
+  const significators = kpSignificators(cusps, planets);
+  return { cusps, planets, significators, houseSystem, ayanamsha, ayanamshaDeg: Math.round(ayanDeg * 1e6) / 1e6 };
+}
+
+/** House significators at KP's four levels, from cusps and planets with their lords and houses. */
+export function kpSignificators(
+  cusps: Array<KpPoint & { house: number }>,
+  planets: Array<KpPoint & { id: GrahaId; house: number }>,
+): Array<{ house: number; levels: [GrahaId[], GrahaId[], GrahaId[], GrahaId[]] }> {
+  return cusps.map((c) => {
     const occupants = planets.filter((p) => p.house === c.house).map((p) => p.id);
     const inStarOf = (lords: GrahaId[]) => planets.filter((p) => lords.includes(p.starLord)).map((p) => p.id);
     const owner = c.signLord;
@@ -137,5 +146,4 @@ export function kpChart(chart: BirthChart, rules: JyotishRules = jyotishRules())
       levels: [inStarOf(occupants), occupants, inStarOf([owner]), [owner]] as [GrahaId[], GrahaId[], GrahaId[], GrahaId[]],
     };
   });
-  return { cusps, planets, significators, houseSystem, ayanamsha, ayanamshaDeg: Math.round(ayanDeg * 1e6) / 1e6 };
 }

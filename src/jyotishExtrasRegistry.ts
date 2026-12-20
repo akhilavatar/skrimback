@@ -22,6 +22,16 @@
 //   GET /jyotish/rules                                            (round 26)
 //       the rule settings in use where the books and schools differ, with
 //       the other choices (set on the server with JYOTISH_RULE_* variables).
+//   GET /jyotish/profiles/:id/book-extras                         (round 27)
+//       Ashtakavarga reductions and Shodhya Pinda, Argala, Nabhasa Yogas,
+//       Bhava/Hora/Ghati Lagna, Ashtottari Dasha, and KP extras (sub-sub
+//       lords, retrograde star lords, Rahu and Ketu as agents, marriage
+//       promise, ruling planets at birth).
+//   GET /jyotish/profiles/:id/kp-time-check?lat=&lon=             (round 27)
+//       are the birth Lagna's star and sub lords among the ruling planets
+//       now, where the person is?
+//   GET /jyotish/kp/horary?number=&lat=&lon=                      (round 27)
+//       KP horary chart from a number 1 to 249, for now and here.
 //   GET /jyotish/places/near?lat=&lon=
 //       the Indian place nearest to the device (after the person allows
 //       location). Worked out on the server from the offline India Post
@@ -35,7 +45,8 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { extrasQuerySchema, facingQuerySchema, nakshatraTableQuerySchema, nearPlaceQuerySchema, profileIdParamSchema } from "./validators/jyotishSchemas.js";
+import { extrasQuerySchema, facingQuerySchema, kpHoraryQuerySchema, kpTimeCheckQuerySchema, nakshatraTableQuerySchema, nearPlaceQuerySchema, profileIdParamSchema } from "./validators/jyotishSchemas.js";
+import { bookExtras, kpBirthTimeCheck, kpHorary } from "./services/jyotish/bookExtras.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
 import { houseFacing, ishtaDevata, jobOrBusiness, luckyThings, luckyTimes, marriageNakshatras, rudraksha } from "./services/jyotish/extras.js";
 import { dailyPanchang } from "./services/jyotish/panchang.js";
@@ -51,6 +62,72 @@ const placeLimiter = new TokenBucketRateLimiter("http-jyotish-places-near");
 export const jyotishExtrasRouter = Router();
 
 const tooMany = (res: Response) => res.status(429).json({ success: false, error: "Too many requests. Try again in a minute." });
+
+/** Loads the signed-in person's profile chart, or answers 404/400 and returns null. */
+async function profileChart(req: Request, res: Response, id: string) {
+  const profile = await getProfile(req.authUser!.userId, id);
+  if (!profile) {
+    res.status(404).json({ success: false, error: "We couldn't find that profile." });
+    return null;
+  }
+  const chart = chartForProfile(profile, config.jyotish.defaultNodeType);
+  if (!chart) {
+    sendValidationError(res, "This profile's birth details need checking.");
+    return null;
+  }
+  return chart;
+}
+
+jyotishExtrasRouter.get("/jyotish/profiles/:id/book-extras", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const id = profileIdParamSchema.safeParse(req.params);
+  if (!id.success) {
+    sendValidationError(res, "Invalid profile");
+    return;
+  }
+  (async () => {
+    if (!(await limiter.consume(req.authUser!.userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
+    const chart = await profileChart(req, res, id.data.id);
+    if (!chart) return;
+    res.json({ success: true, timeAccuracy: chart.birth.timeAccuracy, extras: bookExtras(chart, analyseChart(chart).ashtakavarga) });
+  })().catch(next);
+});
+
+jyotishExtrasRouter.get("/jyotish/profiles/:id/kp-time-check", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const id = profileIdParamSchema.safeParse(req.params);
+  const q = kpTimeCheckQuerySchema.safeParse(req.query);
+  if (!id.success || !q.success) {
+    sendValidationError(res, !id.success ? "Invalid profile" : (q.error?.issues[0]?.message ?? "Invalid request"));
+    return;
+  }
+  (async () => {
+    if (!(await limiter.consume(req.authUser!.userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
+    const chart = await profileChart(req, res, id.data.id);
+    if (!chart) return;
+    const check = kpBirthTimeCheck(chart, new Date(), q.data.lat, q.data.lon);
+    if (!check) {
+      sendValidationError(res, "This needs the birth time.");
+      return;
+    }
+    res.json({ success: true, check });
+  })().catch(next);
+});
+
+jyotishExtrasRouter.get("/jyotish/kp/horary", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const q = kpHoraryQuerySchema.safeParse(req.query);
+  if (!q.success) {
+    sendValidationError(res, q.error.issues[0]?.message ?? "Invalid request");
+    return;
+  }
+  (async () => {
+    if (!(await limiter.consume(req.authUser!.userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
+    const chart = kpHorary(q.data.number, new Date(), q.data.lat, q.data.lon, config.jyotish.defaultNodeType);
+    if (!chart) {
+      sendValidationError(res, "Pick a number from 1 to 249");
+      return;
+    }
+    res.json({ success: true, horary: chart });
+  })().catch(next);
+});
 
 jyotishExtrasRouter.get("/jyotish/rules", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
   (async () => {

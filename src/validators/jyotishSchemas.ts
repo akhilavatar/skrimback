@@ -299,6 +299,13 @@ export const nearPlaceQuerySchema = z.object({
   lon: z.coerce.number().min(-180).max(180).transform((v) => Math.round(v * 100) / 100),
 });
 
+// ---- Round 27: KP horary and the KP birth-time check ----
+
+export const kpHoraryQuerySchema = nearPlaceQuerySchema.extend({
+  number: z.coerce.number().int("Pick a whole number").min(1, "Pick a number from 1 to 249").max(249, "Pick a number from 1 to 249"),
+});
+export const kpTimeCheckQuerySchema = nearPlaceQuerySchema;
+
 // ---- Round 22: names and baby names ----
 
 export const nameQuerySchema = z.object({ name: z.string().trim().min(1, "Type a name").max(60) });
