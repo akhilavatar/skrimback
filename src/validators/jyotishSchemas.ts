@@ -256,3 +256,45 @@ export const approveAllBodySchema = z.object({
   lang: langSchema,
   expectedCount: z.number().int().min(1).max(100000),
 });
+
+// ---- Round 21: lucky times, marriage Nakshatras, house facing, place near me ----
+
+/** The place and date are optional together: without them the lucky Horas are left out. */
+export const extrasQuerySchema = z
+  .object({
+    date: dateSchema.optional(),
+    lat: placeQuery.lat.optional(),
+    lon: placeQuery.lon.optional(),
+    tz: placeQuery.tz.optional(),
+  })
+  .refine((q) => [q.date, q.lat, q.lon, q.tz].every((v) => v === undefined) || [q.date, q.lat, q.lon, q.tz].every((v) => v !== undefined), {
+    message: "Send the date, lat, lon and tz together",
+  })
+  .refine((q) => !q.date || wallClockMs(q.date, "12:00") !== null, { message: "That date doesn't exist", path: ["date"] });
+
+/** A Nakshatra (1–27) and a sign it actually touches (1–12). */
+export const nakshatraTableQuerySchema = z
+  .object({
+    nakshatra: z.coerce.number().int().min(1).max(27),
+    rashi: z.coerce.number().int().min(1).max(12),
+    side: z.enum(["groom", "bride"]).default("groom"),
+  })
+  .refine(
+    (q) => {
+      const start = (q.nakshatra - 1) * (360 / 27);
+      const end = q.nakshatra * (360 / 27);
+      return Math.floor(start / 30) + 1 === q.rashi || Math.floor((end - 1e-9) / 30) + 1 === q.rashi;
+    },
+    { message: "That Nakshatra isn't in that sign", path: ["rashi"] },
+  );
+
+export const facingQuerySchema = z.object({
+  dir: z.enum(["N", "NE", "E", "SE", "S", "SW", "W", "NW"]),
+  profileId: z.string().regex(UUID_RE, "Invalid profile").optional(),
+});
+
+/** The device's position, rounded to about a kilometre before use. */
+export const nearPlaceQuerySchema = z.object({
+  lat: z.coerce.number().min(-90).max(90).transform((v) => Math.round(v * 100) / 100),
+  lon: z.coerce.number().min(-180).max(180).transform((v) => Math.round(v * 100) / 100),
+});

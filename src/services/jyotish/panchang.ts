@@ -70,11 +70,48 @@ const GULIKA_PART = [7, 6, 5, 4, 3, 2, 1];
 /** 1-based day muhurtas (of 15); Tuesday also has night muhurta 7. */
 const DURMUHURTA_DAY: number[][] = [[14], [9, 12], [4], [8], [6, 12], [4, 9], [1, 2]];
 
+/**
+ * Round 21 — start of Varjyam (Tyajya) and Amrit Kalam in ghatis, out of the
+ * 60 ghatis of each Nakshatra; each lasts 4 ghatis of that Nakshatra.
+ * Commonly printed tables; a few Nakshatras vary between almanacs (Ardra 21
+ * or 11, Uttara Phalguni 18 or 1, Mula 20 or 56): astrologer to confirm.
+ */
+export const VARJYAM_GHATI = [50, 24, 30, 40, 14, 21, 30, 20, 32, 30, 20, 18, 21, 20, 14, 14, 10, 14, 20, 24, 20, 10, 10, 18, 16, 24, 30];
+export const AMRIT_GHATI = [42, 48, 54, 52, 38, 35, 54, 44, 56, 54, 44, 42, 45, 44, 38, 38, 34, 38, 44, 48, 44, 34, 34, 42, 40, 48, 54];
+
+/** The 60 Samvatsara names (Prabhava first). */
+export const SAMVATSARA_NAMES = [
+  "Prabhava", "Vibhava", "Shukla", "Pramoda", "Prajapati", "Angirasa", "Shrimukha", "Bhava", "Yuva", "Dhatu",
+  "Ishvara", "Bahudhanya", "Pramathi", "Vikrama", "Vrisha", "Chitrabhanu", "Subhanu", "Tarana", "Parthiva", "Vyaya",
+  "Sarvajit", "Sarvadhari", "Virodhi", "Vikriti", "Khara", "Nandana", "Vijaya", "Jaya", "Manmatha", "Durmukhi",
+  "Hevilambi", "Vilambi", "Vikari", "Sharvari", "Plava", "Shubhakrit", "Shobhakrit", "Krodhi", "Vishvavasu", "Parabhava",
+  "Plavanga", "Kilaka", "Saumya", "Sadharana", "Virodhikrit", "Paridhavi", "Pramadi", "Ananda", "Rakshasa", "Nala",
+  "Pingala", "Kalayukti", "Siddharthi", "Raudra", "Durmati", "Dundubhi", "Rudhirodgari", "Raktakshi", "Krodhana", "Akshaya",
+];
+
+/**
+ * Samvatsara of a Shaka year. South India (Chaitradi lunar year):
+ * (Shaka + 11) mod 60, so Shaka 1946 (2024–25) is Krodhi. North India
+ * names the year by Jupiter's mean sign, which runs 13 names ahead today
+ * (Shaka 1946 is Pingala). Astrologer to confirm the North Indian rule.
+ */
+export function samvatsara(shaka: number): { south: string; north: string } {
+  const at = (n: number) => SAMVATSARA_NAMES[((n % 60) + 60) % 60];
+  return { south: at(shaka + 11), north: at(shaka + 24) };
+}
+
+/** Ritus by Amanta month pairs (Chaitra and Vaishakha = Vasanta, and so on). */
+export const RITUS = ["Vasanta", "Grishma", "Varsha", "Sharad", "Hemanta", "Shishira"] as const;
+/** Disha Shool (direction to avoid starting a journey), Sunday..Saturday. */
+export const DISHA_SHOOL = ["W", "E", "N", "N", "S", "W", "E"] as const;
+
 export const PANCHANG_NOTES = [
   "Sunrise and sunset use the Sun's upper edge with normal refraction.",
   "Tithi, Nakshatra, Yoga and Karana are those running at sunrise, with their end times.",
   "Month names: Amanta (new moon to new moon) and Purnimanta (full moon to full moon). Adhika when no Sankranti falls in the month.",
   "Durmuhurta table and Abhijit on Wednesdays are for the astrologer to confirm.",
+  "Varjyam and Amrit Kalam: 4 ghatis of the Nakshatra from the common tables; Vijaya Muhurta is the 11th of the 15 day muhurtas; Godhuli is the 24 minutes from sunset.",
+  "Samvatsara: South Indian (Chaitradi) name, with the North Indian name beside it. Ritu follows the lunar month.",
 ];
 
 registerCatalogEntries({ id: "panchang", label: "Panchang" }, [
@@ -98,6 +135,14 @@ registerCatalogEntries({ id: "panchang", label: "Panchang" }, [
   { key: "panchang.panchaka", label: "Panchaka", hasTone: false },
   { key: "panchang.tarabala", label: "Tarabala", hasTone: false },
   { key: "panchang.chandrabala", label: "Chandrabala", hasTone: false },
+  { key: "panchang.varjyam", label: "Varjyam (Tyajyam)", hasTone: false },
+  { key: "panchang.amrit_kalam", label: "Amrit Kalam", hasTone: false },
+  { key: "panchang.vijaya", label: "Vijaya Muhurta", hasTone: false },
+  { key: "panchang.godhuli", label: "Godhuli Muhurta", hasTone: false },
+  { key: "panchang.samvatsara", label: "Samvatsara (year name)", hasTone: false },
+  { key: "panchang.ritu", label: "Ritu (season)", hasTone: false },
+  { key: "panchang.disha_shool", label: "Disha Shool", hasTone: false },
+  { key: "panchang.sankalpam", label: "Sankalpam details", hasTone: false },
   ...Array.from({ length: 30 }, (_, i) => ({ key: `tithi.${i + 1}`, label: `Tithi: ${tithiName(i)} (${i < 15 ? "Shukla" : "Krishna"})`, hasTone: false })),
   ...PANCHANG_YOGA_NAMES.map((n, i) => ({ key: `pyoga.${i + 1}`, label: `Panchang Yoga: ${n}`, hasTone: false })),
   ...KARANA_NAMES.map((n) => ({ key: `karana.${n.toLowerCase()}`, label: `Karana: ${n}`, hasTone: false })),
@@ -287,7 +332,32 @@ export interface DailyPanchang {
   choghadiya?: Array<Window & { name: string; quality: string; isDay: boolean }>;
   lagna?: Array<{ rashi: number; start: string; end: string }>;
   panchaka?: Array<{ start: string; end: string | null }>;
+  /** Round 21: only in the full version. */
+  extras?: PanchangExtras;
   notes: string[];
+}
+
+export interface PanchangExtras {
+  varjyam: Array<Window & { nakshatra: number }>;
+  amritKalam: Array<Window & { nakshatra: number }>;
+  vijaya: Window | null;
+  godhuli: Window | null;
+  samvatsara: { south: string; north: string };
+  ritu: (typeof RITUS)[number] | null;
+  dishaShool: (typeof DISHA_SHOOL)[number];
+  /** The parts a priest reads out in a Sankalpam, at sunrise. */
+  sankalpam: {
+    samvatsara: string;
+    ayana: "uttarayana" | "dakshinayana";
+    ritu: string | null;
+    masa: string | null;
+    paksha: "shukla" | "krishna";
+    tithi: string;
+    vara: string;
+    nakshatra: string;
+    yoga: string;
+    karana: string | null;
+  };
 }
 
 export type PanchangResult = { ok: true; panchang: DailyPanchang } | { ok: false; error: "bad_date" | "no_sunrise" };
@@ -373,11 +443,65 @@ export function dailyPanchang(date: string, place: PanchangPlace, opts: { full: 
       else panchaka.push({ start, end: m.end });
     });
     p.panchaka = panchaka;
+    p.extras = panchangExtras(p, sunrise, sunset, dayEnd, wd);
   }
 
   if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
   cache.set(key, p);
   return { ok: true, panchang: p };
+}
+
+/** Start of the Nakshatra that is running at `at` (searched up to 30 hours back). */
+function nakshatraStart(index0: number, at: Date): Date | null {
+  return findCrossing(moonLon, index0 * (360 / 27), new Date(at.getTime() - 30 * HOUR), 31);
+}
+
+/** A window that starts `fromGhati` ghatis into a Nakshatra and lasts 4 ghatis of it. */
+function ghatiWindow(start: Date, end: Date, fromGhati: number): Window {
+  const len = end.getTime() - start.getTime();
+  return { start: new Date(start.getTime() + (len * fromGhati) / 60).toISOString(), end: new Date(start.getTime() + (len * (fromGhati + 4)) / 60).toISOString() };
+}
+
+function panchangExtras(p: DailyPanchang, sunrise: Date, sunset: Date | null, dayEnd: Date, wd: number): PanchangExtras {
+  const varjyam: PanchangExtras["varjyam"] = [];
+  const amritKalam: PanchangExtras["amritKalam"] = [];
+  const overlaps = (w: Window) => Date.parse(w.end) > sunrise.getTime() && Date.parse(w.start) < dayEnd.getTime();
+  let start = nakshatraStart(p.nakshatra[0].number - 1, sunrise);
+  for (const n of p.nakshatra) {
+    const end = n.end ? new Date(n.end) : null;
+    if (start && end) {
+      const v = ghatiWindow(start, end, VARJYAM_GHATI[n.number - 1]);
+      const a = ghatiWindow(start, end, AMRIT_GHATI[n.number - 1]);
+      if (overlaps(v)) varjyam.push({ ...v, nakshatra: n.number });
+      if (overlaps(a)) amritKalam.push({ ...a, nakshatra: n.number });
+    }
+    start = end;
+  }
+  const masaIndex = p.month ? LUNAR_MONTHS.indexOf(p.month.amanta as (typeof LUNAR_MONTHS)[number]) : -1;
+  const ritu = masaIndex >= 0 ? RITUS[Math.floor(masaIndex / 2)] : null;
+  const year = samvatsara(p.samvat.shaka);
+  const godhuli = sunset ? { start: sunset.toISOString(), end: new Date(sunset.getTime() + 24 * 60_000).toISOString() } : null;
+  return {
+    varjyam,
+    amritKalam,
+    vijaya: sunset ? part(sunrise, sunset, 15, 10) : null,
+    godhuli,
+    samvatsara: year,
+    ritu,
+    dishaShool: DISHA_SHOOL[wd],
+    sankalpam: {
+      samvatsara: year.south,
+      ayana: p.ayana,
+      ritu,
+      masa: p.month ? `${p.month.adhika ? "Adhika " : ""}${p.month.amanta}` : null,
+      paksha: p.tithi[0].paksha,
+      tithi: p.tithi[0].name,
+      vara: p.weekday.name,
+      nakshatra: p.nakshatra[0].name,
+      yoga: p.yoga[0].name,
+      karana: p.karana[0]?.name ?? null,
+    },
+  };
 }
 
 export function horas(sunrise: Date, sunset: Date, nextSunrise: Date, weekday: number): Array<Window & { lord: GrahaId; isDay: boolean }> {
