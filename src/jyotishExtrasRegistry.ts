@@ -32,6 +32,9 @@
 //       now, where the person is?
 //   GET /jyotish/kp/horary?number=&lat=&lon=                      (round 27)
 //       KP horary chart from a number 1 to 249, for now and here.
+//   GET /jyotish/kp/transits?planet=&days=[&star=&sub=]            (round 29)
+//       every change of sign, star or sub-lord for one planet from now, or
+//       (with star, and sub if given) only the moments it enters them.
 //   GET /jyotish/places/near?lat=&lon=
 //       the Indian place nearest to the device (after the person allows
 //       location). Worked out on the server from the offline India Post
@@ -45,8 +48,9 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { extrasQuerySchema, facingQuerySchema, kpHoraryQuerySchema, kpTimeCheckQuerySchema, nakshatraTableQuerySchema, nearPlaceQuerySchema, profileIdParamSchema } from "./validators/jyotishSchemas.js";
+import { extrasQuerySchema, facingQuerySchema, kpHoraryQuerySchema, kpTimeCheckQuerySchema, kpTransitQuerySchema, nakshatraTableQuerySchema, nearPlaceQuerySchema, profileIdParamSchema } from "./validators/jyotishSchemas.js";
 import { bookExtras, kpBirthTimeCheck, kpHorary } from "./services/jyotish/bookExtras.js";
+import { kpEntries, kpTransits, MAX_DAYS } from "./services/jyotish/kpTransit.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
 import { houseFacing, ishtaDevata, jobOrBusiness, luckyThings, luckyTimes, marriageNakshatras, rudraksha } from "./services/jyotish/extras.js";
 import { dailyPanchang } from "./services/jyotish/panchang.js";
@@ -126,6 +130,26 @@ jyotishExtrasRouter.get("/jyotish/kp/horary", requireJwtAuth, (req: Request, res
       return;
     }
     res.json({ success: true, horary: chart });
+  })().catch(next);
+});
+
+jyotishExtrasRouter.get("/jyotish/kp/transits", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const q = kpTransitQuerySchema.safeParse(req.query);
+  if (!q.success) {
+    sendValidationError(res, q.error.issues[0]?.message ?? "Invalid request");
+    return;
+  }
+  (async () => {
+    if (!(await limiter.consume(req.authUser!.userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
+    const { planet, days, star, sub } = q.data;
+    const window = Math.min(days, MAX_DAYS[planet]);
+    const now = new Date();
+    if (star) {
+      const r = kpEntries(planet, now, window, star, sub ?? null, config.jyotish.defaultNodeType);
+      res.json({ success: true, planet, days: window, ...r });
+      return;
+    }
+    res.json({ success: true, planet, days: window, changes: kpTransits(planet, now, window, config.jyotish.defaultNodeType) });
   })().catch(next);
 });
 

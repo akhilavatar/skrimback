@@ -19,7 +19,7 @@
 // -----------------------------------------------------------------------------
 import { arc, compoundRel, EXALTATION_POINT, MOOLATRIKONA, OWN_SIGNS, PLANETS7, SIGN_LORD, type Planet7 } from "./dignity.js";
 import { vargaSign, type Varga } from "./vargas.js";
-import { declination, norm360, sunDay } from "./astro.js";
+import { declination, eclipticLatitude, norm360, sunDay } from "./astro.js";
 import type { BirthChart } from "./chartService.js";
 import { beneficsOf, jyotishRules, type JyotishRules } from "./ruleSettings.js";
 
@@ -249,5 +249,37 @@ export function shadbala(chart: BirthChart, midheaven: number, rules: JyotishRul
       ratio: r2(rupas / required[p]),
     };
   });
+  if (rules.yuddha === "on") applyYuddha(rows, lon, utc, required);
   return { rows, notes };
+}
+
+const WAR_PLANETS: Planet7[] = ["mars", "mercury", "jupiter", "venus", "saturn"];
+
+/** Planetary war: pairs within 1°; the one further north wins the gap between their totals. */
+export function warPairs(lon: Record<Planet7, number>, lat: (p: Planet7) => number): Array<{ winner: Planet7; loser: Planet7 }> {
+  const out: Array<{ winner: Planet7; loser: Planet7 }> = [];
+  for (let i = 0; i < WAR_PLANETS.length; i++) {
+    for (let j = i + 1; j < WAR_PLANETS.length; j++) {
+      const a = WAR_PLANETS[i], b = WAR_PLANETS[j];
+      const gap = Math.abs(((lon[a] - lon[b] + 540) % 360) - 180);
+      if (gap >= 1) continue;
+      out.push(lat(a) >= lat(b) ? { winner: a, loser: b } : { winner: b, loser: a });
+    }
+  }
+  return out;
+}
+
+function applyYuddha(rows: ShadbalaRow[], lon: Record<Planet7, number>, utc: Date, required: Record<Planet7, number>) {
+  const row = (p: Planet7) => rows.find((r) => r.planet === p)!;
+  for (const { winner, loser } of warPairs(lon, (p) => eclipticLatitude(p as Exclude<Planet7, "sun" | "moon">, utc))) {
+    const w = row(winner), l = row(loser);
+    const diff = Math.abs(w.totalVirupas - l.totalVirupas);
+    for (const [r, d] of [[w, diff], [l, -diff]] as Array<[ShadbalaRow, number]>) {
+      r.kala.yuddha = r2(r.kala.yuddha + d);
+      r.kala.total = r2(r.kala.total + d);
+      r.totalVirupas = r2(r.totalVirupas + d);
+      r.rupas = r2(r.totalVirupas / 60);
+      r.ratio = r2(r.rupas / required[r.planet]);
+    }
+  }
 }

@@ -18,6 +18,7 @@
 // -----------------------------------------------------------------------------
 import * as Astronomy from "astronomy-engine";
 import { jyotishRules } from "./ruleSettings.js";
+import { ssLongitude, ssRahu } from "./suryaSiddhanta.js";
 import { lahiriAyanamshaDeg } from "./ayanamsha.js";
 
 export type GrahaId = "sun" | "moon" | "mars" | "mercury" | "jupiter" | "venus" | "saturn" | "rahu" | "ketu";
@@ -71,6 +72,12 @@ export function skyMoment(utc: Date): SkyMoment {
   };
 }
 
+/** Round 29: geocentric ecliptic latitude of a planet (degrees, north positive), for planetary war. */
+export function eclipticLatitude(id: Exclude<GrahaId, "rahu" | "ketu">, utc: Date): number {
+  const time = Astronomy.MakeTime(utc);
+  return Astronomy.Ecliptic(Astronomy.GeoVector(BODY[id], time, true)).elat;
+}
+
 /** Tropical apparent longitude on the true ecliptic of date, degrees. */
 function tropicalTrueLongitude(body: Astronomy.Body, time: Astronomy.AstroTime): number {
   const vec = Astronomy.GeoVector(body, time, true);
@@ -79,6 +86,8 @@ function tropicalTrueLongitude(body: Astronomy.Body, time: Astronomy.AstroTime):
 
 /** Sidereal (Lahiri) longitude of one of the seven visible grahas. */
 export function siderealBodyLongitude(id: Exclude<GrahaId, "rahu" | "ketu">, utc: Date): number {
+  // Round 29: the traditional Surya Siddhanta model when the setting asks for it.
+  if (jyotishRules().planetModel === "surya_siddhanta") return ssLongitude(id, utc);
   const m = skyMoment(utc);
   return norm360(tropicalTrueLongitude(BODY[id], m.time) - m.nutationLon - m.ayanamsha);
 }
@@ -134,7 +143,9 @@ export function grahaPositions(utc: Date, nodeType: NodeType): GrahaPosition[] {
     const speed = angleDiff(siderealBodyLongitude(id, after), siderealBodyLongitude(id, before)) / (2 * SPEED_STEP_DAYS);
     out.push({ id, longitude: lon, speed });
   }
+  const ss = jyotishRules().planetModel === "surya_siddhanta";
   const rahuAt = (d: Date): number => {
+    if (ss) return ssRahu(d);
     const m = skyMoment(d);
     return norm360(rahuTropicalMeanEquinox(m.time, nodeType) - m.ayanamsha);
   };

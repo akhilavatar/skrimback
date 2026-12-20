@@ -18,6 +18,8 @@
 //   JYOTISH_RULE_CHARA_KARAKAS       7 (default) | 8
 //   JYOTISH_RULE_SUNRISE             visible (default) | centre      (round 28)
 //   JYOTISH_RULE_NAGA_PANCHAMI       advance (default) | plain       (round 28)
+//   JYOTISH_RULE_PLANET_MODEL        modern (default) | surya_siddhanta (round 29)
+//   JYOTISH_RULE_YUDDHA              on (default) | off              (round 29)
 //
 // An unknown value falls back to the default. GET /jyotish/rules shows the
 // rules in use, so the app and the astrologer can see them.
@@ -164,6 +166,26 @@ export const RULE_DEFS = [
       { value: "plain", label: "The day Panchami holds at sunrise" },
     ],
     default: "advance",
+  },
+  {
+    id: "planetModel",
+    env: "JYOTISH_RULE_PLANET_MODEL",
+    label: "How planet positions are worked out (round 29)",
+    choices: [
+      { value: "modern", label: "Modern astronomy (Astronomy Engine), with the Lahiri ayanamsha" },
+      { value: "surya_siddhanta", label: "The Surya Siddhanta's own formulas (traditional; can differ by a few degrees for Saturn and Mercury)" },
+    ],
+    default: "modern",
+  },
+  {
+    id: "yuddha",
+    env: "JYOTISH_RULE_YUDDHA",
+    label: "Planetary war (Graha Yuddha) in Shadbala (round 29)",
+    choices: [
+      { value: "on", label: "Counted: when two of Mars, Mercury, Jupiter, Venus and Saturn are within 1°, the one further north wins (BPHS)" },
+      { value: "off", label: "Not counted" },
+    ],
+    default: "on",
   },
 ] as const satisfies readonly RuleDef[];
 
