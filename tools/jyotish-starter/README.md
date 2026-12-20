@@ -11,3 +11,13 @@ The server never publishes these. An editor presses "Load starter drafts" in the
 Jyotish editor, which fills only empty slots as drafts. Users see a text only
 after the approver approves it. Translations (round 31) must be checked by a
 native speaker before approval.
+
+## Round 31: Telugu, Hindi, Tamil, Kannada
+
+`lang_<code>.py` holds each language's building blocks; `compose_lang.py` puts
+together 424 core texts per language (app words, planets, houses, Moon signs,
+Lagnas, Nakshatras, Mahadashas, planet in house, planet in sign, Antardashas)
+with the same tone rules as English. Every other key falls back to approved
+English. Build with `build.py te hi ta kn`. These are machine-drafted
+translations of our own wording: a native speaker must read and correct them
+before the astrologer approves them.

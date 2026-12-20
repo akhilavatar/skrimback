@@ -17,6 +17,13 @@ export const STARTER_AUTHOR = "starter-draft";
 
 const PACKS: Record<string, () => Promise<{ STARTER: StarterText[] }>> = {
   en: () => import("./starter/en.js"),
+  // Round 31: core texts only (app words, planets, houses, signs, Lagnas,
+  // Nakshatras, Dashas, planet in house/sign, Antardashas). The rest falls back
+  // to approved English. A native speaker must check these before approval.
+  te: () => import("./starter/te.js"),
+  hi: () => import("./starter/hi.js"),
+  ta: () => import("./starter/ta.js"),
+  kn: () => import("./starter/kn.js"),
 };
 
 export const STARTER_LANGS = Object.keys(PACKS);

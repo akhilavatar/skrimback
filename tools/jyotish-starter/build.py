@@ -1,5 +1,5 @@
 # Builds src/services/jyotish/starter/<lang>.ts from the text modules.
-# Run: python3 tools/jyotish-starter/build.py   (no packages needed)
+# Run: python3 tools/jyotish-starter/build.py en te hi ta kn   (no packages needed)
 import json, os, sys, importlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -7,9 +7,13 @@ OUT = os.path.join(HERE, "..", "..", "src", "services", "jyotish", "starter")
 CATALOG = os.environ.get("JYOTISH_CATALOG")  # optional: a dump of the text catalog to check against
 
 def rows_for(lang):
-    mod = importlib.import_module("compose_en" if lang == "en" else f"compose_{lang}")
+    if lang == "en":
+        T = importlib.import_module("compose_en").T
+    else:  # round 31: Indian languages, core subset from lang_<code>.py
+        from compose_lang import build
+        T = build(importlib.import_module(f"lang_{lang}").L)
     out = []
-    for key, v in sorted(mod.T.items()):
+    for key, v in sorted(T.items()):
         title, simple, detail = v[0], v[1], v[2]
         tone = v[3] if len(v) > 3 else None
         out.append({"key": key, "title": title, "simple": simple, "detail": detail, "tone": tone})
