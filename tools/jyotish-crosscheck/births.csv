@@ -1,0 +1,11 @@
+label,date,time,latitude,longitude,timeZone
+Hyderabad 1990,1990-05-15,10:30,17.385,78.4867,Asia/Kolkata
+Nellore 1995,1995-04-15,08:20,14.4499,79.9870,Asia/Kolkata
+Delhi midnight 2000,2000-01-01,00:05,28.6139,77.2090,Asia/Kolkata
+Mumbai 1975,1975-08-20,18:45,19.0760,72.8777,Asia/Kolkata
+Kolkata 1962,1962-11-03,04:10,22.5726,88.3639,Asia/Kolkata
+Chennai 2012,2012-02-29,13:00,13.0827,80.2707,Asia/Kolkata
+Guwahati 1984,1984-06-01,05:30,26.1445,91.7362,Asia/Kolkata
+London 1988,1988-12-24,23:15,51.5074,-0.1278,Europe/London
+New York 2005,2005-07-04,07:00,40.7128,-74.0060,America/New_York
+Sydney 2019,2019-10-10,16:40,-33.8688,151.2093,Australia/Sydney
