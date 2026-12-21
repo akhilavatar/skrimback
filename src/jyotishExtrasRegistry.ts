@@ -57,7 +57,7 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { atDateQuerySchema, extrasQuerySchema, facingQuerySchema, kpHoraryQuerySchema, kpTimeCheckQuerySchema, kpTransitQuerySchema, nakshatraTableQuerySchema, nearPlaceQuerySchema, profileIdParamSchema } from "./validators/jyotishSchemas.js";
+import { chakraDateQuerySchema, extrasQuerySchema, facingQuerySchema, kpHoraryQuerySchema, kpTimeCheckQuerySchema, kpTransitQuerySchema, nakshatraTableQuerySchema, nearPlaceQuerySchema, profileIdParamSchema } from "./validators/jyotishSchemas.js";
 import { bookExtras, kpBirthTimeCheck, kpHorary } from "./services/jyotish/bookExtras.js";
 import { kpEntries, kpTransits, MAX_DAYS } from "./services/jyotish/kpTransit.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
@@ -322,7 +322,7 @@ jyotishExtrasRouter.get("/jyotish/profiles/:id/sections", requireJwtAuth, (req: 
 /** Round 34: Sarvatobhadra, Sudarshana and Kota chakras for a profile, on a day (noon UTC; today by default). */
 jyotishExtrasRouter.get("/jyotish/profiles/:id/chakras", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
   const id = profileIdParamSchema.safeParse(req.params);
-  const q = atDateQuerySchema.safeParse(req.query);
+  const q = chakraDateQuerySchema.safeParse(req.query);
   if (!id.success || !q.success) {
     sendValidationError(res, !id.success ? "Invalid profile" : (q.error?.issues[0]?.message ?? "Invalid request"));
     return;

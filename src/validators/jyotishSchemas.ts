@@ -341,7 +341,8 @@ export const babyNameIdParamSchema = z.object({ id: z.string().regex(UUID_RE, "I
 export const babyNameApproveBodySchema = z.object({ approved: z.boolean() });
 
 // ---- Round 34: chakras (and later rounds' dated views) ----
-export const atDateQuerySchema = z.object({
+/** Round 34: one day for the chakras (a different shape from the Dasha routes' `at` + `years`). */
+export const chakraDateQuerySchema = z.object({
   /** A day (YYYY-MM-DD) to look at; today when left out. */
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").optional(),
 });
