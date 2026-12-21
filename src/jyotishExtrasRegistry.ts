@@ -12,6 +12,9 @@
 //   GET /jyotish/profiles/:id/chakras[?date=]                  (round 34)
 //       Sarvatobhadra vedhas on the birth points, Sudarshana chakra and
 //       this year's Sudarshana dasa, Kota chakra.
+//   GET /jyotish/profiles/:id/basics                           (round 35)
+//       functional planets and Yogakaraka, Badhaka, sign aspects, planet
+//       Arudhas and Sree Lagna.
 //   GET /jyotish/vastu/facing?dir=[&profileId=]
 //       is a house facing this way a good one, and does it suit the person?
 //   GET /jyotish/profiles/:id/nadi                                 (round 24)
@@ -58,6 +61,7 @@ import { chartForProfile, getProfile } from "./services/jyotish/profileService.j
 import { houseFacing, ishtaDevata, jobOrBusiness, luckyThings, luckyTimes, marriageNakshatras, rudraksha } from "./services/jyotish/extras.js";
 import { favourables } from "./services/jyotish/favourables.js";
 import { chakras } from "./services/jyotish/chakras.js";
+import { chartBasics } from "./services/jyotish/chartBasics.js";
 import { dailyPanchang } from "./services/jyotish/panchang.js";
 import { nadiReading } from "./services/jyotish/nadi.js";
 import { reportSections } from "./services/jyotish/reportSections.js";
@@ -337,5 +341,29 @@ jyotishExtrasRouter.get("/jyotish/profiles/:id/chakras", requireJwtAuth, (req: R
       return;
     }
     res.json({ success: true, timeAccuracy: chart.birth.timeAccuracy, ...chakras(chart, at, config.jyotish.defaultNodeType) });
+  })().catch(next);
+});
+
+/** Round 35: chart-reading basics from the textbook. */
+jyotishExtrasRouter.get("/jyotish/profiles/:id/basics", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const id = profileIdParamSchema.safeParse(req.params);
+  if (!id.success) {
+    sendValidationError(res, "Invalid profile");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await limiter.consume(userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
+    const profile = await getProfile(userId, id.data.id);
+    if (!profile) {
+      res.status(404).json({ success: false, error: "We couldn't find that profile." });
+      return;
+    }
+    const chart = chartForProfile(profile, config.jyotish.defaultNodeType);
+    if (!chart) {
+      sendValidationError(res, "This profile's birth details need checking.");
+      return;
+    }
+    res.json({ success: true, timeAccuracy: chart.birth.timeAccuracy, ...chartBasics(chart) });
   })().catch(next);
 });
