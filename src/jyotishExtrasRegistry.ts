@@ -53,6 +53,7 @@ import { bookExtras, kpBirthTimeCheck, kpHorary } from "./services/jyotish/bookE
 import { kpEntries, kpTransits, MAX_DAYS } from "./services/jyotish/kpTransit.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
 import { houseFacing, ishtaDevata, jobOrBusiness, luckyThings, luckyTimes, marriageNakshatras, rudraksha } from "./services/jyotish/extras.js";
+import { favourables } from "./services/jyotish/favourables.js";
 import { dailyPanchang } from "./services/jyotish/panchang.js";
 import { nadiReading } from "./services/jyotish/nadi.js";
 import { reportSections } from "./services/jyotish/reportSections.js";
@@ -193,6 +194,8 @@ jyotishExtrasRouter.get("/jyotish/profiles/:id/extras", requireJwtAuth, (req: Re
       timeAccuracy: chart.birth.timeAccuracy,
       lucky: luckyThings(chart),
       luckyTimes: times,
+      // Round 33: favourable and unfavourable days, colours, numbers, directions, metals and gods.
+      favourables: favourables(chart),
       career: jobOrBusiness(chart),
       rudraksha: rudraksha(chart),
       ishtaDevata: chart.lagna ? ishtaDevata(chart) : null,
