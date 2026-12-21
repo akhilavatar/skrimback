@@ -9,6 +9,9 @@
 //   GET /jyotish/match/nakshatra-table?nakshatra=&rashi=&side=
 //       Ashtakoota points of one Nakshatra against all 36 Nakshatra-sign
 //       pairs, for people without a saved profile.
+//   GET /jyotish/profiles/:id/chakras[?date=]                  (round 34)
+//       Sarvatobhadra vedhas on the birth points, Sudarshana chakra and
+//       this year's Sudarshana dasa, Kota chakra.
 //   GET /jyotish/vastu/facing?dir=[&profileId=]
 //       is a house facing this way a good one, and does it suit the person?
 //   GET /jyotish/profiles/:id/nadi                                 (round 24)
@@ -48,12 +51,13 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { extrasQuerySchema, facingQuerySchema, kpHoraryQuerySchema, kpTimeCheckQuerySchema, kpTransitQuerySchema, nakshatraTableQuerySchema, nearPlaceQuerySchema, profileIdParamSchema } from "./validators/jyotishSchemas.js";
+import { atDateQuerySchema, extrasQuerySchema, facingQuerySchema, kpHoraryQuerySchema, kpTimeCheckQuerySchema, kpTransitQuerySchema, nakshatraTableQuerySchema, nearPlaceQuerySchema, profileIdParamSchema } from "./validators/jyotishSchemas.js";
 import { bookExtras, kpBirthTimeCheck, kpHorary } from "./services/jyotish/bookExtras.js";
 import { kpEntries, kpTransits, MAX_DAYS } from "./services/jyotish/kpTransit.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
 import { houseFacing, ishtaDevata, jobOrBusiness, luckyThings, luckyTimes, marriageNakshatras, rudraksha } from "./services/jyotish/extras.js";
 import { favourables } from "./services/jyotish/favourables.js";
+import { chakras } from "./services/jyotish/chakras.js";
 import { dailyPanchang } from "./services/jyotish/panchang.js";
 import { nadiReading } from "./services/jyotish/nadi.js";
 import { reportSections } from "./services/jyotish/reportSections.js";
@@ -303,5 +307,35 @@ jyotishExtrasRouter.get("/jyotish/profiles/:id/sections", requireJwtAuth, (req: 
       return;
     }
     res.json({ success: true, timeAccuracy: chart.birth.timeAccuracy, sections: reportSections(chart, analyseChart(chart).shadbala) });
+  })().catch(next);
+});
+
+/** Round 34: Sarvatobhadra, Sudarshana and Kota chakras for a profile, on a day (noon UTC; today by default). */
+jyotishExtrasRouter.get("/jyotish/profiles/:id/chakras", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const id = profileIdParamSchema.safeParse(req.params);
+  const q = atDateQuerySchema.safeParse(req.query);
+  if (!id.success || !q.success) {
+    sendValidationError(res, !id.success ? "Invalid profile" : (q.error?.issues[0]?.message ?? "Invalid request"));
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await limiter.consume(userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
+    const profile = await getProfile(userId, id.data.id);
+    if (!profile) {
+      res.status(404).json({ success: false, error: "We couldn't find that profile." });
+      return;
+    }
+    const chart = chartForProfile(profile, config.jyotish.defaultNodeType);
+    if (!chart) {
+      sendValidationError(res, "This profile's birth details need checking.");
+      return;
+    }
+    const at = q.data.date ? new Date(`${q.data.date}T06:30:00Z`) : new Date();
+    if (Number.isNaN(at.getTime()) || at.getTime() < Date.parse(chart.birth.utc)) {
+      sendValidationError(res, "Pick a day after the birth date.");
+      return;
+    }
+    res.json({ success: true, timeAccuracy: chart.birth.timeAccuracy, ...chakras(chart, at, config.jyotish.defaultNodeType) });
   })().catch(next);
 });
