@@ -31,3 +31,99 @@ t("sign_dasha.narayana", "Narayana Dasha runs through the signs rather than the 
 t("sign_dasha.kendradi", "Lagna Kendradi Dasha takes the quadrants from your Lagna first, then the next houses, then the last ones. It is used much like Narayana Dasha for the general course of life.", "Periods of signs holding strong benefics or a Yogakaraka tend to be the better ones.")
 t("sign_dasha.sudasa", "Sudasa starts from the Sree Lagna, the point of prosperity, and shows the rise and fall of wealth and comfort over life.", "Only the unspent part of the first period is left at birth. Periods of signs with the Sree Lagna's lord or strong benefics bring growth in money and status.")
 t("sign_dasha.drig", "Drig Dasha starts from the 9th house and the signs it aspects, then the 10th and 11th. It is used for growth in religion, philosophy and inner life.", "Periods of signs linked to the 9th, its lord and Jupiter tend to bring learning, travel for faith and spiritual progress.")
+
+# ---- round 37: the full Varshaphal (Tajaka) ----
+t("tajaka.intro", "The Tajaka reading judges one year of life from the chart cast when the Sun comes back to its birth position. It looks at the Muntha, the lord of the year, the strength of each planet that year, special Tajaka aspects and yogas, sensitive points called Sahams, and Dashas that run inside the year.", "The yearly chart works only as a layer on top of the birth chart: a promise missing from the birth chart is rarely given by one year alone.")
+t("tajaka.day_night", "A year that begins between sunrise and sunset is a day year; otherwise it is a night year. This changes which candidate leads for the lord of the year, how Harsha bala is counted and how most Sahams are worked out.", "Day years favour the Sun's sign lord and the masculine planets; night years favour the Moon's sign lord and the feminine planets.")
+_MUNTHA = {
+    1: "Muntha in the 1st house of the year's chart brings good health, confidence and new beginnings.",
+    2: "Muntha in the 2nd house favours money, family meals and kind words. Savings tend to grow.",
+    3: "Muntha in the 3rd house brings success through your own effort, courage, short trips and help from siblings.",
+    4: "Muntha in the 4th house can bring disputes about home, property or vehicles and some loss of standing. Keep calm at home and check papers carefully.",
+    5: "Muntha in the 5th house brings fame, good ideas, joy from children and success in studies.",
+    6: "Muntha in the 6th house points to health care, debts and quarrels needing attention. Steady routines and regular check-ups help.",
+    7: "Muntha in the 7th house can bring strain in marriage and partnerships and many demands. Patience and clear talks help.",
+    8: "Muntha in the 8th house is a year of sudden turns and hurdles. Avoid big risks, drive carefully and keep money reserves.",
+    9: "Muntha in the 9th house is excellent: luck, blessings, long journeys and help from elders and teachers.",
+    10: "Muntha in the 10th house is excellent for career: promotion, status and recognition.",
+    11: "Muntha in the 11th house is excellent for gains: income, wishes fulfilled and support from friends.",
+    12: "Muntha in the 12th house brings heavy spending and travel. Plan expenses, and use the year for rest, charity and inner work.",
+}
+for _h, _s in _MUNTHA.items():
+    t(f"tajaka.muntha.house.{_h}", _s, "Planets with the Muntha colour these results: Jupiter or Venus there help, Saturn or Mars there add strain. The Muntha's lord and its strength also matter.")
+t("tajaka.year_lord", "The lord of the year (Varsheshwara) is the most important planet of the year. Five planets are candidates: the lord of the Sun's sign (day year) or the Moon's sign (night year), your birth Lagna lord, the Muntha lord, the year chart's Lagna lord and the Triraasi lord. The strongest one with a friendly aspect on the year's Lagna wins.", "Its own nature, the houses it rules in the year's chart and its strength show the year's main tone. Its Dasha inside the year brings the important events.")
+_YL = {
+    "sun": "With the Sun as lord of the year, authority, government work, father and health come to the front. A strong Sun brings recognition; a weak one asks you to avoid ego clashes.",
+    "moon": "With the Moon as lord of the year, mind, mother, travel and public life come to the front. Moods can swing; a strong Moon brings comfort and popularity.",
+    "mars": "With Mars as lord of the year, energy, property, siblings and courage come to the front. It is a year for bold action; take care with anger, fire and driving.",
+    "mercury": "With Mercury as lord of the year, studies, trade, writing and communication come to the front. Good for business deals, learning and new skills.",
+    "jupiter": "With Jupiter as lord of the year, wisdom, children, teachers and good fortune come to the front. It is often a year of growth, faith and good advice.",
+    "venus": "With Venus as lord of the year, love, marriage, comfort, arts and vehicles come to the front. A pleasant year for relationships and enjoyment, if spending is kept in check.",
+    "saturn": "With Saturn as lord of the year, hard work, duty and patience come to the front. Results come slowly but last; it rewards discipline and service.",
+}
+for _p, _s in _YL.items():
+    t(f"tajaka.year_lord.{_p}", _s, "How much of this comes depends on its strength (Pancha vargeeya bala) and the houses it rules in the year's chart.")
+t("tajaka.aspects", "Tajaka uses its own aspects, counted by sign: the 5th and 9th (trine) are strongly friendly, the 3rd and 11th (sextile) mildly friendly, the 4th and 10th (square) mildly hostile, the same sign and the 7th strongly hostile, and the 2nd and 12th neutral. The 6th and 8th have none.", "Each planet has an orb (deeptamsa): Sun 15°, Moon 12°, Mars 8°, Mercury 7°, Jupiter 9°, Venus 7°, Saturn 9°. An aspect matters most when the two planets' degrees in their signs are within that orb.")
+t("tajaka.harsha", "Harsha bala is a planet's cheerfulness in the year, from 0 to 20. It comes from four things: sitting in its own special house, being exalted or in its own sign, sitting in houses that suit its gender, and the year being a day or night year.", "20 is excellent, 15 fully strong, 10 average, 5 a little, and 0 none.")
+t("tajaka.pancha_vargeeya", "Pancha vargeeya bala measures a planet's strength in the year from five parts: its sign, its closeness to exaltation, its Hadda, its Drekkana and its Navamsa.", "Below 5 is weak, 5 to 10 ordinary, 10 to 15 strong, 15 to 20 very strong and above 20 exceptional. The book gives values for own, friendly and enemy places; we give a neutral place the middle value.")
+_YOGAS = {
+    "ishkavala": ("Ishkavala yoga: every planet sits in the 1st, 2nd, 4th, 5th, 7th, 8th, 10th or 11th house of the year's chart. It promises wealth, happiness and good fortune.", None),
+    "induvara": ("Induvara yoga: every planet sits in the 3rd, 6th, 9th or 12th house of the year's chart. It warns of worries, disappointments and health care needs.", None),
+    "ithasala": ("Ithasala yoga: two planets in aspect where the faster one is coming up to the slower one. The matters the two planets rule come together and get done this year.", "Poorna (within 1°) is quickest and surest, Vartamana (within orb) is working now, and Bhavishya (just outside orb) comes after some delay."),
+    "eesarpha": ("Eesarpha yoga: two planets in aspect where the faster one has already passed the slower one. It points to plans that slip away and some disappointment in what the two planets rule.", None),
+    "nakta": ("Nakta yoga: two planets with no Ithasala of their own are joined by a faster planet in Ithasala with both. The matter gets done with the help of someone shown by that third planet.", None),
+    "yamaya": ("Yamaya yoga: two planets with no Ithasala of their own are joined by a slower planet in Ithasala with both. The matter gets done with someone's help, after delays.", None),
+    "manahoo": ("Manahoo yoga: Mars or Saturn sits close to the faster planet of an Ithasala and spoils it. Expect hitches, arguments or money loss in that matter.", None),
+    "kamboola": ("Kamboola yoga: the Moon joins an Ithasala by forming one with either planet. It strengthens the promise, more so when the Moon is strong.", None),
+    "radda": ("Radda yoga: an Ithasala where one planet is debilitated, combust or weak. The promise is spoiled or delayed and needs extra effort.", None),
+    "khallasara": ("Khallasara yoga: the Lagna lord sits in the sign between the Moon and another planet with no Ithasala with either. The matters of that other planet may disappoint this year.", None),
+}
+for _y, (_s, _d) in _YOGAS.items():
+    t(f"tajaka.yoga.{_y}", _s, _d or "Judge the yoga by the houses the planets rule in the year's chart, the related Sahams and their strength.")
+t("tajaka.sahams", "Sahams are sensitive points worked out from the positions of planets and the Lagna, one for each matter of life, such as money, marriage, studies or travel. When the lord of a Saham's sign has a good yoga with the year's Lagna lord, that matter tends to come forward in the year.", "We leave out the Sahams of death, bad death, imprisonment, adultery and chronic disease on purpose.")
+_SAH = {
+    "punya": "Punya Saham: good fortune and merit. Its strength shows how much luck supports the year.",
+    "vidya": "Vidya Saham: education and learning, exams and courses.",
+    "yasas": "Yasas Saham: fame and reputation.",
+    "mitra": "Mitra Saham: friends and good company.",
+    "mahatmya": "Mahatmya Saham: greatness and honour.",
+    "asha": "Asha Saham: desires and wishes, and how far they are met.",
+    "samartha": "Samartha Saham: ability, drive and enterprise.",
+    "bhratri": "Bhratri Saham: brothers and sisters.",
+    "gaurava": "Gaurava Saham: respect from others.",
+    "pitri": "Pitri Saham: father and his well-being.",
+    "rajya": "Rajya Saham: power, position and authority at work.",
+    "matri": "Matri Saham: mother and her well-being.",
+    "putra": "Putra Saham: children.",
+    "jeeva": "Jeeva Saham: life energy and vitality.",
+    "karma": "Karma Saham: work and career actions.",
+    "roga": "Roga Saham: health care needs in the year. It never replaces a doctor's advice.",
+    "kali": "Kali Saham: hard times and quarrels to be careful about.",
+    "sastra": "Sastra Saham: learning, sciences and scriptures.",
+    "bandhu": "Bandhu Saham: relatives.",
+    "paradesa": "Paradesa Saham: foreign lands and going abroad.",
+    "artha": "Artha Saham: money and wealth.",
+    "vanik": "Vanik Saham: trade and commerce.",
+    "karyasiddhi": "Karyasiddhi Saham: success in your efforts.",
+    "vivaha": "Vivaha Saham: marriage. Jupiter crossing or aspecting it often marks a marriage year.",
+    "santapa": "Santapa Saham: sadness and worry to be careful about.",
+    "sraddha": "Sraddha Saham: devotion and sincerity.",
+    "preeti": "Preeti Saham: love and attachment.",
+    "vyapara": "Vyapara Saham: business.",
+    "satru": "Satru Saham: rivals and opponents.",
+    "jalapatana": "Jalapatana Saham: crossing the sea, long journeys over water.",
+    "labha": "Labha Saham: material gains and income.",
+}
+for _k, _s in _SAH.items():
+    t(f"tajaka.saham.{_k}", _s, "Look at the lord of the Saham's sign: its Ithasala with the year's Lagna lord brings the matter forward; Eesarpha or weakness delays it.")
+t("tajaka.mudda", "Mudda Dasha is Vimshottari Dasha squeezed into one year: each planet's years become three times as many days (Sun 18, Moon 30, Mars 21, Rahu 54, Jupiter 48, Saturn 57, Mercury 51, Ketu 21, Venus 60).", "The first period moves on by one planet every year of life, and only its unspent share is left at the start. Days here are solar days (the Sun moving 1°), a little longer than clock days.")
+t("tajaka.patyayini", "Patyayini Dasha is made only for the yearly chart. The Lagna and the seven planets are put in order of their degrees in their signs, and each gets a share of the year in proportion to its gap from the one before.", "The book finds it shows events of the year more sharply than Mudda Dasha; read both together.")
+t("tajaka.months", "Each month of the year starts when the Sun moves 30° further on. A chart is cast for that moment and its own lord of the month is found the same way as the lord of the year, with the year's lord as a sixth candidate.", "The month lord's strength and the houses it rules in the month's chart show the month's tone.")
+
+# Tones for the round 37 keys that carry one.
+_TONES = {f"tajaka.muntha.house.{h}": ("supportive" if h in (1, 2, 3, 5, 9, 10, 11) else "challenging" if h in (6, 8, 12) else "mixed") for h in range(1, 13)}
+_TONES.update({f"tajaka.year_lord.{p}": ("supportive" if p in ("jupiter", "venus", "mercury", "moon") else "mixed") for p in _YL})
+_TONES.update({f"tajaka.yoga.{y}": ("supportive" if y in ("ishkavala", "ithasala", "nakta", "yamaya", "kamboola") else "challenging") for y in _YOGAS})
+for _k, _tone in _TONES.items():
+    _title, _simple, _detail = T[_k][:3]
+    T[_k] = (_title, _simple, _detail, _tone)

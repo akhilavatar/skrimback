@@ -9,7 +9,10 @@
 //       Dhaiya across life, and Jupiter, Saturn, Rahu and Ketu sign changes.
 //   GET /jyotish/profiles/:id/varshaphal?year=[&lat=&lon=]
 //       the solar return chart for a year and its Muntha (birth place unless
-//       a place is given).
+//       a place is given). Round 37 adds `tajaka`: day or night year, Muntha
+//       house, lord of the year, Harsha and Pancha vargeeya bala, Tajaka
+//       aspects and yogas, Sahams, Mudda and Patyayini Dashas, and the twelve
+//       monthly charts with their lords.
 //   GET /jyotish/profiles/:id/report                              (round 10)
 //       everything the full PDF report shows: chart, birth Panchang, all
 //       analysis, Dashas, Sade Sati, life areas, and the text keys to fetch.
@@ -36,6 +39,7 @@ import { fullReport } from "./services/jyotish/lifeAreas.js";
 import { doshaReport } from "./services/jyotish/doshas.js";
 import { forecast100 } from "./services/jyotish/forecast100.js";
 import { lalKitab } from "./services/jyotish/lalKitab.js";
+import { tajakaYear } from "./services/jyotish/tajaka.js";
 import type { BirthChart } from "./services/jyotish/chartService.js";
 
 const limiter = new TokenBucketRateLimiter("http-jyotish-dasha");
@@ -134,7 +138,7 @@ jyotishDashaRouter.get("/jyotish/profiles/:id/varshaphal", requireJwtAuth, (req:
       sendValidationError(res, "Pick a year after the birth year.");
       return;
     }
-    res.json({ success: true, varshaphal: v });
+    res.json({ success: true, varshaphal: v, tajaka: tajakaYear(chart, v, place, config.jyotish.defaultNodeType) });
   })().catch(next);
 });
 
