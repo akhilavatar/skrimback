@@ -18,12 +18,20 @@
 //                  year N of life runs the Nth house from each (repeating every
 //                  12 years); each year splits into 12 one-sign sub-periods
 //                  that start each time the Sun moves on 30 degrees.
-//   kota           The Kota chakra: 28 Nakshatras from the birth Nakshatra in
-//                  four directions of seven, each set running outer, boundary,
-//                  middle, inner, middle, boundary, outer. Malefics now in the
-//                  inner ring call for care; benefics there protect. The Kota
-//                  Swami is the lord of the Moon sign. Shown for the astrologer
-//                  to confirm, as layouts of this chakra differ between books.
+//   kota           The Kota chakra as in Narapati Jayacharya's Swarodaya
+//                  (round 39 check): 28 Nakshatras with Abhijit, counted
+//                  forward from the birth Nakshatra, seven each to the east,
+//                  south, west and north. In each direction they run Bahya
+//                  (outside), Prakara (walls), Madhya or Durgantara (middle),
+//                  Stambha (pillar, the heart), then Madhya, Prakara, Bahya.
+//                  The first three of each seven are the entry path, the last
+//                  three the exit path. A planet moving forward on the entry
+//                  path is coming in; a retrograde planet (and Rahu and Ketu,
+//                  which always move back) goes the other way. Kota Swami is
+//                  the lord of the Moon sign; Kota Pala is the lord of the
+//                  birth Nakshatra (some follow the Navamsa lord instead).
+//                  Malefics coming in or in the Stambha call for care;
+//                  benefics there protect.
 //
 // No lifespan or death timing is drawn from any of these.
 // -----------------------------------------------------------------------------
@@ -38,6 +46,8 @@ registerCatalogEntries({ id: "chakras", label: "Chakras: Sarvatobhadra, Sudarsha
   { key: "chakra.sudarshana", label: "Sudarshana chakra: how to read it", hasTone: false },
   { key: "chakra.sudarshana.year", label: "Sudarshana dasa: how the year is judged", hasTone: false },
   { key: "chakra.kota", label: "Kota chakra: how to read it", hasTone: false },
+  { key: "chakra.kota.paths", label: "Kota chakra: entry and exit paths", hasTone: false },
+  { key: "chakra.kota.swami_pala", label: "Kota Swami and Kota Pala", hasTone: false },
 ]);
 
 const BENEFIC = new Set<GrahaId>(["moon", "mercury", "jupiter", "venus"]);
@@ -268,27 +278,47 @@ export function sudarshana(chart: BirthChart, at: Date, nodeType: NodeType) {
 
 // ---- Kota ----
 const KOTA_RING = ["outer", "boundary", "middle", "inner", "middle", "boundary", "outer"] as const;
+const KOTA_RING_NAME = { outer: "Bahya", boundary: "Prakara", middle: "Madhya (Durgantara)", inner: "Stambha" } as const;
 const KOTA_DIR = ["east", "south", "west", "north"] as const;
 
+/** Where a Nakshatra sits in the fort, counted forward from the birth Nakshatra. */
+export function kotaCell(n: number, natal: number) {
+  const k = (n - natal + 28) % 28;
+  const position = (k % 7) + 1; // 1..7 within its direction
+  const ring = KOTA_RING[k % 7];
+  return { direction: KOTA_DIR[Math.floor(k / 7)], position, ring, ringName: KOTA_RING_NAME[ring] };
+}
+
+/** Moving forward, positions 1–3 lead in and 5–7 lead out; moving back, the other way round. */
+export function kotaPath(position: number, backward: boolean): "entering" | "inside" | "leaving" {
+  if (position === 4) return "inside";
+  return (position < 4) !== backward ? "entering" : "leaving";
+}
+
 export function kota(chart: BirthChart, at: Date, nodeType: NodeType) {
-  const natal = nak28(chart.grahas.find((g) => g.id === "moon")!.longitude);
-  const cell = (n: number) => {
-    const k = (n - natal + 28) % 28;
-    return { direction: KOTA_DIR[Math.floor(k / 7)], ring: KOTA_RING[k % 7] };
-  };
-  const layout = NAK28.map((name, i) => ({ index: i, name, ...cell(i) }));
-  const now = grahaPositions(at, nodeType).map((p) => ({ planet: p.id, nakshatra: nak28(p.longitude), ...cell(nak28(p.longitude)), benefic: BENEFIC.has(p.id) }));
+  const moon = chart.grahas.find((g) => g.id === "moon")!;
+  const natal = nak28(moon.longitude);
+  const layout = NAK28.map((name, i) => ({ index: i, name, ...kotaCell(i, natal) }));
+  const now = grahaPositions(at, nodeType).map((p) => {
+    const backward = p.speed < 0 || p.id === "rahu" || p.id === "ketu";
+    const c = kotaCell(nak28(p.longitude), natal);
+    return { planet: p.id, nakshatra: nak28(p.longitude), ...c, retrograde: backward, path: kotaPath(c.position, backward), benefic: BENEFIC.has(p.id) };
+  });
   const swami = SIGN_LORD[chart.summary.moonRashi] as GrahaId;
-  // The inner ring (Stambha) is the heart of the fort: what sits there now matters most.
+  const pala = moon.nakshatraLord;
   const inside = now.filter((p) => p.ring === "inner");
   return {
     birthNakshatra: NAK28[natal],
     layout,
     now,
     kotaSwami: now.find((p) => p.planet === swami)!,
+    kotaPala: now.find((p) => p.planet === pala)!,
     caution: inside.filter((p) => !p.benefic).map((p) => p.planet),
     protection: inside.filter((p) => p.benefic).map((p) => p.planet),
+    attacking: now.filter((p) => !p.benefic && p.path === "entering").map((p) => p.planet),
+    supporting: now.filter((p) => p.benefic && p.path === "entering").map((p) => p.planet),
     key: "chakra.kota",
+    keys: ["chakra.kota", "chakra.kota.paths", "chakra.kota.swami_pala"],
   };
 }
 

@@ -16,7 +16,8 @@
 //       functional planets and Yogakaraka, Badhaka, sign aspects, planet
 //       Arudhas and Sree Lagna.
 //   GET /jyotish/profiles/:id/sign-dashas                      (round 36)
-//       Narayana, Lagna Kendradi, Sudasa and Drig Dashas with sub-periods.
+//       Narayana, Lagna Kendradi, Sudasa and Drig Dashas with sub-periods,
+//       and (round 39) Kalachakra Dasha from the Moon's Nakshatra pada.
 //   GET /jyotish/vastu/facing?dir=[&profileId=]
 //       is a house facing this way a good one, and does it suit the person?
 //   GET /jyotish/profiles/:id/nadi                                 (round 24)
@@ -65,6 +66,7 @@ import { favourables } from "./services/jyotish/favourables.js";
 import { chakras } from "./services/jyotish/chakras.js";
 import { chartBasics } from "./services/jyotish/chartBasics.js";
 import { signDashas } from "./services/jyotish/signDashas.js";
+import { kalachakraDasha } from "./services/jyotish/kalachakra.js";
 import { dailyPanchang } from "./services/jyotish/panchang.js";
 import { nadiReading } from "./services/jyotish/nadi.js";
 import { reportSections } from "./services/jyotish/reportSections.js";
@@ -391,6 +393,6 @@ jyotishExtrasRouter.get("/jyotish/profiles/:id/sign-dashas", requireJwtAuth, (re
       sendValidationError(res, "This profile's birth details need checking.");
       return;
     }
-    res.json({ success: true, timeAccuracy: chart.birth.timeAccuracy, dashas: signDashas(chart) });
+    res.json({ success: true, timeAccuracy: chart.birth.timeAccuracy, dashas: signDashas(chart), kalachakra: kalachakraDasha(chart) });
   })().catch(next);
 });
