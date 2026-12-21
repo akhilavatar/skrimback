@@ -34,6 +34,8 @@ export const UI_STRINGS: Array<[string, string]> = [
   ["ui.kundli.book", "Argala, Nabhasa Yogas, Ashtottari and KP extras"],
   ["ui.kundli.report", "Full report and life areas (save as PDF)"],
   ["ui.kundli.planets", "The nine planets"],
+  ["ui.kundli.tools", "Chakras, sign Dashas, Tajaka year and chart basics"],
+  ["ui.screen.tools", "More from the books"],
   ["ui.screen.analysis", "Charts and strength"],
   ["ui.screen.calendar", "Festivals and vrats"],
   ["ui.screen.dashas", "Dashas and transits"],
