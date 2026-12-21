@@ -1,13 +1,15 @@
 // -----------------------------------------------------------------------------
 // Jyotish Mitra round 2 — reading and editing the explanation library.
 //
-// Users read only APPROVED text. If a text isn't approved in the user's
-// language yet, the approved English text is returned instead (marked
-// lang: "en"), and if there is none, the key is simply missing — the app then
-// shows "explanation coming soon", never a made-up line.
+// Users read APPROVED text first. Round 32: when a key has no approved text,
+// the app's BUILT-IN text (written from the classical rules, see
+// starterService.ts) is used, so readings show without waiting for approval.
+// Order: approved in the user's language, built-in in that language, approved
+// English, built-in English. Only when none exists is the key missing.
 // -----------------------------------------------------------------------------
 import { pool } from "../../db/pool.js";
 import { catalogEntry, textCatalog, TEXT_GROUPS } from "./textCatalog.js";
+import { builtInTexts } from "./starterService.js";
 
 export type Tone = "supportive" | "mixed" | "challenging";
 
@@ -18,6 +20,8 @@ export interface PublishedText {
   simple: string;
   detail: string | null;
   tone: Tone | null;
+  /** True when this is the app's built-in text, not one an editor approved. */
+  builtIn?: boolean;
 }
 
 interface Row {
@@ -40,7 +44,7 @@ interface Row {
 
 const isPublished = (r: Row) => !!r.title && !!r.simple;
 
-/** Approved texts for these keys, in `lang`, falling back to English. */
+/** Approved (or else built-in) texts for these keys, in `lang`, falling back to English. */
 export async function getPublishedTexts(keys: string[], lang: string): Promise<Record<string, PublishedText>> {
   if (keys.length === 0) return {};
   const langs = lang === "en" ? ["en"] : [lang, "en"];
@@ -50,6 +54,12 @@ export async function getPublishedTexts(keys: string[], lang: string): Promise<R
     for (const r of rows) {
       if (r.lang !== want || out[r.key] || !isPublished(r)) continue;
       out[r.key] = { key: r.key, lang: r.lang, title: r.title!, simple: r.simple!, detail: r.detail, tone: r.tone };
+    }
+    const builtIn = await builtInTexts(want);
+    for (const k of keys) {
+      const b = builtIn.get(k);
+      if (out[k] || !b) continue;
+      out[k] = { key: k, lang: want, title: b.title, simple: b.simple, detail: b.detail, tone: catalogEntry(k)?.hasTone ? b.tone : null, builtIn: true };
     }
   }
   return out;
@@ -61,19 +71,21 @@ export function catalogKeysWithPrefix(prefix: string): string[] {
 }
 
 export interface CatalogStatus {
-  groups: Array<{ id: string; label: string; total: number; approved: number; draft: number }>;
-  entries: Array<{ key: string; group: string; label: string; hasTone: boolean; status: "missing" | "draft" | "approved" | "approved_with_draft" }>;
+  groups: Array<{ id: string; label: string; total: number; approved: number; draft: number; builtIn: number }>;
+  /** builtIn: the app has a built-in text that users see while nothing is approved. */
+  entries: Array<{ key: string; group: string; label: string; hasTone: boolean; status: "missing" | "draft" | "approved" | "approved_with_draft"; builtIn: boolean }>;
 }
 
 export async function catalogStatus(lang: string): Promise<CatalogStatus> {
   const { rows } = await pool.query<Row>(`SELECT * FROM jyotish_texts WHERE lang = $1`, [lang]);
   const byKey = new Map(rows.map((r) => [r.key, r]));
+  const builtIn = await builtInTexts(lang);
   const entries = textCatalog().map((e) => {
     const r = byKey.get(e.key);
     const hasDraft = !!r && !!r.draft_simple;
     const approved = !!r && isPublished(r);
     const status: CatalogStatus["entries"][number]["status"] = approved ? (hasDraft ? "approved_with_draft" : "approved") : hasDraft ? "draft" : "missing";
-    return { key: e.key, group: e.group, label: e.label, hasTone: e.hasTone, status };
+    return { key: e.key, group: e.group, label: e.label, hasTone: e.hasTone, status, builtIn: builtIn.has(e.key) };
   });
   const groups = TEXT_GROUPS.map((g) => {
     const mine = entries.filter((e) => e.group === g.id);
@@ -83,6 +95,7 @@ export async function catalogStatus(lang: string): Promise<CatalogStatus> {
       total: mine.length,
       approved: mine.filter((e) => e.status === "approved" || e.status === "approved_with_draft").length,
       draft: mine.filter((e) => e.status === "draft" || e.status === "approved_with_draft").length,
+      builtIn: mine.filter((e) => e.builtIn).length,
     };
   });
   return { groups, entries };
@@ -95,8 +108,10 @@ export interface EditorText {
   lang: string;
   published: { title: string; simple: string; detail: string | null; tone: Tone | null; approvedBy: string | null; approvedAt: string | null; version: number } | null;
   draft: { title: string | null; simple: string | null; detail: string | null; tone: Tone | null; by: string | null; at: string | null } | null;
-  /** The approved English text, shown beside a translation. */
+  /** The approved (or else built-in) English text, shown beside a translation. */
   english: { title: string; simple: string; detail: string | null } | null;
+  /** Round 32: the app's built-in text for this key and language, if any. */
+  builtIn: { title: string; simple: string; detail: string | null; tone: Tone | null } | null;
   history: Array<{ action: string; title: string | null; simple: string | null; by: string; at: string }>;
 }
 
@@ -106,6 +121,8 @@ export async function getEditorText(key: string, lang: string): Promise<EditorTe
   const { rows } = await pool.query<Row>(`SELECT * FROM jyotish_texts WHERE key = $1 AND lang = ANY($2::text[])`, [key, [lang, "en"]]);
   const mine = rows.find((r) => r.lang === lang);
   const en = rows.find((r) => r.lang === "en");
+  const mineBuiltIn = (await builtInTexts(lang)).get(key);
+  const enBuiltIn = (await builtInTexts("en")).get(key);
   const hist = await pool.query<{ action: string; title: string | null; simple: string | null; changed_by: string; changed_at: Date }>(
     `SELECT action, title, simple, changed_by, changed_at FROM jyotish_text_history WHERE key = $1 AND lang = $2 ORDER BY changed_at DESC, id DESC LIMIT 20`,
     [key, lang],
@@ -120,7 +137,8 @@ export async function getEditorText(key: string, lang: string): Promise<EditorTe
         ? { title: mine.title!, simple: mine.simple!, detail: mine.detail, tone: mine.tone, approvedBy: mine.approved_by, approvedAt: mine.approved_at?.toISOString() ?? null, version: mine.version }
         : null,
     draft: mine && mine.draft_simple ? { title: mine.draft_title, simple: mine.draft_simple, detail: mine.draft_detail, tone: mine.draft_tone, by: mine.draft_by, at: mine.draft_at?.toISOString() ?? null } : null,
-    english: lang !== "en" && en && isPublished(en) ? { title: en.title!, simple: en.simple!, detail: en.detail } : null,
+    english: lang === "en" ? null : en && isPublished(en) ? { title: en.title!, simple: en.simple!, detail: en.detail } : enBuiltIn ? { title: enBuiltIn.title, simple: enBuiltIn.simple, detail: enBuiltIn.detail } : null,
+    builtIn: mineBuiltIn ? { title: mineBuiltIn.title, simple: mineBuiltIn.simple, detail: mineBuiltIn.detail, tone: entry.hasTone ? mineBuiltIn.tone : null } : null,
     history: hist.rows.map((h) => ({ action: h.action, title: h.title, simple: h.simple, by: h.changed_by, at: h.changed_at.toISOString() })),
   };
 }

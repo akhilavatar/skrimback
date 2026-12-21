@@ -22,7 +22,7 @@ describe("Part 120 — names (pure)", () => {
     expect(nameNakshatra("Ravi")[0]).toMatchObject({ nakshatra: 14, pada: 3, rashi: 7, approximate: false });
     expect(nameNakshatra("Chetan")[0]).toMatchObject({ nakshatra: 1, pada: 2, rashi: 1 });
     expect(nameNakshatra("Shreya")[0]).toMatchObject({ nakshatra: 13, pada: 2, approximate: true });
-    expect(nameNakshatra("Divya").map((m) => m.nakshatra).sort()).toEqual([9, 25]);
+    expect(nameNakshatra("Divya").map((m) => m.nakshatra).sort((a, b) => a - b)).toEqual([9, 25]);
     expect(nameNakshatra("Khushi")[0].nakshatra).toBe(22); // Shravana's Khu
     expect(nameNakshatra("123")).toEqual([]);
   });

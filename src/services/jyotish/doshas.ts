@@ -6,6 +6,12 @@
 // Kemadruma, Manglik, and Sade Sati running now. Weak planets (debilitated,
 // or below the Shadbala needed) are listed too.
 //
+// Round 32: Pitra dosha now follows the books (the 9th house of ancestors and
+// its lord, or the Sun, joined by Rahu or Saturn, or a node in the 9th) so it
+// no longer repeats Grahan dosha's "Sun with Ketu". Gandmool dosha added:
+// the Moon in one of the six junction Nakshatras (Ashwini, Ashlesha, Magha,
+// Jyeshtha, Mula, Revati), strongest in the pada at the very junction.
+//
 // Remedies are only text keys for the astrologer to write (mantra, charity,
 // fasting, worship, daily habits, and gemstone with a caution). They are
 // traditional practices, never cures: the app says so, sells nothing and
@@ -14,7 +20,7 @@
 import { norm360, type GrahaId } from "./astro.js";
 import { analyseChart } from "./analysis.js";
 import type { BirthChart } from "./chartService.js";
-import type { Planet7 } from "./dignity.js";
+import { SIGN_LORD, type Planet7 } from "./dignity.js";
 import { saturnSpells } from "./gochar.js";
 import { manglik } from "./matching.js";
 import { registerCatalogEntries } from "./textCatalog.js";
@@ -29,8 +35,19 @@ export const DOSHAS = [
   { id: "vish", label: "Vish dosha" },
   { id: "kemadruma", label: "Kemadruma dosha" },
   { id: "manglik", label: "Manglik dosha" },
+  { id: "gandmool", label: "Gandmool dosha" },
   { id: "sade_sati", label: "Sade Sati (running now)" },
 ] as const;
+
+/** Gandmool Nakshatras (1-based) and the junction pada of each. */
+const GANDMOOL: Record<number, { name: string; junctionPada: number }> = {
+  1: { name: "Ashwini", junctionPada: 1 },
+  9: { name: "Ashlesha", junctionPada: 4 },
+  10: { name: "Magha", junctionPada: 1 },
+  18: { name: "Jyeshtha", junctionPada: 4 },
+  19: { name: "Mula", junctionPada: 1 },
+  27: { name: "Revati", junctionPada: 4 },
+};
 export type DoshaId = (typeof DOSHAS)[number]["id"];
 
 export const REMEDY_KINDS = ["mantra", "charity", "fasting", "worship", "habits"] as const;
@@ -99,14 +116,20 @@ export function doshaReport(c: BirthChart, now = new Date()): DoshaReport {
 
   const g = (id: GrahaId) => c.grahas.find((x) => x.id === id)!;
   const ninth = (id: GrahaId) => g(id).house === 9;
+  // Pitra: the house of ancestors (9th), its lord, or the Sun (the father)
+  // joined by Rahu or Saturn, or a node sitting in the 9th.
+  const lagnaSign = c.lagna?.rashi ?? c.summary.moonRashi;
+  const ninthLord = SIGN_LORD[((lagnaSign - 1 + 8) % 12) + 1] as GrahaId;
   const pitraWhy = [
-    same(c, "sun", "rahu") ? "Sun with Rahu" : null,
-    same(c, "sun", "ketu") ? "Sun with Ketu" : null,
     ninth("rahu") ? "Rahu in the 9th house" : null,
     ninth("ketu") ? "Ketu in the 9th house" : null,
+    same(c, "sun", "rahu") ? "Sun with Rahu" : null,
     ninth("sun") && same(c, "sun", "saturn") ? "Sun and Saturn together in the 9th" : null,
+    ninthLord !== "sun" && same(c, ninthLord, "rahu") ? `9th lord ${cap(ninthLord)} with Rahu` : null,
+    ninthLord !== "sun" && same(c, ninthLord, "ketu") ? `9th lord ${cap(ninthLord)} with Ketu` : null,
+    ninthLord !== "saturn" && same(c, ninthLord, "saturn") && ninth(ninthLord) ? `9th lord ${cap(ninthLord)} with Saturn in the 9th` : null,
   ].filter(Boolean) as string[];
-  add("pitra", pitraWhy.length > 0, pitraWhy.length ? pitraWhy.join("; ") + "." : "No Sun–node link or node in the 9th house.");
+  add("pitra", pitraWhy.length > 0, pitraWhy.length ? pitraWhy.join("; ") + "." : "The 9th house, its lord and the Sun are free of Rahu, Ketu and Saturn.");
 
   const grahanWhy = (["sun", "moon"] as GrahaId[]).flatMap((l) => (["rahu", "ketu"] as GrahaId[]).filter((n) => same(c, l, n)).map((n) => `${cap(l)} with ${cap(n)}`));
   add("grahan", grahanWhy.length > 0, grahanWhy.length ? grahanWhy.join("; ") + "." : "Sun and Moon are away from Rahu and Ketu.");
@@ -126,6 +149,16 @@ export function doshaReport(c: BirthChart, now = new Date()): DoshaReport {
   const noneText = m.style === "bphs" ? "Mars is not in houses 1, 4, 7, 8 or 12 from the Lagna." : "Mars is not in houses 1, 2, 4, 7, 8 or 12 from Lagna, Moon or Venus.";
   const share = m.percent !== null ? `, ${m.percent}%` : "";
   add("manglik", m.level !== "none", m.level === "none" ? noneText : `Mars counts from ${from} (${m.level === "strong" ? "strong" : "mild"}${share}).`, m.cancelledBy);
+
+  const gm = GANDMOOL[c.summary.birthNakshatra];
+  add(
+    "gandmool",
+    !!gm,
+    gm
+      ? `The Moon is in ${gm.name}, pada ${c.summary.birthPada}${c.summary.birthPada === gm.junctionPada ? ", right at the junction of signs, where it is counted strongest" : ""}.`
+      : "The Moon is not in Ashwini, Ashlesha, Magha, Jyeshtha, Mula or Revati.",
+    gm && c.summary.birthPada !== gm.junctionPada ? ["Many traditions count it as mild away from the junction pada."] : [],
+  );
 
   const spell = saturnSpells(c, 100).find((s) => s.kind === "sade_sati" && Date.parse(s.start) <= now.getTime() && Date.parse(s.end) > now.getTime());
   add("sade_sati", !!spell, spell ? `Sade Sati runs until ${spell.end.slice(0, 7)}.` : "Sade Sati is not running now.");

@@ -2,9 +2,10 @@
 // Jyotish Mitra round 16 — rolling out languages.
 //
 // A language is offered to users ("live") when enough of the catalog has
-// approved text in it (JYOTISH_LANGUAGE_MIN_COVERAGE percent, 90 by
-// default), or when it's named in JYOTISH_LIVE_LANGUAGES. English is always
-// live. Editors and approvers see every language with its coverage.
+// text in it (JYOTISH_LANGUAGE_MIN_COVERAGE percent, 90 by default), or when
+// it's named in JYOTISH_LIVE_LANGUAGES. Round 32: approved texts and the
+// app's built-in texts both count. English is always live. Editors and
+// approvers see every language with its coverage.
 //
 // Translators work in a spreadsheet: export a language as CSV (with the
 // English beside each text), fill it in, and import it back. An import only
@@ -16,12 +17,13 @@ import { config } from "../../config.js";
 import { JYOTISH_LANGUAGES, RTL_LANGUAGES } from "./languages.js";
 import { catalogEntry, textCatalog } from "./textCatalog.js";
 import { saveDraft, type Tone } from "./textService.js";
+import { builtInTexts } from "./starterService.js";
 
 export interface LanguageInfo {
   code: string;
   name: string;
   rtl: boolean;
-  /** Approved texts as a share of the catalog, 0–100. */
+  /** Approved or built-in texts as a share of the catalog, 0–100. */
   coverage: number;
   live: boolean;
 }
@@ -31,11 +33,23 @@ let coverageCache: { at: number; byLang: Map<string, number> } | null = null;
 async function approvedCounts(): Promise<Map<string, number>> {
   if (coverageCache && Date.now() - coverageCache.at < 5 * 60_000) return coverageCache.byLang;
   const keys = textCatalog().map((e) => e.key);
-  const { rows } = await pool.query<{ lang: string; n: string }>(
-    `SELECT lang, count(*) AS n FROM jyotish_texts WHERE key = ANY($1::text[]) AND title IS NOT NULL AND simple IS NOT NULL GROUP BY lang`,
+  const { rows } = await pool.query<{ lang: string; key: string }>(
+    `SELECT lang, key FROM jyotish_texts WHERE key = ANY($1::text[]) AND title IS NOT NULL AND simple IS NOT NULL`,
     [keys],
   );
-  const byLang = new Map(rows.map((r) => [r.lang, Number(r.n)]));
+  // A key counts once, whether it is approved, built in, or both.
+  const have = new Map<string, Set<string>>();
+  for (const r of rows) {
+    if (!have.has(r.lang)) have.set(r.lang, new Set());
+    have.get(r.lang)!.add(r.key);
+  }
+  for (const l of JYOTISH_LANGUAGES) {
+    const b = await builtInTexts(l.code);
+    if (!b.size) continue;
+    if (!have.has(l.code)) have.set(l.code, new Set());
+    for (const k of b.keys()) have.get(l.code)!.add(k);
+  }
+  const byLang = new Map([...have].map(([lang, set]) => [lang, set.size]));
   coverageCache = { at: Date.now(), byLang };
   return byLang;
 }

@@ -375,11 +375,22 @@ export function yearCalendar(year: number, place: PanchangPlace, nodeType: NodeT
   regional("pana_sankranti", "odia", 1);
   regional("pongal", "tamil", 10);
   regional("malayalam_new_year", "malayalam", 5);
-  // Karthikai Deepam: in Tamil Karthigai, the first day the Moon is in Krittika at sunset.
+  // Karthikai Deepam: in Tamil Karthigai, the day the Moon is in Krittika at
+  // sunset or in the evening after it. Round 32: when Krittika comes twice in the month, take the one
+  // nearest the Purnima that falls in Karthigai (2024: 13 Dec, not 16 Nov).
   const karthigai = [regionalMonthStart("tamil", 8, year, place), regionalMonthStart("tamil", 9, year, place)];
   if (karthigai[0] && karthigai[1]) {
-    const i = days.findIndex((d) => d.date >= karthigai[0]! && d.date < karthigai[1]! && Math.floor(moonLon(d.sunset) / (360 / 27)) === 2);
-    if (i >= 0) push({ id: "karthikai_deepam", kind: "festival", name: "Karthikai Deepam", date: days[i].date, key: "festival.karthikai_deepam" }, i);
+    const inMonth = (i: number) => days[i].date >= karthigai[0]! && days[i].date < karthigai[1]!;
+    // Krittika in force at sunset or during the evening (Pradosha, 144 minutes after sunset).
+    const krittikaAt = (t: Date) => Math.floor(moonLon(t) / (360 / 27)) === 2;
+    const krittika = days
+      .map((_, i) => i)
+      .filter((i) => inMonth(i) && (krittikaAt(days[i].sunset) || krittikaAt(new Date(days[i].sunset.getTime() + 144 * 60_000))));
+    const purnima = findTithiDays(days, 15, "sunrise").filter(inMonth);
+    const pick = purnima.length
+      ? krittika.reduce<number | null>((best, i) => (best === null || Math.abs(i - purnima[0]) < Math.abs(best - purnima[0]) ? i : best), null)
+      : (krittika[0] ?? null);
+    if (pick !== null) push({ id: "karthikai_deepam", kind: "festival", name: "Karthikai Deepam", date: days[pick].date, key: "festival.karthikai_deepam" }, pick);
   }
   // Vaikunta Ekadashi: Shukla Ekadashi in Tamil Margazhi (Dhanu), which runs mid-December to mid-January.
   for (const y of [year - 1, year]) {
