@@ -37,6 +37,7 @@ function toInput(b: ReturnType<typeof profileBodySchema.parse>): ProfileInput {
   return {
     name: b.name,
     relation: b.relation,
+    gender: b.gender ?? null,
     date: b.date,
     time: b.timeAccuracy === "unknown" ? null : b.time ?? null,
     timeAccuracy: b.timeAccuracy,

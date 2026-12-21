@@ -36,6 +36,12 @@ export const UI_STRINGS: Array<[string, string]> = [
   ["ui.kundli.planets", "The nine planets"],
   ["ui.kundli.tools", "Chakras, sign Dashas, Tajaka year and chart basics"],
   ["ui.screen.tools", "More from the books"],
+  // round 40
+  ["ui.common.gender", "Gender"],
+  ["ui.gender.male", "Male"],
+  ["ui.gender.female", "Female"],
+  ["ui.gender.other", "Other"],
+  ["ui.common.reading_language", "Language for readings"],
   ["ui.screen.analysis", "Charts and strength"],
   ["ui.screen.calendar", "Festivals and vrats"],
   ["ui.screen.dashas", "Dashas and transits"],

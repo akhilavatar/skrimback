@@ -149,7 +149,7 @@ jyotishDashaRouter.get("/jyotish/profiles/:id/report", requireJwtAuth, (req: Req
     const { chart, profile } = loaded;
     res.json({
       success: true,
-      profile: { id: profile.id, name: profile.name, relation: profile.relation, date: profile.date, time: profile.time, timeAccuracy: profile.timeAccuracy, placeLabel: profile.placeLabel },
+      profile: { id: profile.id, name: profile.name, relation: profile.relation, gender: profile.gender, date: profile.date, time: profile.time, timeAccuracy: profile.timeAccuracy, placeLabel: profile.placeLabel },
       report: fullReport(chart, profile.date),
     });
   })().catch(next);

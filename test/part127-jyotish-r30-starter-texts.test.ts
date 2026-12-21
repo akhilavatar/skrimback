@@ -46,18 +46,18 @@ describe("Part 127 — round 30 starter drafts (pure)", () => {
     }
   });
 
-  it("rounds 31, 38 and 39: Telugu, Hindi, Tamil and Kannada packs hold the same 527 keys, all valid", async () => {
+  it("rounds 31, 38 and 39: Telugu, Hindi, Tamil and Kannada packs hold the same 532 keys, all valid", async () => {
     for (const lang of ["te", "hi", "ta", "kn"]) {
       expect(STARTER_LANGS).toContain(lang);
       const pack = (await starterPack(lang))!;
-      expect(pack.length, lang).toBe(527);
+      expect(pack.length, lang).toBe(532);
       for (const r of pack) {
         expect(catalogEntry(r.key), `${lang} ${r.key}`).toBeTruthy();
         expect(r.title.length, `${lang} ${r.key}`).toBeLessThanOrEqual(120);
         expect(r.simple.length, `${lang} ${r.key}`).toBeLessThanOrEqual(2000);
         if (catalogEntry(r.key)!.hasTone) expect(r.tone, `${lang} ${r.key}`).toBe(STARTER.find((e) => e.key === r.key)!.tone);
       }
-      expect(pack.filter((r) => r.key.startsWith("ui.")).length).toBe(48);
+      expect(pack.filter((r) => r.key.startsWith("ui.")).length).toBe(53);
       expect(pack.filter((r) => r.key.startsWith("tajaka.")).length).toBe(76);
       expect(pack.filter((r) => r.key.startsWith("kalachakra.")).length).toBe(5);
     }

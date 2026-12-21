@@ -78,6 +78,8 @@ export const profileBodySchema = z
   .object({
     name: z.string().trim().min(1, "Add a name").max(80),
     relation: z.enum(["self", "family", "friend", "child", "other"]),
+    /** Round 40: optional, so older app versions keep working. */
+    gender: z.enum(["male", "female", "other"]).nullable().optional(),
     date: dateSchema,
     time: timeSchema.nullable().optional(),
     timeAccuracy: z.enum(["exact", "approximate", "unknown"]),
