@@ -3,7 +3,7 @@
 # put together from the building blocks in en_base.py, in our own words, with
 # a tone from the classical rules. The astrologer reviews each before approval.
 from en_base import *  # noqa
-from en_texts3 import T, t
+from en_texts4 import T, t
 from en_tarot import MAJOR, MAJOR_NAMES, RANKS, SUIT
 
 BENEFIC = {"moon", "mercury", "jupiter", "venus"}
