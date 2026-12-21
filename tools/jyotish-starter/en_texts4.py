@@ -127,3 +127,35 @@ _TONES.update({f"tajaka.yoga.{y}": ("supportive" if y in ("ishkavala", "ithasala
 for _k, _tone in _TONES.items():
     _title, _simple, _detail = T[_k][:3]
     T[_k] = (_title, _simple, _detail, _tone)
+
+# ---- round 39: Kalachakra Dasha, the rest of the 16 Tajaka yogas, Kota check ----
+t("kalachakra.intro", "Kalachakra Dasha, the 'wheel of time', is called the most respected of all Dashas in Parashara's text. It runs through signs, chosen by the quarter (pada) of the Nakshatra your Moon was in at birth. Each sign's period lasts by its lord: Sun 5 years, Moon 21, Mars 7, Mercury 9, Jupiter 10, Venus 16, Saturn 4.", "Read each period's sign as a temporary Lagna: the planets in it, its lord and its strength show the themes. Sub-periods run through the next nine signs on the same wheel, each in proportion to its years. We follow Parashara (Santhanam's edition) for the sequences.")
+t("kalachakra.deha_jeeva", "Deha (body) and Jeeva (life) are the first and ninth signs of your Kalachakra Dashas; for Moon Nakshatras of the backward (Apasavya) group they swap. Deha speaks for health and the body, Jeeva for spirit and enthusiasm.", "Kind planets passing over these signs lift you; harsh ones passing over them ask for extra care with health and safety.")
+_GATI = {
+    "mandooka": ("A frog's leap (Mandooka gati) skips one sign, Virgo to Cancer or Leo to Gemini. The period that begins with such a leap can bring sudden shifts and some strain for relatives and elders.", "Tradition advises patience, care for elders and prayer at the start of such a period."),
+    "markati": ("A monkey's leap (Markati gati) turns back to the sign just passed, Leo to Cancer or Cancer to Leo. The period it starts can bring a step back in money, land or position for a while.", "Plan money and work carefully in such a period, and look after parents and elders."),
+    "simhavalokana": ("A lion's leap (Simhavalokana gati) jumps to a trine, Sagittarius to Aries, Pisces to Scorpio or back. The period it starts can bring a big change of scene: a move, a new role or a break with the past.", "Take care with travel, vehicles and health at the start of such a period; a strong sign and lord soften it."),
+}
+for _g, (_s, _d) in _GATI.items():
+    t(f"kalachakra.gati.{_g}", _s, _d)
+_YOGAS.update({
+    "gairi_kamboola": ("Gairi-Kamboola yoga: the Moon, in the last degree of its sign, will join an Ithasala as soon as it moves on. The matter gets done with help from others, after a short wait.", None),
+    "duhphali_kutta": ("Duhphali-Kutta yoga: in an Ithasala the slower planet is strong and the faster one weak. The goal is reached, though it takes more effort from you than from the helper.", None),
+    "duttota": ("Duttota yoga: both planets of an Ithasala are weak, but one of them has an Ithasala with a strong planet. Help from a capable person turns a weak promise good.", None),
+    "thambira": ("Thambira yoga: a planet in the last degree of its sign will form an Ithasala with a slower planet once it moves on. Hopes come true after some delay and hard work.", None),
+    "kutta": ("Kutta yoga: a planet in the year's Lagna is aspected by a planet in its own or exaltation sign from a strong house. The wishes of the planet in the Lagna are fulfilled.", None),
+    "durupha": ("Durupha yoga: both planets of an Ithasala are weak (debilitated, combust, retrograde or in the 6th, 8th or 12th). The promise has little power to deliver this year.", None),
+})
+for _y in ("gairi_kamboola", "duhphali_kutta", "duttota", "thambira", "kutta", "durupha"):
+    _s, _d = _YOGAS[_y]
+    t(f"tajaka.yoga.{_y}", _s, _d or "Judge the yoga by the houses the planets rule in the year's chart, the related Sahams and their strength.")
+t("chakra.kota", "The Kota chakra, as Narapati Jayacharya's Swarodaya draws it, pictures your birth Nakshatra as a fort. The 28 Nakshatras (with Abhijit) are counted from it, seven to each side, in four rings: Bahya (outside), Prakara (walls), Madhya or Durgantara (inside the walls) and Stambha (the pillar at the heart). Today's planets are placed in it by their Nakshatras.", "Benefics coming in or in the Stambha protect; malefics coming in or in the Stambha call for care with health and safety. Some books use a different layout, so treat it as a second opinion.")
+t("chakra.kota.paths", "In each side of the fort, the first three Nakshatras are the way in and the last three the way out. A planet moving forward on the way in is entering the fort; on the way out it is leaving. A retrograde planet, and Rahu and Ketu, which always move back, go the other way.", "Malefics entering are read as an attack on the fort; benefics entering as help arriving.")
+t("chakra.kota.swami_pala", "The Kota Swami, the lord of your Moon sign, is the keeper of the fort; the Kota Pala, the lord of your birth Nakshatra, is its guard. Both are strongest when inside the fort.", "When the keeper or guard is outside while malefics enter, the time asks for extra care. Some astrologers take the Navamsa lord of the Moon as the Kota Pala.")
+
+_TONES2 = {"kalachakra.gati.mandooka": "challenging", "kalachakra.gati.markati": "challenging", "kalachakra.gati.simhavalokana": "challenging",
+           "tajaka.yoga.gairi_kamboola": "supportive", "tajaka.yoga.duhphali_kutta": "supportive", "tajaka.yoga.duttota": "supportive",
+           "tajaka.yoga.thambira": "supportive", "tajaka.yoga.kutta": "supportive", "tajaka.yoga.durupha": "challenging"}
+for _k, _tone in _TONES2.items():
+    _title, _simple, _detail = T[_k][:3]
+    T[_k] = (_title, _simple, _detail, _tone)

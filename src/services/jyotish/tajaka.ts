@@ -25,10 +25,22 @@
 //                  with a trine or sextile on the year's Lagna are short-listed
 //                  and the strongest wins; then any aspect; then a very strong
 //                  one; else the first candidate.
-//   Tajaka yogas   Ishkavala, Induvara, Ithasala (present, complete, future),
-//                  Eesarpha, Nakta, Yamaya, Manahoo, Kamboola, Radda and
-//                  Khallasara. Not built: Gairi-Kamboola, Duhphali-Kutta and
-//                  Duttota (the book's wording and examples disagree).
+//   Tajaka yogas   All 16 of Tajika Neelakanthi (round 39), on the yearly
+//                  chart only, seven planets (Rahu and Ketu left out):
+//                  Ishkavala, Induvara, Ithasala (present, complete, future),
+//                  Eesarpha, Nakta, Yamaya, Manahoo, Kamboola, Gairi-Kamboola,
+//                  Khallasara, Radda, Duhphali-Kutta, Duttota, Thambira,
+//                  Kutta and Durupha. Where the textbook's wording and its
+//                  example disagree we follow the example, which matches the
+//                  usual reading of Neelakanthi:
+//                    Duhphali-Kutta: the slower planet strong (own sign,
+//                      exalted or Pancha vargeeya 10+) and the faster weak.
+//                    Durupha: both planets of an Ithasala weak (debilitated,
+//                      combust, retrograde or in the 6th, 8th or 12th), where
+//                      Radda needs only one.
+//                    Kutta: a planet in the Lagna aspected by a planet in its
+//                      own or exaltation sign placed in a quadrant or the
+//                      house after one.
 //   Sahams         A − B + C, reversed at night unless the formula says the
 //                  same for both; 30° more when C is not on the way from B to
 //                  A. Death, bad death, imprisonment, adultery and chronic
@@ -106,7 +118,10 @@ const SAHAM_DEFS: Array<{ key: string; label: string; a: string; b: string; c: s
   { key: "labha", label: "Labha (gains)", a: "h11", b: "lord11", c: "lagna", same: true },
 ];
 
-export const TAJAKA_YOGAS = ["ishkavala", "induvara", "ithasala", "eesarpha", "nakta", "yamaya", "manahoo", "kamboola", "radda", "khallasara"] as const;
+export const TAJAKA_YOGAS = [
+  "ishkavala", "induvara", "ithasala", "eesarpha", "nakta", "yamaya", "manahoo", "kamboola",
+  "gairi_kamboola", "khallasara", "radda", "duhphali_kutta", "duttota", "thambira", "kutta", "durupha",
+] as const;
 export type TajakaYoga = (typeof TAJAKA_YOGAS)[number];
 
 registerCatalogEntries({ id: "tajaka", label: "Varshaphal: Tajaka yearly reading" }, [
@@ -330,6 +345,76 @@ export function tajakaYogas(c: BirthChart): { pairs: TajakaPair[]; yogas: YogaFo
         for (const x of pts) {
           if (x.id === ll || x.id === "moon" || x.sign !== far) continue;
           if (!ith(ll, "moon") && !ith(ll, x.id)) yogas.push({ yoga: "khallasara", planets: [ll, "moon", x.id] });
+        }
+      }
+    }
+  }
+  // ---- round 39: the other six of the sixteen ----
+  const strong = (x: Planet7) => {
+    const g = pos(c, x);
+    return EXALTATION_SIGN[x] === g.rashi || OWN_SIGNS[x].includes(g.rashi) || panchaVargeeya(x, g.longitude).total >= 10;
+  };
+  const weakish = (x: Planet7) => {
+    const g = pos(c, x);
+    const lordRel = NATURAL[x][SIGN_LORD[g.rashi]] ?? 0;
+    return DEBILITATION_SIGN[x] === g.rashi || (SIGN_LORD[g.rashi] !== x && lordRel === -1) || panchaVargeeya(x, g.longitude).total < 5;
+  };
+  const shifted = (p: Pt): Pt => ({ ...p, sign: (p.sign % 12) + 1, deg: 0 });
+  const ithWith = (a: Pt, b: Pt) => pairOf(a, b)?.kind === "ithasala";
+
+  for (const p of ithasalas) {
+    const [slow, fast] = [p.a, p.b];
+    // Gairi-Kamboola: the Moon in the last degree of a sign joins the pair once it moves on.
+    const moon = P.get("moon")!;
+    if (slow !== "moon" && fast !== "moon" && moon.deg >= 29 && !ith("moon", slow) && !ith("moon", fast)
+        && EXALTATION_SIGN.moon !== moon.sign && DEBILITATION_SIGN.moon !== moon.sign) {
+      const next = shifted(moon);
+      if (ithWith(next, P.get(slow)!) || ithWith(next, P.get(fast)!)) yogas.push({ yoga: "gairi_kamboola", planets: [slow, fast, "moon"] });
+    }
+    // Duhphali-Kutta: the slower planet strong, the faster weak.
+    const sg = pos(c, slow);
+    if ((EXALTATION_SIGN[slow] === sg.rashi || OWN_SIGNS[slow].includes(sg.rashi) || panchaVargeeya(slow, sg.longitude).total >= 10) && weakish(fast) && !strong(fast)) {
+      yogas.push({ yoga: "duhphali_kutta", planets: [slow, fast] });
+    }
+    // Duttota: both weak, and one of them in Ithasala with a strong third planet.
+    if (weakish(slow) && weakish(fast)) {
+      for (const m of PLANETS7) {
+        if (m === slow || m === fast || !strong(m)) continue;
+        if (ith(m, slow) || ith(m, fast)) {
+          yogas.push({ yoga: "duttota", planets: [slow, fast, m] });
+          break;
+        }
+      }
+    }
+    // Durupha: both planets of the Ithasala weak (debilitated, combust, retrograde or in a dusthana).
+    if (lagna) {
+      const bad = (x: Planet7) => {
+        const g = pos(c, x);
+        return DEBILITATION_SIGN[x] === g.rashi || g.combust || g.retrograde || [6, 8, 12].includes(houseFrom(g.rashi, lagna));
+      };
+      if (bad(slow) && bad(fast)) yogas.push({ yoga: "durupha", planets: [slow, fast] });
+    }
+  }
+
+  // Thambira: a planet in the last degree of a sign forms Ithasala with a slower planet once it moves on.
+  for (const x of pts) {
+    if (x.deg < 29 || x.retro) continue;
+    for (const y of pts) {
+      if (y.id === x.id || !faster(x.id, y.id) || ith(x.id, y.id)) continue;
+      if (ithWith(shifted(x), y)) yogas.push({ yoga: "thambira", planets: [y.id, x.id] });
+    }
+  }
+
+  // Kutta: a planet in the Lagna aspected by a planet in its own or exaltation sign in a kendra or panaphara.
+  if (lagna) {
+    const inLagna = pts.filter((x) => x.sign === lagna);
+    for (const x of inLagna) {
+      for (const y of pts) {
+        if (y.id === x.id) continue;
+        const h = houseFrom(y.sign, lagna);
+        const dignified = EXALTATION_SIGN[y.id] === y.sign || OWN_SIGNS[y.id].includes(y.sign);
+        if (dignified && [1, 2, 4, 5, 7, 8, 10, 11].includes(h) && h !== 1 && tajakaAspect(y.sign, x.sign)) {
+          yogas.push({ yoga: "kutta", planets: [x.id, y.id] });
         }
       }
     }
