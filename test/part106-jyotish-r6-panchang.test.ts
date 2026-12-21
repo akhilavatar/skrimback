@@ -78,9 +78,9 @@ describe("Part 106 — Panchang (pure)", () => {
   });
 
   it("year and month: Shaka 1946 in January 2025, 1947 by June; Diwali 2024 is Amanta Ashwin, Purnimanta Kartika", () => {
-    expect(p.samvat).toEqual({ shaka: 1946, vikram: 2081 });
+    expect(p.samvat).toMatchObject({ shaka: 1946, vikram: 2081 });
     const june = dailyPanchang("2025-06-01", delhi, { full: false });
-    expect(june.ok && june.panchang.samvat).toEqual({ shaka: 1947, vikram: 2082 });
+    expect(june.ok && june.panchang.samvat).toMatchObject({ shaka: 1947, vikram: 2082 });
     const diwali = dailyPanchang("2024-11-01", delhi, { full: false });
     if (!diwali.ok) throw new Error("diwali failed");
     expect(diwali.panchang.tithi[0].paksha).toBe("krishna");

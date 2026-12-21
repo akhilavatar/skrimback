@@ -1,6 +1,11 @@
 // -----------------------------------------------------------------------------
 // Jyotish Mitra round 30 — loading the starter draft texts.
 //
+// Round 32: the owner decided these texts ship BUILT IN. Users read them
+// straight away (builtInText below); an approved text from the editor still
+// replaces the built-in one for its key and language. Loading them as drafts
+// stays possible for editors who want to rework a text.
+//
 // The starter packs (src/services/jyotish/starter/<lang>.ts) hold first
 // drafts written in our own words from the classical rules. Loading a pack
 // only fills EMPTY slots: a key that already has a draft or a published text
@@ -98,4 +103,20 @@ export async function starterSummary(): Promise<Array<{ lang: string; count: num
     if (pack) out.push({ lang, count: pack.length });
   }
   return out;
+}
+
+// ---- Round 32: built-in texts ----
+
+const builtIns = new Map<string, Promise<Map<string, StarterText>>>();
+
+/** The built-in texts of a language by key (empty when there is no pack). */
+export function builtInTexts(lang: string): Promise<Map<string, StarterText>> {
+  let p = builtIns.get(lang);
+  if (!p) {
+    p = starterPack(lang)
+      .then((pack) => new Map((pack ?? []).filter((r) => catalogEntry(r.key) && fits(r)).map((r) => [r.key, r])))
+      .catch(() => new Map<string, StarterText>());
+    builtIns.set(lang, p);
+  }
+  return p;
 }

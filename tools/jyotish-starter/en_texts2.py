@@ -8,7 +8,7 @@ CARE = " Remedies are a matter of faith and discipline; they are not a cure, and
 t("remedy.intro", "Remedies (upaya) are traditional practices such as prayer, charity, fasting and better habits. They help you meet a hard period with calm and discipline. They are not a cure and do not replace medical, legal or financial advice.")
 t("remedy.gemstone_caution", "Never wear a gemstone only because an app suggests it. A wrong stone can strengthen the wrong planet. Please ask a qualified astrologer to check your whole chart first, and buy only certified stones.")
 t("dosha.kaal_sarp", "All seven planets sit on one side of the Rahu–Ketu axis. It can bring sudden ups and downs and a feeling of being held back, but many successful people have it.", "It is not a classical BPHS yoga; it comes from later traditions. Its effect is softer when planets sit with Rahu or Ketu, or when the chart is otherwise strong.")
-t("dosha.pitra", "The Sun is troubled by Rahu, Ketu or Saturn, or the 9th house is afflicted. It is read as unfinished duties towards ancestors.", "The usual response is remembering ancestors on Amavasya and in Pitru Paksha, and serving elders.")
+t("dosha.pitra", "The 9th house of ancestors, its lord or the Sun is joined by Rahu or Saturn, or a node sits in the 9th. It is read as unfinished duties towards ancestors.", "The usual response is remembering ancestors on Amavasya and in Pitru Paksha, and serving elders.")
 t("dosha.grahan", "The Sun or Moon is with Rahu or Ketu, like an eclipse in the chart. It can cloud confidence (Sun) or peace of mind (Moon).")
 t("dosha.guru_chandal", "Jupiter is with Rahu or Ketu. Judgement and respect for teachers can be tested; good guidance and honesty help.")
 t("dosha.shrapit", "Saturn is with Rahu. Delays and heavy duties can come; patience and service help.")
@@ -16,6 +16,7 @@ t("dosha.angarak", "Mars is with Rahu. Energy can turn into anger or risk-taking
 t("dosha.vish", "The Moon is with Saturn. The mind can feel heavy or anxious at times; routine, rest and support from others help.")
 t("dosha.kemadruma", "The Moon has no planets beside it. It is often cancelled; when it isn't, building friendships and a steady routine helps.")
 t("dosha.manglik", "Mars sits in a Manglik house. It is common, often cancelled, and only matters for marriage matching.")
+t("dosha.gandmool", "The Moon was in one of the six junction Nakshatras, where one group of signs ends and the next begins. Tradition asks for a simple peace ritual for the child and family; it is not a sign of bad luck for life.", "It is counted strongest in the pada right at the junction (Ashwini 1, Ashlesha 4, Magha 1, Jyeshtha 4, Mula 1, Revati 4) and mild elsewhere. Many families do the Gandmool shanti on the 27th day after birth, when the Moon returns to the same Nakshatra.")
 t("dosha.sade_sati", "Sade Sati is running now. It is a time for patience, discipline and simple living, and it also builds maturity.")
 KS = ["Anant", "Kulik", "Vasuki", "Shankhpal", "Padma", "Mahapadma", "Takshak", "Karkotak", "Shankhachur", "Ghatak", "Vishdhar", "Sheshnag"]
 for i, n in enumerate(KS, 1):
@@ -31,6 +32,7 @@ DR = {
     "vish": ("the Moon and Saturn", "Om Som Somaya Namah", "rice, milk or white cloth on Mondays", "Monday fasting", "prayer to Shiva or Parvati", "keep a calm routine, rest well and talk to people you trust"),
     "kemadruma": ("the Moon", "Om Som Somaya Namah", "rice and milk to those in need", "Monday fasting", "prayer to Shiva or the Mother Goddess", "build friendships and keep regular contact with family"),
     "manglik": ("Mars", "Om Angarakaya Namah", "red lentils or jaggery on Tuesdays", "Tuesday fasting", "prayer to Hanuman or Mangala Gauri", "channel energy into exercise and work, and keep arguments short"),
+    "gandmool": ("the Moon and the birth Nakshatra", "the mantra of your birth Nakshatra's ruling planet", "food or clothes to the needy on the day of your birth Nakshatra", "a light fast on the day of your birth Nakshatra each month", "Gandmool shanti puja, traditionally on the 27th day after birth or later on the birth Nakshatra", "keep calm family routines and honour both parents"),
     "sade_sati": ("Saturn", "Om Sham Shanaischaraya Namah", "oil, black sesame or food to the needy on Saturdays", "Saturday fasting", "prayer to Hanuman or Shani on Saturdays", "work steadily, live simply, and help the elderly and the poor"),
 }
 for d, (focus, mantra, charity, fast, worship, habits) in DR.items():
