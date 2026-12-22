@@ -64,6 +64,9 @@ registerCatalogEntries({ id: "life_area", label: "Life-area reports" }, [
   { key: "report.closing", label: "Full report: closing words", hasTone: false },
   // Round 42: a plain-words "what this means for you" opening for each part of the PDF.
   { key: "report.glance", label: "Full report: your chart at a glance", hasTone: false },
+  // Round 48: which parts of the report are lifetime and which cover a set time.
+  { key: "report.timespan", label: "Full report: which parts cover the whole life and which a set time", hasTone: false },
+  { key: "report.areas_lifetime", label: "Full report: life areas are read for the whole life", hasTone: false },
   ...REPORT_SECTIONS.map((id) => ({ key: `report.why.${id}`, label: `Full report: what the ${id.replace(/_/g, " ")} part means`, hasTone: false })),
 ]);
 
@@ -190,6 +193,8 @@ export function fullReport(chart: BirthChart, birthLocalDate: string, now = new 
   const weekday = new Date(`${birthLocalDate}T12:00:00Z`).getUTCDay();
   const keys = new Set<string>(["report.intro", "report.closing", "disclaimer.general", "report.glance"]);
   for (const id of REPORT_SECTIONS) keys.add(`report.why.${id}`);
+  keys.add("report.timespan");
+  keys.add("report.areas_lifetime");
   if (chart.lagna) keys.add(`lagna.${chart.lagna.rashi}`);
   keys.add(`rashi.${chart.summary.moonRashi}`);
   keys.add(`nakshatra.${chart.summary.birthNakshatra}`);
