@@ -4,7 +4,9 @@
 //   GET    /jyotish/names/nakshatra?name=          Nama Rashi: the Nakshatra
 //          pada and sign of a name's first sound
 //   GET    /jyotish/baby-names?sounds=Chu,Che&gender=   approved names
-//   GET    /jyotish/profiles/:id/baby-names?gender=     the newborn's pada
+//   GET    /jyotish/profiles/:id/baby-names?gender=&style=   the newborn's pada
+//   POST   /jyotish/baby-names/from-birth  { date, time, latitude, longitude,
+//          timeZone, gender?, style }  round 44: no saved profile needed
 //          sound (and the other three of the Nakshatra) with matching names
 //   Editor (JYOTISH_EDITOR_USER_IDS or approvers; 404 for anyone else):
 //   GET    /jyotish/editor/baby-names              every name
@@ -13,7 +15,9 @@
 //   POST   /jyotish/editor/baby-names/:id/approve  { approved } (approvers)
 //   DELETE /jyotish/editor/baby-names/:id          remove one (approvers)
 //
-// The list starts empty: the astrologer fills it. Names typed by users are
+// Round 44: about 1,450 built-in names with meanings come with the app; the
+// astrologer's approved names are shown first and override a built-in name
+// of the same spelling. Names typed by users are
 // never logged.
 // -----------------------------------------------------------------------------
 import { Router } from "express";
@@ -23,6 +27,7 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import {
+  babyFromBirthBodySchema,
   babyNameApproveBodySchema,
   babyNameBodySchema,
   babyNameIdParamSchema,
@@ -34,6 +39,23 @@ import {
 import { addBabyName, allBabyNames, babyNames, isKnownSound, nameNakshatra, removeBabyName, setBabyNameApproved } from "./services/jyotish/names.js";
 import { namingReport } from "./services/jyotish/naming.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
+import { buildChart, type BirthChart } from "./services/jyotish/chartService.js";
+import { builtInBabyNames, mergeNames, padasOf, type NameStyle } from "./services/jyotish/babyNameList.js";
+import type { Gender as NameGender } from "./services/jyotish/names.js";
+
+/** Names for a chart: the pada's names and the whole Nakshatra's, editor's first then built-in. */
+async function namesForChart(chart: BirthChart, gender: NameGender, style: NameStyle) {
+  const naming = namingReport(chart);
+  const pada = [{ nakshatra: naming.nakshatra, pada: naming.pada }];
+  const all = padasOf(naming.nakshatra);
+  const [padaDb, nakDb] = await Promise.all([babyNames([naming.syllable], gender), babyNames(naming.nakshatraSyllables, gender)]);
+  return {
+    naming,
+    padaNames: mergeNames(padaDb, builtInBabyNames(pada, gender, style), pada),
+    nakshatraNames: mergeNames(nakDb, builtInBabyNames(all, gender, style), all),
+  };
+}
+const toNameGender = (g: "male" | "female" | "other" | null | undefined): NameGender => (g === "male" ? "boy" : g === "female" ? "girl" : "any");
 import { logAudit } from "./logger.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-jyotish-names");
@@ -87,12 +109,35 @@ jyotishNamesRouter.get("/jyotish/profiles/:id/baby-names", requireJwtAuth, (req:
       sendValidationError(res, "This profile's birth details need checking.");
       return;
     }
-    const naming = namingReport(chart);
-    const [padaNames, nakshatraNames] = await Promise.all([
-      babyNames([naming.syllable], q.data.gender),
-      babyNames(naming.nakshatraSyllables, q.data.gender),
-    ]);
-    res.json({ success: true, naming, padaNames, nakshatraNames, timeAccuracy: chart.birth.timeAccuracy });
+    const r = await namesForChart(chart, q.data.gender, q.data.style);
+    res.json({ success: true, ...r, timeAccuracy: chart.birth.timeAccuracy });
+  })().catch(next);
+});
+
+jyotishNamesRouter.post("/jyotish/baby-names/from-birth", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const b = babyFromBirthBodySchema.safeParse(req.body);
+  if (!b.success) {
+    sendValidationError(res, b.error.issues[0]?.message ?? "Check the birth details");
+    return;
+  }
+  (async () => {
+    if (!(await readLimiter.consume(req.authUser!.userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
+    const built = buildChart({
+      date: b.data.date,
+      time: b.data.time,
+      timeAccuracy: "exact",
+      latitude: b.data.latitude,
+      longitude: b.data.longitude,
+      timeZone: b.data.timeZone,
+      nodeType: config.jyotish.defaultNodeType,
+    });
+    if (!built.ok) {
+      sendValidationError(res, "Check the birth date, time and place.");
+      return;
+    }
+    // Nothing about the baby is stored or logged; the chart is used once for the names.
+    const r = await namesForChart(built.chart, toNameGender(b.data.gender), b.data.style);
+    res.json({ success: true, ...r, timeAccuracy: "exact" });
   })().catch(next);
 });
 
