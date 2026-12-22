@@ -13,6 +13,10 @@
 //   POST   /creator-games/:gameId/versions    upload a version: the zip as the raw body
 //                                             (Content-Type: application/zip), checked, stored,
 //                                             sent for review
+//   POST   /creator-games/:gameId/plays       open a game: {playId, counted, testMode}
+//                                             (live for everyone; any state for its owner)
+//   POST   /creator-games/plays/:playId/end   {score?} the score the game reported
+//                                             (only feeds that game's leaderboard; no coins)
 // -----------------------------------------------------------------------------
 
 import express, { Router } from "express";
@@ -22,15 +26,16 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { logAudit, logWarn } from "./logger.js";
 import { config } from "./config.js";
-import { createGameSchema, updateGameSchema, gameIdParamSchema } from "./validators/creatorGamesSchemas.js";
+import { createGameSchema, updateGameSchema, gameIdParamSchema, playIdParamSchema, endPlaySchema } from "./validators/creatorGamesSchemas.js";
 import {
-  createGame, updateGame, deleteGame, listMyGames, getGameForViewer, uploadVersion, type GameOutcome,
+  createGame, updateGame, deleteGame, listMyGames, getGameForViewer, uploadVersion, startPlay, endPlay, type GameOutcome,
 } from "./services/creatorGames/creatorGamesService.js";
 
 const creatorGamesRouter = Router();
 const readLimiter = new TokenBucketRateLimiter("http-creator-games-read");
 const writeLimiter = new TokenBucketRateLimiter("http-creator-games-write");
 const uploadLimiter = new TokenBucketRateLimiter("http-creator-games-upload");
+const playLimiter = new TokenBucketRateLimiter("http-creator-games-play");
 
 function limited(res: Response, userId: string, route: string) {
   logWarn("Creator games rate limited", { userId, route });
@@ -139,5 +144,31 @@ creatorGamesRouter.post(
     })().catch(next);
   },
 );
+
+// ---- Creator round 5: plays and scores --------------------------------------
+
+creatorGamesRouter.post("/creator-games/:gameId/plays", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = gameIdParamSchema.safeParse(req.params);
+  if (!p.success) { res.status(404).json({ success: false, error: "Game not found." }); return; }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await playLimiter.consume(userId, config.creatorGames.playRateLimit))) { limited(res, userId, "play_start"); return; }
+    const out = await startPlay(userId, p.data.gameId);
+    sendOutcome(res, out, (play) => res.status(201).json({ success: true, ...play }));
+  })().catch(next);
+});
+
+creatorGamesRouter.post("/creator-games/plays/:playId/end", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = playIdParamSchema.safeParse(req.params);
+  if (!p.success) { res.status(404).json({ success: false, error: "Play not found." }); return; }
+  const body = endPlaySchema.safeParse(req.body ?? {});
+  if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid score"); return; }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await playLimiter.consume(userId, config.creatorGames.playRateLimit))) { limited(res, userId, "play_end"); return; }
+    const out = await endPlay(userId, p.data.playId, body.data.score ?? null);
+    sendOutcome(res, out, (end) => res.status(200).json({ success: true, ...end }));
+  })().catch(next);
+});
 
 export { creatorGamesRouter };

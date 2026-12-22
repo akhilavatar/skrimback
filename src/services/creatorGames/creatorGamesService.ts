@@ -273,3 +273,65 @@ export async function uploadVersion(ownerUserId: string, gameId: string, zip: Bu
   for (const p of replacedPrefixes) await deleteGameFiles(p);
   return { outcome: "ok", value: toClientVersion(version) };
 }
+
+// -----------------------------------------------------------------------------
+// Creator round 5: plays and scores.
+//
+// A play is counted when someone other than the owner opens a live game
+// (at most once per person per game every PLAY_COUNT_WINDOW_MINUTES, so
+// reloading doesn't pad the number). The game itself reports scores
+// through the Skrim games script (postMessage to the app), so scores can't
+// be trusted: they only feed that game's own leaderboard and never earn
+// coins or Pulse Score.
+// -----------------------------------------------------------------------------
+
+const PLAY_COUNT_WINDOW_MINUTES = 30;
+export const MAX_REPORTED_SCORE = 1_000_000_000;
+
+export interface PlayStart { playId: string; counted: boolean; testMode: boolean }
+
+/** Opening a game: live for everyone, any state for its owner (test mode, never counted). */
+export async function startPlay(userId: string, gameId: string): Promise<GameOutcome<PlayStart>> {
+  const g = await getGameRow(gameId);
+  if (!g) return { outcome: "not_found" };
+  const isOwner = g.owner_user_id === userId;
+  if (!isOwner && g.status !== "live") return { outcome: "not_found" };
+  const recent = await pool.query(
+    `SELECT 1 FROM creator_game_plays WHERE game_id = $1 AND user_id = $2 AND started_at > now() - make_interval(mins => $3) LIMIT 1`,
+    [gameId, userId, PLAY_COUNT_WINDOW_MINUTES],
+  );
+  const ins = await pool.query<{ play_id: string }>(`INSERT INTO creator_game_plays (game_id, user_id) VALUES ($1, $2) RETURNING play_id`, [gameId, userId]);
+  const counted = !isOwner && g.status === "live" && recent.rowCount === 0;
+  if (counted) await pool.query(`UPDATE creator_games SET plays_count = plays_count + 1 WHERE game_id = $1`, [gameId]);
+  return { outcome: "ok", value: { playId: ins.rows[0].play_id, counted, testMode: g.status !== "live" } };
+}
+
+export interface PlayEnd { bestScore: number | null; newBest: boolean }
+
+/** Ending a play, with the score the game reported (if any). One end per play. */
+export async function endPlay(userId: string, playId: string, score: number | null): Promise<GameOutcome<PlayEnd>> {
+  const r = await pool.query<{ game_id: string }>(
+    `UPDATE creator_game_plays SET ended_at = now(), score = $3
+      WHERE play_id = $1 AND user_id = $2 AND ended_at IS NULL RETURNING game_id`,
+    [playId, userId, score],
+  );
+  const play = r.rows[0];
+  if (!play) return { outcome: "not_found" };
+  const g = await getGameRow(play.game_id);
+  // Scores count only on a live game, and never the owner's own.
+  if (score === null || !g || g.status !== "live" || g.owner_user_id === userId) {
+    return { outcome: "ok", value: { bestScore: null, newBest: false } };
+  }
+  const before = await pool.query<{ best_score: number }>(`SELECT best_score FROM creator_game_scores WHERE game_id = $1 AND user_id = $2`, [play.game_id, userId]);
+  const up = await pool.query<{ best_score: number }>(
+    `INSERT INTO creator_game_scores (game_id, user_id, best_score) VALUES ($1, $2, $3)
+     ON CONFLICT (game_id, user_id) DO UPDATE SET
+       best_score = GREATEST(creator_game_scores.best_score, EXCLUDED.best_score),
+       updated_at = CASE WHEN EXCLUDED.best_score > creator_game_scores.best_score THEN now() ELSE creator_game_scores.updated_at END
+     RETURNING best_score`,
+    [play.game_id, userId, score],
+  );
+  const best = up.rows[0].best_score;
+  const prev = before.rows[0]?.best_score;
+  return { outcome: "ok", value: { bestScore: best, newBest: prev === undefined || best > prev } };
+}
