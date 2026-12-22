@@ -17,6 +17,12 @@ def rows_for(lang):
             T.update(build_new(importlib.import_module(f"lang_{lang}_new").N))
         except ModuleNotFoundError:
             pass
+        try:  # round 46: houses' lords, transits, Nadi, Lal Kitab, life areas, remedies, Tarot and more
+            from compose_r46 import build_r46
+            T.update(build_r46(importlib.import_module(f"lang_{lang}_r46").R, importlib.import_module(f"lang_{lang}").L))
+        except ModuleNotFoundError as e:
+            if e.name != f"lang_{lang}_r46":
+                raise
     out = []
     for key, v in sorted(T.items()):
         title, simple, detail = v[0], v[1], v[2]
