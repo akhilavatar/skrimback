@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getTestServer, type TestServerHandle } from "./helpers/testServer.js";
 import { signAccessToken } from "./helpers/testAuth.js";
 import { pool } from "../src/db/pool.js";
+import { giveAdultDob } from "./helpers/adultDob.js";
 import { markRemovedFromRoom } from "../src/redis/roomModeration.js";
 import { worldVoiceRoomId } from "../src/types/room.types.js";
 
@@ -41,6 +42,7 @@ describe("Part 72 — Medium round 7 (Worlds)", () => {
     for (const id of [owner, asker, stranger, member]) {
       await pool.query(`INSERT INTO users (user_id, display_name) VALUES ($1, $2) ON CONFLICT (user_id) DO NOTHING`, [id, `Name ${id.split("-")[1]}`]);
     }
+    await giveAdultDob(owner, asker, stranger, member);
   });
 
   afterAll(async () => {

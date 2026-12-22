@@ -7,6 +7,7 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { logAudit } from "./logger.js";
+import { requireMoneyAge } from "./services/moneyAgeGate.js";
 import { worldIdParamSchema, postIdParamSchema } from "./validators/worldPostsSchemas.js";
 import {
   getWorldSummary, listWorldMembers, listComments, addComment, deleteComment, setSpark,
@@ -161,6 +162,9 @@ worldExtrasRouter.put("/worlds/:worldId/pricing", requireJwtAuth, route(async (r
   const worldId = worldParam(req, res); if (!worldId) return;
   const body = pricingSchema.safeParse(req.body);
   if (!body.success) { sendValidationError(res, "Invalid price."); return; }
+  // Creator round 3: turning paid access on needs an 18+ date of birth
+  // (turning it off never does).
+  if (body.data.isPaid && !(await requireMoneyAge(userId, res))) return;
   const r = await updatePricing(worldId, userId, body.data.isPaid, body.data.pricePaise ?? null);
   if (sendError(res, r.outcome)) return;
   const ok = r as { paid: boolean; price: number | null };

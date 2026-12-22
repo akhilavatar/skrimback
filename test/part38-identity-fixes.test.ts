@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getTestServer, type TestServerHandle } from "./helpers/testServer.js";
 import { signAccessToken } from "./helpers/testAuth.js";
 import { pool } from "../src/db/pool.js";
+import { giveAdultDob } from "./helpers/adultDob.js";
 import { runStaleDevicesCheck } from "../src/jobs/staleDevicesJob.js";
 import { joinRoom } from "./helpers/roomHelpers.js";
 
@@ -24,6 +25,7 @@ describe("Part 38 — Identity fixes", () => {
 
   beforeAll(async () => {
     server = await getTestServer();
+    await giveAdultDob(a);
     await http("PATCH", "/users/me", a, { username: unameA, displayName: "Alpha", location: "Nellore, India" });
     await http("PATCH", "/users/me", b, { username: unameB, displayName: "Bravo", location: "Nellore, India" });
     await http("PATCH", "/users/me", c, { username: `p38c${stamp}`.slice(0, 30), displayName: "Charlie", location: "Delhi, India" });

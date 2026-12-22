@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getTestServer, type TestServerHandle } from "./helpers/testServer.js";
 import { signAccessToken } from "./helpers/testAuth.js";
 import { pool } from "../src/db/pool.js";
+import { giveAdultDob } from "./helpers/adultDob.js";
 import { installRazorpayMock } from "./helpers/razorpayMock.js";
 
 describe("Part 32 — Worlds fixes", () => {
@@ -26,6 +27,7 @@ describe("Part 32 — Worlds fixes", () => {
   beforeAll(async () => {
     server = await getTestServer();
     installRazorpayMock();
+    await giveAdultDob(owner, member);
     const open = await http("POST", "/worlds", owner, { name: "Open Thirty Two", memberRules: ["Be kind"] });
     expect(open.status).toBe(201);
     openId = open.j.world.worldId;

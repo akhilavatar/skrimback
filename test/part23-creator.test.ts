@@ -5,13 +5,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getTestServer, type TestServerHandle } from "./helpers/testServer.js";
 import { signAccessToken } from "./helpers/testAuth.js";
 import { pool } from "../src/db/pool.js";
+import { giveAdultDob } from "./helpers/adultDob.js";
 
 describe("Part 23 — creator stats & earnings", () => {
   let server: TestServerHandle;
   const stamp = Date.now().toString(36);
   const creator = `part23-c-${stamp}`, fan = `part23-f-${stamp}`, stampWorld = `p23-${stamp}`;
   let worldId = "";
-  beforeAll(async () => { server = await getTestServer(); });
+  beforeAll(async () => { server = await getTestServer(); await giveAdultDob(creator); });
   afterAll(async () => {
     await pool.query("DELETE FROM coin_transactions WHERE user_id LIKE 'part23-%'");
     await pool.query("DELETE FROM payment_orders WHERE user_id LIKE 'part23-%'");
