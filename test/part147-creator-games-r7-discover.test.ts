@@ -76,3 +76,22 @@ describe("Part 147 — creator games in Discover", () => {
     expect((await http("GET", `/creator-games/${draftId}/leaderboard`, fan)).status).toBe(404);
   });
 });
+
+describe("Part 147b — creator round 8: the owner sees their report count", () => {
+  let server: TestServerHandle;
+  const stamp = Date.now().toString(36);
+  const [owner, other] = ["owner", "other"].map((n) => `p147b-${n}-${stamp}`);
+  const http = async (method: string, path: string, u: string, body?: unknown) => {
+    const r = await fetch(`${server.baseUrl}${path}`, { method, headers: { Authorization: `Bearer ${signAccessToken({ subject: u })}`, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, j: (await r.json().catch(() => ({}))) as any };
+  };
+  beforeAll(async () => { server = await getTestServer(); });
+  afterAll(async () => { await pool.query("DELETE FROM creator_games WHERE owner_user_id LIKE 'p147b-%'"); });
+
+  it("shows reports to the owner only", async () => {
+    const id = (await http("POST", "/creator-games", owner, { title: "Counted" })).j.game.gameId;
+    await pool.query(`UPDATE creator_games SET status = 'live', reports_count = 2 WHERE game_id = $1`, [id]);
+    expect((await http("GET", "/creator-games/mine", owner)).j.games[0].reports).toBe(2);
+    expect((await http("GET", `/creator-games/${id}`, other)).j.game.reports).toBeUndefined();
+  });
+});

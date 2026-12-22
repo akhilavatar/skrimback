@@ -83,6 +83,8 @@ export interface ClientGame {
   /** Present when the game is live: the address its live version opens from. */
   playUrl: string | null;
   isOwner: boolean;
+  /** Creator round 8 — owner only: how many open reports the game has (never who). */
+  reports?: number;
   /** Owner only: every version, newest first. */
   versions?: ClientVersion[];
 }
@@ -120,6 +122,7 @@ export function toClientGame(g: GameRow, viewerUserId: string, liveVersion: Vers
     updatedAt: new Date(g.updated_at).toISOString(),
     playUrl: g.status === "live" && liveVersion ? playUrlFor(liveVersion.storage_prefix, liveVersion.entry_file) : null,
     isOwner,
+    ...(isOwner ? { reports: g.reports_count } : {}),
     ...(isOwner && versions ? { versions: versions.map(toClientVersion) } : {}),
   };
 }
