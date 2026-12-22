@@ -43,6 +43,15 @@ export const LIFE_AREAS: AreaDef[] = [
   { id: "love", label: "Love and romance", houses: [5, 7, 11], karakas: ["venus", "moon"] },
 ];
 
+/** Round 42: the parts of the printed report that open with a plain-words explanation. */
+export const REPORT_SECTIONS = [
+  "basics", "charts", "planets", "houses", "yogas", "shadbala", "areas", "vimshottari", "sade_sati",
+  "doshas", "remedies", "yogini", "char", "sign_dashas", "kalachakra", "ashtottari", "ashtakavarga",
+  "kp", "nadi", "lal_kitab", "forecast100", "transits", "varshaphal", "chakras", "functional",
+  "argala", "nabhasa", "vargas", "lucky", "favourables", "jaimini", "upagrahas", "avasthas",
+  "bhava_spashta", "strength_more", "dasha_support", "shodasha", "ghata",
+] as const;
+
 registerCatalogEntries({ id: "life_area", label: "Life-area reports" }, [
   ...LIFE_AREAS.map((a) => ({ key: `area.${a.id}`, label: `Life area: ${a.label}`, hasTone: false })),
   ...LIFE_AREAS.flatMap((a) => (["supportive", "mixed", "challenging"] as const).map((t) => ({ key: `area.${a.id}.${t}`, label: `${a.label}: ${t} overall`, hasTone: false }))),
@@ -51,6 +60,9 @@ registerCatalogEntries({ id: "life_area", label: "Life-area reports" }, [
   ).flat(),
   { key: "report.intro", label: "Full report: how to read it", hasTone: false },
   { key: "report.closing", label: "Full report: closing words", hasTone: false },
+  // Round 42: a plain-words "what this means for you" opening for each part of the PDF.
+  { key: "report.glance", label: "Full report: your chart at a glance", hasTone: false },
+  ...REPORT_SECTIONS.map((id) => ({ key: `report.why.${id}`, label: `Full report: what the ${id.replace(/_/g, " ")} part means`, hasTone: false })),
 ]);
 
 const GOOD_DIGNITY = new Set<Dignity>(["exalted", "moolatrikona", "own", "great_friend", "friend"]);
@@ -174,7 +186,8 @@ export function fullReport(chart: BirthChart, birthLocalDate: string, now = new 
   const current = currentVimshottari(moon, birth, now.getTime());
   const areas = lifeAreas(chart, analysis, current);
   const weekday = new Date(`${birthLocalDate}T12:00:00Z`).getUTCDay();
-  const keys = new Set<string>(["report.intro", "report.closing", "disclaimer.general"]);
+  const keys = new Set<string>(["report.intro", "report.closing", "disclaimer.general", "report.glance"]);
+  for (const id of REPORT_SECTIONS) keys.add(`report.why.${id}`);
   if (chart.lagna) keys.add(`lagna.${chart.lagna.rashi}`);
   keys.add(`rashi.${chart.summary.moonRashi}`);
   keys.add(`nakshatra.${chart.summary.birthNakshatra}`);
