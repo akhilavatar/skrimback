@@ -162,4 +162,5 @@ R = {
 from lang_ta_r46_lines import LINES, NUM, NUMTHEME, PRASHNA, prashna, prashna_title
 from lang_ta_r47 import LINES as LINES47
 from lang_ta_r48 import LINES as LINES48
-R.update({"LINES": LINES + LINES47 + LINES48, "num": NUM, "NUMTHEME": NUMTHEME, "PRASHNA": PRASHNA, "prashna": prashna, "prashna_title": prashna_title})
+from lang_ta_r49 import LINES as LINES49
+R.update({"LINES": LINES + LINES47 + LINES48 + LINES49, "num": NUM, "NUMTHEME": NUMTHEME, "PRASHNA": PRASHNA, "prashna": prashna, "prashna_title": prashna_title})
