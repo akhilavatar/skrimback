@@ -50,6 +50,8 @@ export const REPORT_SECTIONS = [
   "kp", "nadi", "lal_kitab", "forecast100", "transits", "varshaphal", "chakras", "functional",
   "argala", "nabhasa", "vargas", "lucky", "favourables", "jaimini", "upagrahas", "avasthas",
   "bhava_spashta", "strength_more", "dasha_support", "shodasha", "ghata",
+  // Round 47.
+  "year_ahead",
 ] as const;
 
 registerCatalogEntries({ id: "life_area", label: "Life-area reports" }, [
