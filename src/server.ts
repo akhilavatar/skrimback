@@ -81,6 +81,7 @@ import { jyotishNamesRouter } from "./jyotishNamesRegistry.js";
 import { appErrorReportsRouter } from "./appErrorReportsRegistry.js";
 import { pulseExtrasRouter } from "./pulseExtrasRegistry.js";
 import { gameLevelsRouter } from "./gameLevelsRegistry.js";
+import { creatorGamesRouter } from "./creatorGamesRegistry.js";
 import { createAdminSystemRouter } from "./adminSystemRegistry.js";
 import { snlPartyRouter } from "./snlPartyRegistry.js";
 import { ludoPartyRouter } from "./ludoPartyRegistry.js";
@@ -4249,6 +4250,8 @@ app.use(jyotishNamesRouter);
 app.use(appErrorReportsRouter);
 app.use(pulseExtrasRouter);
 app.use(gameLevelsRouter);
+// Creator round 4: creator-made games (upload; review comes in round 6).
+app.use(creatorGamesRouter);
 // Round 11 (ADM-I05): read-only health card for listed admins (404 for everyone else).
 app.use(createAdminSystemRouter(() => (typeof wss === "undefined" ? null : wss.clients.size)));
 app.use(snlPartyRouter);

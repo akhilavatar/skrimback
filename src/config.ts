@@ -27,6 +27,10 @@ const csv = (raw: string | undefined): string[] =>
     .map((v) => v.trim())
     .filter((v) => v.length > 0);
 
+/** Creator games: "s3" or "local" from CREATOR_GAMES_STORAGE; otherwise s3 when S3 is set up. */
+const creatorGamesStorageFromEnv = (raw: string | undefined, s3Configured: boolean): "s3" | "local" =>
+  raw === "s3" || raw === "local" ? raw : s3Configured ? "s3" : "local";
+
 const boolFromEnv = (raw: string | undefined, fallback: boolean): boolean => {
   if (raw === undefined) return fallback;
   return raw.toLowerCase() === "true" || raw === "1";
@@ -661,6 +665,41 @@ export interface CalendarRateLimitConfig {
  * plus the default Rahu type. A chart is pure calculation (no database), so
  * the chart bucket is generous; place search scans the India Post list.
  */
+/**
+ * Creator games (creator rounds 4–8): any account can upload an HTML5 game
+ * as a zip; it runs in a locked (sandboxed) frame on its own web address
+ * and goes public only after review.
+ *
+ * Storage: "s3" puts files in CREATOR_GAMES_S3_BUCKET (default: the main
+ * S3_BUCKET_NAME) under `creator-games/`; "local" writes them to
+ * CREATOR_GAMES_LOCAL_DIR and the server itself serves them at
+ * /creator-games-files/ (for Docker on your computer — round 5).
+ * Default: "s3" when S3 is configured, otherwise "local".
+ *
+ * playBaseUrl (CREATOR_GAMES_PLAY_BASE_URL): the public address game files
+ * are opened from, e.g. https://games.example.com (a CloudFront domain in
+ * front of the bucket's creator-games/ folder). It must NOT be the app's
+ * own domain. Unset → the server's own /creator-games-files path.
+ */
+export interface CreatorGamesConfig {
+  storage: "s3" | "local";
+  s3Bucket: string | undefined;
+  localDir: string;
+  playBaseUrl: string | undefined;
+  maxZipBytes: number;
+  maxUnzippedBytes: number;
+  maxFiles: number;
+  maxGamesPerUser: number;
+  /** Round 6: who can approve or reject games. Empty → ADMIN_USER_IDS. */
+  reviewerUserIds: string[];
+  /** Round 6: a live game is hidden for review after this many reports. */
+  hideAfterReports: number;
+  readRateLimit: RateLimitRule;
+  writeRateLimit: RateLimitRule;
+  uploadRateLimit: RateLimitRule;
+  playRateLimit: RateLimitRule;
+}
+
 export interface JyotishConfig {
   chartRateLimit: RateLimitRule;
   placesRateLimit: RateLimitRule;
@@ -2465,6 +2504,7 @@ export interface AppConfig {
   /** Social Calendar: GET/POST /calendar-events, PATCH/DELETE /calendar-events/:id route rate limits (see CalendarRateLimitConfig doc comment). */
   calendarRateLimits: CalendarRateLimitConfig;
   jyotish: JyotishConfig;
+  creatorGames: CreatorGamesConfig;
 
   /** Coin Wallet: GET /skrimchat-coins/balance, GET /skrimchat-coins/transactions route rate limits (see CoinsRateLimitConfig doc comment). */
   coinsRateLimits: CoinsRateLimitConfig;
@@ -2930,6 +2970,24 @@ export const config: AppConfig = {
   calendarRateLimits: {
     read: rateLimitRuleFromEnv("RATE_LIMIT_CALENDAR_READ", 30, 60 * 1000),
     write: rateLimitRuleFromEnv("RATE_LIMIT_CALENDAR_WRITE", 20, 60 * 1000),
+  },
+
+  // Creator rounds 4–8 (see CreatorGamesConfig).
+  creatorGames: {
+    storage: creatorGamesStorageFromEnv(process.env.CREATOR_GAMES_STORAGE, !!(process.env.S3_BUCKET_NAME && process.env.S3_REGION)),
+    s3Bucket: process.env.CREATOR_GAMES_S3_BUCKET || process.env.S3_BUCKET_NAME || undefined,
+    localDir: process.env.CREATOR_GAMES_LOCAL_DIR || "/tmp/skrim-creator-games",
+    playBaseUrl: process.env.CREATOR_GAMES_PLAY_BASE_URL ? process.env.CREATOR_GAMES_PLAY_BASE_URL.replace(/\/+$/, "") : undefined,
+    maxZipBytes: parsePositiveInt(process.env.CREATOR_GAMES_MAX_ZIP_BYTES, 25 * 1024 * 1024),
+    maxUnzippedBytes: parsePositiveInt(process.env.CREATOR_GAMES_MAX_UNZIPPED_BYTES, 60 * 1024 * 1024),
+    maxFiles: parsePositiveInt(process.env.CREATOR_GAMES_MAX_FILES, 500),
+    maxGamesPerUser: parsePositiveInt(process.env.CREATOR_GAMES_MAX_PER_USER, 20),
+    reviewerUserIds: csv(process.env.CREATOR_GAMES_REVIEWER_USER_IDS),
+    hideAfterReports: parsePositiveInt(process.env.CREATOR_GAMES_HIDE_AFTER_REPORTS, 3),
+    readRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_READ", 120, 60 * 1000),
+    writeRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_WRITE", 30, 60 * 1000),
+    uploadRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_UPLOAD", 10, 60 * 60 * 1000),
+    playRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_PLAY", 120, 60 * 1000),
   },
 
   // Jyotish Mitra round 1 (see JyotishConfig).
