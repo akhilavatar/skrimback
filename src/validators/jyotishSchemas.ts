@@ -176,6 +176,15 @@ export const dayScoreQuerySchema = z
 
 export const monthScoresQuerySchema = panchangMonthQuerySchema;
 
+/** Round 43: the personal horoscope for one saved person, at their chosen place. */
+export const personalHoroscopeQuerySchema = z
+  .object({ period: z.enum(["day", "week", "month", "year"]).default("day"), date: dateSchema, ...placeQuery })
+  .refine((q) => wallClockMs(q.date, "12:00") !== null, { message: "That date doesn't exist", path: ["date"] })
+  .refine((q) => {
+    const y = Number(q.date.slice(0, 4));
+    return y >= 1900 && y <= 2100;
+  }, { message: "Choose a date between 1900 and 2100", path: ["date"] });
+
 export const settingsBodySchema = z.object({
   dailyPush: z.boolean(),
   profileId: z.string().regex(UUID_RE, "Invalid profile").nullable(),

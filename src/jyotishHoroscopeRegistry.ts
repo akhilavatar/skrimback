@@ -8,6 +8,10 @@
 //       the person's day score with what it is made of.
 //   GET /jyotish/profiles/:id/month-scores?year=&month=&lat=&lon=&tz=
 //       a score for every day of a month (good and bad days).
+//   GET /jyotish/profiles/:id/personal-horoscope?period=&date=&lat=&lon=&tz=
+//       round 43: today, this week, this month or this year for one person,
+//       from their own Moon and Lagna, Ashtakavarga, Dasha, Sade Sati and
+//       gender (partner significator), with timings at the place given.
 //   GET /jyotish/settings, PUT /jyotish/settings
 //       the daily horoscope notification: on or off, whose, what time.
 // -----------------------------------------------------------------------------
@@ -18,7 +22,8 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { dayScoreQuerySchema, horoscopeQuerySchema, monthScoresQuerySchema, profileIdParamSchema, settingsBodySchema } from "./validators/jyotishSchemas.js";
+import { dayScoreQuerySchema, horoscopeQuerySchema, monthScoresQuerySchema, personalHoroscopeQuerySchema, profileIdParamSchema, settingsBodySchema } from "./validators/jyotishSchemas.js";
+import { personalHoroscope } from "./services/jyotish/personalHoroscope.js";
 import { dayScore, monthScores, rashifal } from "./services/jyotish/horoscope.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
 import { getSettings, saveSettings } from "./services/jyotish/settingsService.js";
@@ -89,6 +94,32 @@ jyotishHoroscopeRouter.get("/jyotish/profiles/:id/month-scores", requireJwtAuth,
     }
     const days = monthScores(chart, q.data.year, q.data.month, { latitude: q.data.lat, longitude: q.data.lon, timeZone: q.data.tz }, config.jyotish.defaultNodeType);
     res.json({ success: true, days });
+  })().catch(next);
+});
+
+jyotishHoroscopeRouter.get("/jyotish/profiles/:id/personal-horoscope", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const id = profileIdParamSchema.safeParse(req.params);
+  const q = personalHoroscopeQuerySchema.safeParse(req.query);
+  if (!id.success || !q.success) {
+    sendValidationError(res, (!q.success && q.error.issues[0]?.message) || "Invalid request");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    // A week or month scores every day, so it shares the calendar's limit.
+    const ok = q.data.period === "day" || q.data.period === "year"
+      ? await limiter.consume(userId, config.jyotish.horoscopeRateLimit)
+      : await heavyLimiter.consume(userId, config.jyotish.calendarRateLimit);
+    if (!ok) return tooMany(res);
+    const profile = await getProfile(userId, id.data.id);
+    if (!profile) return notFound(res);
+    const chart = chartForProfile(profile, config.jyotish.defaultNodeType);
+    const h = chart && personalHoroscope(chart, q.data.period, q.data.date, { latitude: q.data.lat, longitude: q.data.lon, timeZone: q.data.tz }, config.jyotish.defaultNodeType, profile.gender ?? null);
+    if (!h) {
+      sendValidationError(res, "Couldn't work out that period here.");
+      return;
+    }
+    res.set("Cache-Control", "private, max-age=900").json({ success: true, timeAccuracy: profile.timeAccuracy, horoscope: h });
   })().catch(next);
 });
 
