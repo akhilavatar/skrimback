@@ -160,4 +160,5 @@ R = {
 }
 
 from lang_kn_r46_lines import LINES, NUM, NUMTHEME, PRASHNA, prashna, prashna_title
-R.update({"LINES": LINES, "num": NUM, "NUMTHEME": NUMTHEME, "PRASHNA": PRASHNA, "prashna": prashna, "prashna_title": prashna_title})
+from lang_kn_r47 import LINES as LINES47
+R.update({"LINES": LINES + LINES47, "num": NUM, "NUMTHEME": NUMTHEME, "PRASHNA": PRASHNA, "prashna": prashna, "prashna_title": prashna_title})

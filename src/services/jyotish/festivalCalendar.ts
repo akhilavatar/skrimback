@@ -465,7 +465,7 @@ type Moving = Exclude<GrahaId, "moon" | "rahu" | "ketu">;
 const MOVING: Moving[] = ["sun", "mars", "mercury", "jupiter", "venus", "saturn"];
 const RETRO: Array<Exclude<Moving, "sun">> = ["mars", "mercury", "jupiter", "venus", "saturn"];
 
-function planetEvents(year: number, zone: string, nodeType: NodeType): Pick<YearCalendar, "transits" | "stations" | "asta"> {
+export function planetEvents(year: number, zone: string, nodeType: NodeType): Pick<YearCalendar, "transits" | "stations" | "asta"> {
   const transits: YearCalendar["transits"] = [];
   for (const g of MOVING) {
     if (g === "sun") continue; // the Sun's sign changes are the Sankrantis
@@ -534,7 +534,7 @@ function planetEvents(year: number, zone: string, nodeType: NodeType): Pick<Year
 
 // ---- eclipses ----
 
-function eclipses(year: number, place: PanchangPlace): YearCalendar["eclipses"] {
+export function eclipses(year: number, place: PanchangPlace): YearCalendar["eclipses"] {
   const obs = new Astronomy.Observer(place.latitude, place.longitude, 0);
   const out: YearCalendar["eclipses"] = [];
   const from = new Date(Date.UTC(year, 0, 1));

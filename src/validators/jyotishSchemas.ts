@@ -185,6 +185,15 @@ export const personalHoroscopeQuerySchema = z
     return y >= 1900 && y <= 2100;
   }, { message: "Choose a date between 1900 and 2100", path: ["date"] });
 
+/** Round 47: twelve months from the month of `date`, at the person's chosen place. */
+export const yearAheadQuerySchema = z
+  .object({ date: dateSchema, ...placeQuery })
+  .refine((q) => wallClockMs(q.date, "12:00") !== null, { message: "That date doesn't exist", path: ["date"] })
+  .refine((q) => {
+    const y = Number(q.date.slice(0, 4));
+    return y >= 1900 && y <= 2099;
+  }, { message: "Choose a date between 1900 and 2099", path: ["date"] });
+
 export const settingsBodySchema = z.object({
   dailyPush: z.boolean(),
   profileId: z.string().regex(UUID_RE, "Invalid profile").nullable(),
