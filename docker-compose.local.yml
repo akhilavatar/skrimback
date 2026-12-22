@@ -45,6 +45,8 @@ x-backend-env: &backend-env
   # volume and served by this server at http://localhost:4000/creator-games-files/
   CREATOR_GAMES_STORAGE: local
   CREATOR_GAMES_LOCAL_DIR: /data/creator-games
+  # Creator round 6: the test login "Rajani" reviews creator games.
+  CREATOR_GAMES_REVIEWER_USER_IDS: local-rajani
   # Jyotish Mitra (local only): the test login "Rajani" can write and approve explanations.
   JYOTISH_EDITOR_USER_IDS: local-rajani
   JYOTISH_APPROVER_USER_IDS: local-rajani

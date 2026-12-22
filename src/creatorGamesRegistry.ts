@@ -17,6 +17,15 @@
 //                                             (live for everyone; any state for its owner)
 //   POST   /creator-games/plays/:playId/end   {score?} the score the game reported
 //                                             (only feeds that game's leaderboard; no coins)
+//   POST   /creator-games/:gameId/report      {reason, details?} once per person; hidden after N reports
+// Review (reviewers only — CREATOR_GAMES_REVIEWER_USER_IDS, else ADMIN_USER_IDS; 404 for others):
+//   GET    /creator-games/review/me           {isReviewer} (any account; the app uses it to show Review)
+//   GET    /creator-games/review/queue        versions waiting + reported games
+//   POST   /creator-games/review/versions/:versionId/approve  {note?}
+//   POST   /creator-games/review/versions/:versionId/reject   {note}
+//   POST   /creator-games/review/games/:gameId/hide           {note}
+//   POST   /creator-games/review/games/:gameId/unhide         (clears reports)
+//   GET    /creator-games/review/games/:gameId/reports        reasons only, never who
 // -----------------------------------------------------------------------------
 
 import express, { Router } from "express";
@@ -26,9 +35,13 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { logAudit, logWarn } from "./logger.js";
 import { config } from "./config.js";
-import { createGameSchema, updateGameSchema, gameIdParamSchema, playIdParamSchema, endPlaySchema } from "./validators/creatorGamesSchemas.js";
+import {
+  createGameSchema, updateGameSchema, gameIdParamSchema, playIdParamSchema, endPlaySchema,
+  versionIdParamSchema, approveSchema, rejectSchema, hideSchema, reportGameSchema,
+} from "./validators/creatorGamesSchemas.js";
 import {
   createGame, updateGame, deleteGame, listMyGames, getGameForViewer, uploadVersion, startPlay, endPlay, type GameOutcome,
+  isGameReviewer, listReviewQueue, approveVersion, rejectVersion, hideGame, unhideGame, listGameReports, reportGame,
 } from "./services/creatorGames/creatorGamesService.js";
 
 const creatorGamesRouter = Router();
@@ -168,6 +181,117 @@ creatorGamesRouter.post("/creator-games/plays/:playId/end", requireJwtAuth, (req
     if (!(await playLimiter.consume(userId, config.creatorGames.playRateLimit))) { limited(res, userId, "play_end"); return; }
     const out = await endPlay(userId, p.data.playId, body.data.score ?? null);
     sendOutcome(res, out, (end) => res.status(200).json({ success: true, ...end }));
+  })().catch(next);
+});
+
+// ---- Creator round 6: reports ------------------------------------------------
+
+creatorGamesRouter.post("/creator-games/:gameId/report", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = gameIdParamSchema.safeParse(req.params);
+  if (!p.success) { res.status(404).json({ success: false, error: "Game not found." }); return; }
+  const body = reportGameSchema.safeParse(req.body);
+  if (!body.success) { sendValidationError(res, "Choose a reason."); return; }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.creatorGames.writeRateLimit))) { limited(res, userId, "report"); return; }
+    const out = await reportGame(userId, p.data.gameId, body.data.reason, body.data.details ?? null);
+    if (out.outcome === "not_found") { res.status(404).json({ success: false, error: "Game not found." }); return; }
+    if (out.outcome === "own_game") { res.status(400).json({ success: false, error: "You can't report your own game." }); return; }
+    if (out.outcome === "already_reported") { res.status(409).json({ success: false, code: "ALREADY_REPORTED", error: "You've already reported this game." }); return; }
+    logAudit("creator_game_reported", { actorUserId: userId, gameId: p.data.gameId, reason: body.data.reason, hidden: out.hidden }, true);
+    res.status(201).json({ success: true });
+  })().catch(next);
+});
+
+// ---- Creator round 6: review (reviewers only) --------------------------------
+
+function reviewerOnly(req: Request, res: Response): string | null {
+  const userId = req.authUser!.userId;
+  if (!isGameReviewer(userId)) { res.status(404).json({ success: false, error: "Not found." }); return null; }
+  return userId;
+}
+
+creatorGamesRouter.get("/creator-games/review/me", requireJwtAuth, (req: Request, res: Response) => {
+  res.status(200).json({ success: true, isReviewer: isGameReviewer(req.authUser!.userId) });
+});
+
+creatorGamesRouter.get("/creator-games/review/queue", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = reviewerOnly(req, res); if (!userId) return;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.creatorGames.readRateLimit))) { limited(res, userId, "review_queue"); return; }
+    res.status(200).json({ success: true, ...(await listReviewQueue(userId)) });
+  })().catch(next);
+});
+
+creatorGamesRouter.post("/creator-games/review/versions/:versionId/approve", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = reviewerOnly(req, res); if (!userId) return;
+  const p = versionIdParamSchema.safeParse(req.params);
+  if (!p.success) { res.status(404).json({ success: false, error: "Not found." }); return; }
+  const body = approveSchema.safeParse(req.body ?? {});
+  if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid note"); return; }
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.creatorGames.writeRateLimit))) { limited(res, userId, "approve"); return; }
+    const out = await approveVersion(userId, p.data.versionId, body.data.note ?? null);
+    sendOutcome(res, out, (game) => {
+      logAudit("creator_game_version_approved", { actorUserId: userId, gameId: game.gameId, versionId: p.data.versionId }, true);
+      res.status(200).json({ success: true, game });
+    });
+  })().catch(next);
+});
+
+creatorGamesRouter.post("/creator-games/review/versions/:versionId/reject", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = reviewerOnly(req, res); if (!userId) return;
+  const p = versionIdParamSchema.safeParse(req.params);
+  if (!p.success) { res.status(404).json({ success: false, error: "Not found." }); return; }
+  const body = rejectSchema.safeParse(req.body ?? {});
+  if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Say what to fix"); return; }
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.creatorGames.writeRateLimit))) { limited(res, userId, "reject"); return; }
+    const out = await rejectVersion(userId, p.data.versionId, body.data.note);
+    sendOutcome(res, out, (game) => {
+      logAudit("creator_game_version_rejected", { actorUserId: userId, gameId: game.gameId, versionId: p.data.versionId }, true);
+      res.status(200).json({ success: true, game });
+    });
+  })().catch(next);
+});
+
+creatorGamesRouter.post("/creator-games/review/games/:gameId/hide", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = reviewerOnly(req, res); if (!userId) return;
+  const p = gameIdParamSchema.safeParse(req.params);
+  if (!p.success) { res.status(404).json({ success: false, error: "Not found." }); return; }
+  const body = hideSchema.safeParse(req.body ?? {});
+  if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Say why"); return; }
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.creatorGames.writeRateLimit))) { limited(res, userId, "hide"); return; }
+    const out = await hideGame(userId, p.data.gameId, body.data.note);
+    sendOutcome(res, out, (game) => {
+      logAudit("creator_game_hidden", { actorUserId: userId, gameId: game.gameId }, true);
+      res.status(200).json({ success: true, game });
+    });
+  })().catch(next);
+});
+
+creatorGamesRouter.post("/creator-games/review/games/:gameId/unhide", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = reviewerOnly(req, res); if (!userId) return;
+  const p = gameIdParamSchema.safeParse(req.params);
+  if (!p.success) { res.status(404).json({ success: false, error: "Not found." }); return; }
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.creatorGames.writeRateLimit))) { limited(res, userId, "unhide"); return; }
+    const out = await unhideGame(userId, p.data.gameId);
+    sendOutcome(res, out, (game) => {
+      logAudit("creator_game_unhidden", { actorUserId: userId, gameId: game.gameId }, true);
+      res.status(200).json({ success: true, game });
+    });
+  })().catch(next);
+});
+
+creatorGamesRouter.get("/creator-games/review/games/:gameId/reports", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = reviewerOnly(req, res); if (!userId) return;
+  const p = gameIdParamSchema.safeParse(req.params);
+  if (!p.success) { res.status(404).json({ success: false, error: "Not found." }); return; }
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.creatorGames.readRateLimit))) { limited(res, userId, "reports"); return; }
+    res.status(200).json({ success: true, reports: await listGameReports(p.data.gameId) });
   })().catch(next);
 });
 
