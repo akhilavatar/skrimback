@@ -4,6 +4,8 @@
 // For everyone signed in:
 //   GET  /jyotish/texts?lang=te&keys=a,b | &prefix=glossary.
 //        approved explanations (falls back to approved English)
+//   GET  /jyotish/learn              round 49: every Learn page with its facts table
+//                                    (texts come from /jyotish/texts?prefix=learn.)
 //   GET  /jyotish/languages          languages offered to users (round 16: with
 //                                    coverage; editors see all 50 with ?all=1)
 //
@@ -37,6 +39,7 @@ import { catalogEntry } from "./services/jyotish/textCatalog.js";
 import { RTL_LANGUAGES } from "./services/jyotish/languages.js";
 import { approveAll, exportCsv, forgetCoverage, importRows, languageList } from "./services/jyotish/languageService.js";
 import "./services/jyotish/uiStrings.js";
+import { learnGroups } from "./services/jyotish/learnTopics.js";
 import { loadStarter, starterSummary } from "./services/jyotish/starterService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-jyotish-texts");
@@ -67,6 +70,14 @@ jyotishTextsRouter.get("/jyotish/texts", requireJwtAuth, (req: Request, res: Res
     const all = Array.from(new Set([...keys, ...(prefix ? catalogKeysWithPrefix(prefix) : [])])).slice(0, 400);
     const texts = await getPublishedTexts(all, lang);
     res.set("Cache-Control", "private, max-age=300").json({ success: true, lang, rtl: RTL_LANGUAGES.has(lang), texts });
+  })().catch(next);
+});
+
+jyotishTextsRouter.get("/jyotish/learn", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.jyotish.textsReadRateLimit))) return tooMany(res);
+    res.set("Cache-Control", "private, max-age=3600").json({ success: true, groups: learnGroups() });
   })().catch(next);
 });
 
