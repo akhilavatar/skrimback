@@ -267,3 +267,9 @@ t("yearahead.tip.venus", "This month's sub-period is run by Venus. Support it by
 t("yearahead.tip.saturn", "This month's sub-period is run by Saturn. Support it with steady, honest work, helping elders and workers, and patience with delays.", None, title="This month: support Saturn")
 t("yearahead.tip.rahu", "This month's sub-period is run by Rahu. Support it by avoiding shortcuts and gossip, keeping your space tidy and finishing what you start.", None, title="This month: support Rahu")
 t("yearahead.tip.ketu", "This month's sub-period is run by Ketu. Support it with quiet time, prayer or meditation, feeding a dog and letting go of what no longer helps you.", None, title="This month: support Ketu")
+
+# ---- round 48: what time each part of the full report covers ----
+for _k, _w in [("ui.span.whole_life", "Whole life"), ("ui.span.age_100", "Age 0 to 100"), ("ui.span.next_12", "Next 12 months"), ("ui.span.year", "Birthday to birthday"), ("ui.span.today", "Today"), ("ui.span.today_year", "Today and this year"), ("ui.report.prepared_on", "Prepared on")]:
+    t(_k, _w, title=_w)
+t("report.timespan", "Most of this report reads your birth chart for your whole life. A few parts cover a set time: the 100-year outline and Saturn's spells (age 0 to 100), your year chart (birthday to birthday), the next 12 months month by month, and today's sky. Each part's heading carries a small label that says which.", None, title="What time each part covers")
+t("report.areas_lifetime", "What your birth chart shows for this area over your whole life. For this year, see \"This year, month by month\".", None, title="Whole-life reading")
