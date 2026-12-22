@@ -6,6 +6,8 @@
 // a reviewer approves a version (round 6).
 //
 //   POST   /creator-games                     make a game {title, description?, category?, orientation?, coverUrl?}
+//   GET    /creator-games                     live games for Discover ?sort=popular|new&category=&q=&limit=&offset=
+//                                             (round 7; never games from someone blocked either way)
 //   GET    /creator-games/mine                your games, with every version
 //   GET    /creator-games/:gameId             a game (owner: any state; others: live only, else 404)
 //   PATCH  /creator-games/:gameId             edit details (owner)
@@ -17,6 +19,8 @@
 //                                             (live for everyone; any state for its owner)
 //   POST   /creator-games/plays/:playId/end   {score?} the score the game reported
 //                                             (only feeds that game's leaderboard; no coins)
+//   POST   /creator-games/:gameId/like        like (round 7); DELETE the same path to unlike
+//   GET    /creator-games/:gameId/leaderboard top scores as the game reported them (round 7)
 //   POST   /creator-games/:gameId/report      {reason, details?} once per person; hidden after N reports
 // Review (reviewers only — CREATOR_GAMES_REVIEWER_USER_IDS, else ADMIN_USER_IDS; 404 for others):
 //   GET    /creator-games/review/me           {isReviewer} (any account; the app uses it to show Review)
@@ -37,11 +41,12 @@ import { logAudit, logWarn } from "./logger.js";
 import { config } from "./config.js";
 import {
   createGameSchema, updateGameSchema, gameIdParamSchema, playIdParamSchema, endPlaySchema,
-  versionIdParamSchema, approveSchema, rejectSchema, hideSchema, reportGameSchema,
+  versionIdParamSchema, approveSchema, rejectSchema, hideSchema, reportGameSchema, listGamesQuerySchema,
 } from "./validators/creatorGamesSchemas.js";
 import {
-  createGame, updateGame, deleteGame, listMyGames, getGameForViewer, uploadVersion, startPlay, endPlay, type GameOutcome,
+  createGame, updateGame, deleteGame, listMyGames, uploadVersion, startPlay, endPlay, type GameOutcome,
   isGameReviewer, listReviewQueue, approveVersion, rejectVersion, hideGame, unhideGame, listGameReports, reportGame,
+  listLiveGames, getGamePage, setGameLike, getGameLeaderboard,
 } from "./services/creatorGames/creatorGamesService.js";
 
 const creatorGamesRouter = Router();
@@ -90,7 +95,8 @@ creatorGamesRouter.get("/creator-games/:gameId", requireJwtAuth, (req: Request, 
   const userId = req.authUser!.userId;
   (async () => {
     if (!(await readLimiter.consume(userId, config.creatorGames.readRateLimit))) { limited(res, userId, "get"); return; }
-    const game = await getGameForViewer(userId, p.data.gameId);
+    // Round 7: with who made it and your like; blocked either way → not found.
+    const game = await getGamePage(userId, p.data.gameId);
     if (!game) { res.status(404).json({ success: false, error: "Game not found." }); return; }
     res.status(200).json({ success: true, game });
   })().catch(next);
@@ -292,6 +298,44 @@ creatorGamesRouter.get("/creator-games/review/games/:gameId/reports", requireJwt
   (async () => {
     if (!(await readLimiter.consume(userId, config.creatorGames.readRateLimit))) { limited(res, userId, "reports"); return; }
     res.status(200).json({ success: true, reports: await listGameReports(p.data.gameId) });
+  })().catch(next);
+});
+
+// ---- Creator round 7: Discover, likes, leaderboards ---------------------------
+
+creatorGamesRouter.get("/creator-games", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const q = listGamesQuerySchema.safeParse(req.query);
+  if (!q.success) { sendValidationError(res, q.error.issues[0]?.message ?? "Invalid query"); return; }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.creatorGames.readRateLimit))) { limited(res, userId, "list"); return; }
+    res.status(200).json({ success: true, games: await listLiveGames(userId, { ...q.data, q: q.data.q || undefined }) });
+  })().catch(next);
+});
+
+function likeRoute(liked: boolean) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const p = gameIdParamSchema.safeParse(req.params);
+    if (!p.success) { res.status(404).json({ success: false, error: "Game not found." }); return; }
+    const userId = req.authUser!.userId;
+    (async () => {
+      if (!(await writeLimiter.consume(userId, config.creatorGames.writeRateLimit))) { limited(res, userId, liked ? "like" : "unlike"); return; }
+      const out = await setGameLike(userId, p.data.gameId, liked);
+      sendOutcome(res, out, (v) => res.status(200).json({ success: true, ...v }));
+    })().catch(next);
+  };
+}
+creatorGamesRouter.post("/creator-games/:gameId/like", requireJwtAuth, likeRoute(true));
+creatorGamesRouter.delete("/creator-games/:gameId/like", requireJwtAuth, likeRoute(false));
+
+creatorGamesRouter.get("/creator-games/:gameId/leaderboard", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = gameIdParamSchema.safeParse(req.params);
+  if (!p.success) { res.status(404).json({ success: false, error: "Game not found." }); return; }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.creatorGames.readRateLimit))) { limited(res, userId, "leaderboard"); return; }
+    const out = await getGameLeaderboard(userId, p.data.gameId, 20);
+    sendOutcome(res, out, (v) => res.status(200).json({ success: true, ...v }));
   })().catch(next);
 });
 

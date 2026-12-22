@@ -31,3 +31,12 @@ export const reportGameSchema = z.object({
   reason: z.enum(REPORT_REASONS),
   details: z.string().trim().max(500).nullable().optional(),
 });
+
+// Creator round 7: Discover list.
+export const listGamesQuerySchema = z.object({
+  sort: z.enum(["popular", "new"]).default("popular"),
+  category: z.enum(GAME_CATEGORIES).optional(),
+  q: z.string().trim().max(80).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  offset: z.coerce.number().int().min(0).max(5000).default(0),
+});

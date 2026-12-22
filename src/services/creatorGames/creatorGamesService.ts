@@ -508,3 +508,116 @@ export async function reportGame(userId: string, gameId: string, reason: ReportR
   if (hidden) await tellOwner(after, "hidden", after.review_note);
   return { outcome: "reported", hidden };
 }
+
+// -----------------------------------------------------------------------------
+// Creator round 7: creator games in Discover — the list, who made each
+// game, likes, and each game's own leaderboard. Only live games show, and
+// never games from someone you've blocked (or who blocked you).
+// -----------------------------------------------------------------------------
+
+export interface CreatorInfo { username: string | null; displayName: string | null; avatarUrl: string | null }
+export interface DiscoverGame extends ClientGame { creator: CreatorInfo; likedByMe: boolean }
+
+const NOT_BLOCKED_SQL = `NOT EXISTS (
+  SELECT 1 FROM blocked_users b
+   WHERE (b.blocker_id = $1 AND b.blocked_id = g.owner_user_id) OR (b.blocker_id = g.owner_user_id AND b.blocked_id = $1))`;
+
+type ListRow = GameRow & { username: string | null; display_name: string | null; avatar_url: string | null; liked: boolean; v_prefix: string | null; v_entry: string | null };
+
+function toDiscoverGame(r: ListRow, viewerUserId: string): DiscoverGame {
+  const live = r.v_prefix ? ({ storage_prefix: r.v_prefix, entry_file: r.v_entry ?? "index.html" } as VersionRow) : null;
+  return {
+    ...toClientGame(r, viewerUserId, live),
+    creator: { username: r.username, displayName: r.display_name, avatarUrl: r.avatar_url },
+    likedByMe: r.liked === true,
+  };
+}
+
+export interface ListLiveGamesInput { sort: "popular" | "new"; category?: string; q?: string; limit: number; offset: number }
+
+export async function listLiveGames(viewerUserId: string, input: ListLiveGamesInput): Promise<DiscoverGame[]> {
+  const params: unknown[] = [viewerUserId];
+  const where = [`g.status = 'live'`, `g.live_version_id IS NOT NULL`, NOT_BLOCKED_SQL];
+  if (input.category) { params.push(input.category); where.push(`g.category = $${params.length}`); }
+  if (input.q) { params.push(`%${input.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`); where.push(`(g.title ILIKE $${params.length} OR g.description ILIKE $${params.length})`); }
+  params.push(input.limit, input.offset);
+  const order = input.sort === "new" ? "g.published_at DESC NULLS LAST" : "(g.likes_count * 5 + g.plays_count) DESC, g.published_at DESC NULLS LAST";
+  const r = await pool.query<ListRow>(
+    `SELECT g.*, u.username, u.display_name, u.avatar_url, v.storage_prefix AS v_prefix, v.entry_file AS v_entry,
+            EXISTS (SELECT 1 FROM creator_game_likes l WHERE l.game_id = g.game_id AND l.user_id = $1) AS liked
+       FROM creator_games g
+       JOIN creator_game_versions v ON v.version_id = g.live_version_id
+       LEFT JOIN users u ON u.user_id = g.owner_user_id
+      WHERE ${where.join(" AND ")}
+      ORDER BY ${order}
+      LIMIT $${params.length - 1} OFFSET $${params.length}`,
+    params,
+  );
+  return r.rows.map((row) => toDiscoverGame(row, viewerUserId));
+}
+
+/** A game's page: like getGameForViewer, plus who made it and your like; blocked either way → not found. */
+export async function getGamePage(viewerUserId: string, gameId: string): Promise<DiscoverGame | null> {
+  const base = await getGameForViewer(viewerUserId, gameId);
+  if (!base) return null;
+  const r = await pool.query<{ username: string | null; display_name: string | null; avatar_url: string | null; liked: boolean; blocked: boolean }>(
+    `SELECT u.username, u.display_name, u.avatar_url,
+            EXISTS (SELECT 1 FROM creator_game_likes l WHERE l.game_id = $2 AND l.user_id = $1) AS liked,
+            EXISTS (SELECT 1 FROM blocked_users b WHERE (b.blocker_id = $1 AND b.blocked_id = $3) OR (b.blocker_id = $3 AND b.blocked_id = $1)) AS blocked
+       FROM (SELECT 1) one LEFT JOIN users u ON u.user_id = $3`,
+    [viewerUserId, gameId, base.ownerUserId],
+  );
+  const row = r.rows[0];
+  if (!base.isOwner && row?.blocked) return null;
+  return {
+    ...base,
+    creator: { username: row?.username ?? null, displayName: row?.display_name ?? null, avatarUrl: row?.avatar_url ?? null },
+    likedByMe: row?.liked === true,
+  };
+}
+
+export async function setGameLike(userId: string, gameId: string, liked: boolean): Promise<GameOutcome<{ likes: number; likedByMe: boolean }>> {
+  const g = await getGameRow(gameId);
+  if (!g || g.status !== "live") return { outcome: "not_found" };
+  if (liked) {
+    const ins = await pool.query(`INSERT INTO creator_game_likes (game_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING game_id`, [gameId, userId]);
+    if ((ins.rowCount ?? 0) > 0) await pool.query(`UPDATE creator_games SET likes_count = likes_count + 1 WHERE game_id = $1`, [gameId]);
+  } else {
+    const del = await pool.query(`DELETE FROM creator_game_likes WHERE game_id = $1 AND user_id = $2 RETURNING game_id`, [gameId, userId]);
+    if ((del.rowCount ?? 0) > 0) await pool.query(`UPDATE creator_games SET likes_count = GREATEST(0, likes_count - 1) WHERE game_id = $1`, [gameId]);
+  }
+  const after = await pool.query<{ likes_count: number }>(`SELECT likes_count FROM creator_games WHERE game_id = $1`, [gameId]);
+  return { outcome: "ok", value: { likes: after.rows[0]?.likes_count ?? 0, likedByMe: liked } };
+}
+
+export interface LeaderboardEntry { rank: number; username: string | null; displayName: string | null; avatarUrl: string | null; score: number; isMe: boolean }
+export interface GameLeaderboard { entries: LeaderboardEntry[]; me: { rank: number; score: number } | null }
+
+/** Top scores on a live game (as the game reported them — unverified, no coins). */
+export async function getGameLeaderboard(viewerUserId: string, gameId: string, limit: number): Promise<GameOutcome<GameLeaderboard>> {
+  const g = await getGameRow(gameId);
+  if (!g || (g.status !== "live" && g.owner_user_id !== viewerUserId)) return { outcome: "not_found" };
+  const top = await pool.query<{ user_id: string; best_score: number; username: string | null; display_name: string | null; avatar_url: string | null; rank: string }>(
+    `SELECT s.user_id, s.best_score, u.username, u.display_name, u.avatar_url,
+            RANK() OVER (ORDER BY s.best_score DESC) AS rank
+       FROM creator_game_scores s LEFT JOIN users u ON u.user_id = s.user_id
+      WHERE s.game_id = $1
+      ORDER BY s.best_score DESC, s.updated_at ASC
+      LIMIT $2`,
+    [gameId, limit],
+  );
+  const mine = await pool.query<{ best_score: number; rank: string }>(
+    `SELECT best_score, (SELECT count(*) + 1 FROM creator_game_scores o WHERE o.game_id = $1 AND o.best_score > s.best_score) AS rank
+       FROM creator_game_scores s WHERE s.game_id = $1 AND s.user_id = $2`,
+    [gameId, viewerUserId],
+  );
+  return {
+    outcome: "ok",
+    value: {
+      entries: top.rows.map((r) => ({
+        rank: Number(r.rank), username: r.username, displayName: r.display_name, avatarUrl: r.avatar_url, score: r.best_score, isMe: r.user_id === viewerUserId,
+      })),
+      me: mine.rows[0] ? { rank: Number(mine.rows[0].rank), score: mine.rows[0].best_score } : null,
+    },
+  };
+}
