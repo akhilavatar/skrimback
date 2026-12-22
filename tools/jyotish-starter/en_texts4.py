@@ -159,3 +159,7 @@ _TONES2 = {"kalachakra.gati.mandooka": "challenging", "kalachakra.gati.markati":
 for _k, _tone in _TONES2.items():
     _title, _simple, _detail = T[_k][:3]
     T[_k] = (_title, _simple, _detail, _tone)
+
+# ---- round 40: app words ----
+for _k, _w in [("ui.common.gender", "Gender"), ("ui.gender.male", "Male"), ("ui.gender.female", "Female"), ("ui.gender.other", "Other"), ("ui.common.reading_language", "Language for readings")]:
+    t(_k, _w, title=_w)

@@ -8,11 +8,14 @@ import { buildChart, type BirthChart, type TimeAccuracy } from "./chartService.j
 import type { NodeType } from "./astro.js";
 
 export type Relation = "self" | "family" | "friend" | "child" | "other";
+/** Round 40: optional; older profiles have none. */
+export type Gender = "male" | "female" | "other";
 
 export interface BirthProfile {
   id: string;
   name: string;
   relation: Relation;
+  gender: Gender | null;
   date: string;
   time: string | null;
   timeAccuracy: TimeAccuracy;
@@ -30,6 +33,7 @@ interface Row {
   id: string;
   name: string;
   relation: Relation;
+  gender: Gender | null;
   birth_date: string;
   birth_time: string | null;
   time_accuracy: TimeAccuracy;
@@ -43,7 +47,7 @@ interface Row {
   updated_at: Date;
 }
 
-const COLS = `id, name, relation, to_char(birth_date, 'YYYY-MM-DD') AS birth_date, birth_time, time_accuracy, time_window_minutes,
+const COLS = `id, name, relation, gender, to_char(birth_date, 'YYYY-MM-DD') AS birth_date, birth_time, time_accuracy, time_window_minutes,
   latitude, longitude, place_label, time_zone, utc_offset_minutes, created_at, updated_at`;
 
 function toProfile(r: Row): BirthProfile {
@@ -51,6 +55,7 @@ function toProfile(r: Row): BirthProfile {
     id: r.id,
     name: r.name,
     relation: r.relation,
+    gender: r.gender ?? null,
     date: r.birth_date,
     time: r.birth_time,
     timeAccuracy: r.time_accuracy,
@@ -68,6 +73,7 @@ function toProfile(r: Row): BirthProfile {
 export interface ProfileInput {
   name: string;
   relation: Relation;
+  gender: Gender | null;
   date: string;
   time: string | null;
   timeAccuracy: TimeAccuracy;
@@ -104,10 +110,10 @@ export async function createProfile(ownerId: string, p: ProfileInput): Promise<C
   try {
     const { rows } = await pool.query<Row>(
       `INSERT INTO jyotish_profiles (owner_user_id, name, relation, birth_date, birth_time, time_accuracy, time_window_minutes,
-         latitude, longitude, place_label, time_zone, utc_offset_minutes, consent_confirmed_at)
-       VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, CASE WHEN $13::boolean THEN now() ELSE NULL END)
+         latitude, longitude, place_label, time_zone, utc_offset_minutes, consent_confirmed_at, gender)
+       VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, CASE WHEN $13::boolean THEN now() ELSE NULL END, $14)
        RETURNING ${COLS}`,
-      [ownerId, p.name, p.relation, p.date, p.time, p.timeAccuracy, p.timeWindowMinutes, p.latitude, p.longitude, p.placeLabel, p.timeZone, p.utcOffsetMinutes, p.consentConfirmed],
+      [ownerId, p.name, p.relation, p.date, p.time, p.timeAccuracy, p.timeWindowMinutes, p.latitude, p.longitude, p.placeLabel, p.timeZone, p.utcOffsetMinutes, p.consentConfirmed, p.gender],
     );
     return { ok: true, profile: toProfile(rows[0]) };
   } catch (e: any) {
@@ -120,12 +126,12 @@ export async function updateProfile(ownerId: string, id: string, p: ProfileInput
   try {
     const { rows } = await pool.query<Row>(
       `UPDATE jyotish_profiles SET name = $3, relation = $4, birth_date = $5::date, birth_time = $6, time_accuracy = $7,
-         time_window_minutes = $8, latitude = $9, longitude = $10, place_label = $11, time_zone = $12, utc_offset_minutes = $13,
+         time_window_minutes = $8, latitude = $9, longitude = $10, place_label = $11, time_zone = $12, utc_offset_minutes = $13, gender = COALESCE($15, gender),
          consent_confirmed_at = CASE WHEN $4 = 'self' THEN NULL WHEN $14::boolean THEN COALESCE(consent_confirmed_at, now()) ELSE consent_confirmed_at END,
          updated_at = now()
        WHERE owner_user_id = $1 AND id = $2
        RETURNING ${COLS}`,
-      [ownerId, id, p.name, p.relation, p.date, p.time, p.timeAccuracy, p.timeWindowMinutes, p.latitude, p.longitude, p.placeLabel, p.timeZone, p.utcOffsetMinutes, p.consentConfirmed],
+      [ownerId, id, p.name, p.relation, p.date, p.time, p.timeAccuracy, p.timeWindowMinutes, p.latitude, p.longitude, p.placeLabel, p.timeZone, p.utcOffsetMinutes, p.consentConfirmed, p.gender],
     );
     return rows[0] ? { ok: true, profile: toProfile(rows[0]) } : null;
   } catch (e: any) {
