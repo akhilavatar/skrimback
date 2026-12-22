@@ -339,7 +339,28 @@ export const babyNamesQuerySchema = z.object({
     .transform((s) => s.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 12)),
   gender: genderSchema.default("any"),
 });
-export const profileBabyNamesQuerySchema = z.object({ gender: genderSchema.default("any") });
+/** Round 44: the style of names to suggest; "any" shows every style. */
+const nameStyleSchema = z.enum(["sanskrit", "hindi", "telugu", "tamil", "kannada", "modern", "any"]);
+export const profileBabyNamesQuerySchema = z.object({ gender: genderSchema.default("any"), style: nameStyleSchema.default("any") });
+/**
+ * Round 44: names straight from a baby's birth details, with no saved profile.
+ * Sent as a POST body so the birth details never appear in a web address.
+ */
+export const babyFromBirthBodySchema = z
+  .object({
+    date: dateSchema,
+    time: timeSchema,
+    latitude: z.number().min(-89.9).max(89.9),
+    longitude: z.number().min(-180).max(180),
+    timeZone: z.string().trim().min(1).max(64).refine((tz) => isValidTimeZone(tz), "Unknown time zone"),
+    gender: z.enum(["male", "female", "other"]).nullable().optional(),
+    style: nameStyleSchema.default("any"),
+  })
+  .refine((b) => wallClockMs(b.date, b.time) !== null, { message: "That date or time doesn't exist", path: ["date"] })
+  .refine((b) => {
+    const y = Number(b.date.slice(0, 4));
+    return y >= MIN_BIRTH_YEAR && y <= MAX_BIRTH_YEAR;
+  }, { message: "Choose a year we can work out", path: ["date"] });
 export const babyNameBodySchema = z.object({
   name: z.string().trim().min(1).max(60),
   syllable: z.string().trim().min(1).max(8),
