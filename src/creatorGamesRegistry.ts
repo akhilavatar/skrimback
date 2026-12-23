@@ -142,7 +142,8 @@ creatorGamesRouter.post(
   requireJwtAuth,
   (req: Request, res: Response, next: NextFunction) => {
     const userId = req.authUser!.userId;
-    // Rate limit before reading up to 25 MB of body.
+    // Rate limit before reading up to 50 MB of body (the whole zip is held in
+    // memory while it is checked, which is why the limit is not higher).
     uploadLimiter.consume(userId, config.creatorGames.uploadRateLimit)
       .then((ok) => { if (ok) next(); else limited(res, userId, "upload"); })
       .catch(next);
