@@ -29,6 +29,7 @@ import { sendValidationError } from "./utils/httpResponse.js";
 import { pool } from "./db/pool.js";
 import { config } from "./config.js";
 import { logAudit } from "./logger.js";
+import { requireMoneyAge } from "./services/moneyAgeGate.js";
 import { extractS3KeyFromUrl } from "./services/s3Client.js";
 import { areBlockedEitherDirection, isPrivateAndLockedForViewer } from "./services/privacyService.js";
 
@@ -242,6 +243,8 @@ identityExtrasRouter.get("/creator/payout-method", requireJwtAuth, route("read",
 identityExtrasRouter.put("/creator/payout-method", requireJwtAuth, route("write", async (req, res, me) => {
   const p = payoutSchema.safeParse(req.body);
   if (!p.success) return sendValidationError(res, p.error.issues[0]?.message ?? "Invalid request body");
+  // Creator round 3: a payout UPI id needs an 18+ date of birth on file.
+  if (!(await requireMoneyAge(me, res))) return;
   const before = await pool.query<{ upi_id: string }>(`SELECT upi_id FROM creator_payout_methods WHERE user_id = $1`, [me]);
   const r = await pool.query(
     `INSERT INTO creator_payout_methods (user_id, upi_id) VALUES ($1, $2)

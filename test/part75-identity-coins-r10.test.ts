@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getTestServer, type TestServerHandle } from "./helpers/testServer.js";
 import { signAccessToken } from "./helpers/testAuth.js";
 import { pool } from "../src/db/pool.js";
+import { giveAdultDob } from "./helpers/adultDob.js";
 import { normalizeProfileLinkUrl } from "../src/validators/userProfileSchemas.js";
 import { maskUpiId } from "../src/identityExtrasRegistry.js";
 import { maybeCreditCoinPackPurchase, getBalance } from "../src/services/coinsService.js";
@@ -27,6 +28,7 @@ describe("Part 75 — identity and coins round 10", () => {
     for (const [who, name] of [[a, `${tag}a`], [b, `${tag}b`], [c, `${tag}c`]]) {
       expect((await http(who, "PATCH", "/users/me", { username: name, displayName: name })).status).toBe(200);
     }
+    await giveAdultDob(a, b, c);
   });
   afterAll(async () => {
     await pool.query("DELETE FROM blocked_users WHERE blocker_id LIKE 'p75%'").catch(() => {});

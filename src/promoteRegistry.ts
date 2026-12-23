@@ -58,6 +58,7 @@ import type { NextFunction, Request, Response } from "express";
 import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
+import { requireMoneyAge } from "./services/moneyAgeGate.js";
 import { logWarn, logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import {
@@ -188,7 +189,8 @@ promoteRouter.post("/ad-campaigns", requireJwtAuth, (req: Request, res: Response
 
     if (result.outcome === "not_eligible") {
       promoteRequestsTotal.inc({ action: "campaign_create", outcome: "not_eligible" });
-      res.status(403).json({ success: false, code: "NOT_ELIGIBLE", error: result.reason });
+      // Creator round 3: `reason` says which step is missing (NEEDS_POST / AGE_CHECK_NEEDED).
+      res.status(403).json({ success: false, code: "NOT_ELIGIBLE", reason: result.code ?? null, error: result.reason });
       return;
     }
     if (result.outcome === "content_not_found") {
@@ -252,6 +254,12 @@ promoteRouter.post("/ad-campaigns/:id/pay", requireJwtAuth, (req: Request, res: 
     if (!allowed) {
       logWarn("Ad campaign pay rate limited", { userId, campaignId });
       rateLimited(res, "campaign_pay");
+      return;
+    }
+
+    // Creator round 3: paying for an ad needs an 18+ date of birth on file.
+    if (!(await requireMoneyAge(userId, res))) {
+      promoteRequestsTotal.inc({ action: "campaign_pay", outcome: "age_check" });
       return;
     }
 

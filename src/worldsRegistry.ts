@@ -121,6 +121,7 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logInfo, logWarn, logAudit } from "./logger.js";
+import { requireMoneyAge } from "./services/moneyAgeGate.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import {
   worldIdParamSchema,
@@ -189,6 +190,12 @@ worldsRouter.post("/worlds", requireJwtAuth, (req: Request, res: Response, next:
     if (!allowed) {
       logWarn("World creation rate limited", { ownerUserId });
       rateLimited(res, "create");
+      return;
+    }
+
+    // Creator round 3: charging to join a World needs an 18+ date of birth.
+    if (parsed.data.isPaid && !(await requireMoneyAge(ownerUserId, res))) {
+      worldsRequestsTotal.inc({ action: "create", outcome: "age_check" });
       return;
     }
 

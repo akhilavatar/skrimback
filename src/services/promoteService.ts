@@ -53,6 +53,7 @@ import { debitCoinsTx, noteCoinsDebited, getBalance, InsufficientCoinsError } fr
 import type { CoinBalance } from "./coinsService.js";
 import type { EstimateReachInput, CreateCampaignInput } from "../validators/promoteSchemas.js";
 import { adImpressionsRecordedTotal } from "../metrics/definitions.js";
+import { checkMoneyAge } from "./moneyAgeGate.js";
 
 // -----------------------------------------------------------------------------
 // GET /promote/eligibility
@@ -78,6 +79,13 @@ import { adImpressionsRecordedTotal } from "../metrics/definitions.js";
 export interface EligibilityResult {
   eligible: boolean;
   reason?: string;
+  /**
+   * Creator round 3: why not, so the app can show the right next step.
+   * NEEDS_POST = publish one Pulse post/Spark/Vibe first (owner kept this
+   * rule); AGE_CHECK_NEEDED = ads are a money tool and need an 18+ date of
+   * birth on file (see moneyAgeGate.ts).
+   */
+  code?: "NEEDS_POST" | "AGE_CHECK_NEEDED";
 }
 
 export async function checkEligibility(userId: string): Promise<EligibilityResult> {
@@ -91,10 +99,13 @@ export async function checkEligibility(userId: string): Promise<EligibilityResul
      ) AS has_content`,
     [userId],
   );
-  const eligible = result.rows[0]?.has_content === true;
-  return eligible
-    ? { eligible: true }
-    : { eligible: false, reason: "Publish at least one Pulse post, Spark, or Vibe before creating an ad campaign." };
+  const hasContent = result.rows[0]?.has_content === true;
+  if (!hasContent) {
+    return { eligible: false, code: "NEEDS_POST", reason: "Everyone can promote. Publish one Pulse post, Spark or Vibe first, so your ad has something to show." };
+  }
+  const age = await checkMoneyAge(userId);
+  if (!age.ok) return { eligible: false, code: "AGE_CHECK_NEEDED", reason: age.error };
+  return { eligible: true };
 }
 
 // -----------------------------------------------------------------------------
@@ -320,7 +331,7 @@ function diffDaysIso(startIso: string, endIso: string): number {
 
 export type CreateCampaignOutcome =
   | { outcome: "success"; campaign: AdCampaign }
-  | { outcome: "not_eligible"; reason: string }
+  | { outcome: "not_eligible"; reason: string; code?: EligibilityResult["code"] }
   | { outcome: "content_not_found" }
   | { outcome: "content_not_owned" };
 
@@ -336,7 +347,7 @@ export type CreateCampaignOutcome =
 export async function createCampaign(userId: string, input: CreateCampaignInput): Promise<CreateCampaignOutcome> {
   const eligibility = await checkEligibility(userId);
   if (!eligibility.eligible) {
-    return { outcome: "not_eligible", reason: eligibility.reason ?? "Not eligible to create ad campaigns." };
+    return { outcome: "not_eligible", reason: eligibility.reason ?? "Not eligible to create ad campaigns.", code: eligibility.code };
   }
 
   if (input.contentType && input.contentId) {

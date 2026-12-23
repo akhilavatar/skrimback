@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getTestServer, type TestServerHandle } from "./helpers/testServer.js";
 import { signAccessToken } from "./helpers/testAuth.js";
 import { pool } from "../src/db/pool.js";
+import { giveAdultDob } from "./helpers/adultDob.js";
 import { coinPriceForPaise } from "../src/services/coinsService.js";
 
 describe("Part 19 — pay with coins", () => {
@@ -18,6 +19,7 @@ describe("Part 19 — pay with coins", () => {
 
   beforeAll(async () => {
     server = await getTestServer();
+    await giveAdultDob(owner);
     await pool.query(`INSERT INTO coin_balances (user_id, balance, total_earned, total_spent) VALUES ($1, 2000000, 2000000, 0) ON CONFLICT (user_id) DO UPDATE SET balance = 2000000`, [buyer]);
   });
   afterAll(async () => {
