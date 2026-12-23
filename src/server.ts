@@ -82,6 +82,7 @@ import { appErrorReportsRouter } from "./appErrorReportsRegistry.js";
 import { pulseExtrasRouter } from "./pulseExtrasRegistry.js";
 import { gameLevelsRouter } from "./gameLevelsRegistry.js";
 import { creatorGamesRouter } from "./creatorGamesRegistry.js";
+import { mountCreatorGameFiles } from "./creatorGameFilesServe.js";
 import { createAdminSystemRouter } from "./adminSystemRegistry.js";
 import { snlPartyRouter } from "./snlPartyRegistry.js";
 import { ludoPartyRouter } from "./ludoPartyRegistry.js";
@@ -4252,6 +4253,8 @@ app.use(pulseExtrasRouter);
 app.use(gameLevelsRouter);
 // Creator round 4: creator-made games (upload; review comes in round 6).
 app.use(creatorGamesRouter);
+// Creator round 5: serves locally stored game files (Docker on your computer only).
+mountCreatorGameFiles(app);
 // Round 11 (ADM-I05): read-only health card for listed admins (404 for everyone else).
 app.use(createAdminSystemRouter(() => (typeof wss === "undefined" ? null : wss.clients.size)));
 app.use(snlPartyRouter);

@@ -15,3 +15,9 @@ export const createGameSchema = z.object({
 export const updateGameSchema = createGameSchema.partial().refine((v) => Object.keys(v).length > 0, { message: "Nothing to update" });
 
 export const gameIdParamSchema = z.object({ gameId: z.string().uuid() });
+
+// Creator round 5: plays and scores.
+export const playIdParamSchema = z.object({ playId: z.string().uuid() });
+export const endPlaySchema = z.object({
+  score: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
+});
