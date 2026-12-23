@@ -30,6 +30,8 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   truthdare: { maxLevel: 10_000 },
   // Awaaz Uchhal: 10 worlds of 1,000 levels, one progress row per world.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`awaaz_w${i + 1}`, { maxLevel: 1_000 }])),
+  // Vanara Veer: 10 kingdoms of 1,000 levels, one progress row per kingdom.
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`vanara_k${i + 1}`, { maxLevel: 1_000 }])),
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
@@ -45,6 +47,20 @@ export function awaazWorldOf(level: number): { progressId: string; world: number
 /** Awaaz Uchhal world number of a progress id, or 0 when it isn't one. */
 function awaazWorldNumber(gameType: string): number {
   const m = /^awaaz_w(\d+)$/.exec(gameType);
+  return m ? Number(m[1]) : 0;
+}
+
+/** Vanara Veer: levels 1 to 10,000 in kingdoms of 1,000; a kingdom opens after level 100 of the one before. */
+export const VANARA_KINGDOM_SIZE = 1_000;
+export const VANARA_KINGDOMS = 10;
+export const VANARA_UNLOCK_AFTER = 100;
+/** Overall level (1 to 10,000) -> its kingdom's progress id and the level inside that kingdom. */
+export function vanaraKingdomOf(level: number): { progressId: string; kingdom: number; localLevel: number } {
+  const kingdom = Math.min(VANARA_KINGDOMS, Math.max(1, Math.ceil(level / VANARA_KINGDOM_SIZE)));
+  return { progressId: `vanara_k${kingdom}`, kingdom, localLevel: level - (kingdom - 1) * VANARA_KINGDOM_SIZE };
+}
+function vanaraKingdomNumber(gameType: string): number {
+  const m = /^vanara_k(\d+)$/.exec(gameType);
   return m ? Number(m[1]) : 0;
 }
 
@@ -77,6 +93,12 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (world > 1) {
     const before = await getProgress(userId, `awaaz_w${world - 1}`);
     if (before.highestLevel < AWAAZ_UNLOCK_AFTER) throw new LevelError(409, `Clear level ${AWAAZ_UNLOCK_AFTER} of the world before to open this one.`);
+  }
+  // Vanara Veer: kingdom 2 and later open only after level 100 of the kingdom before.
+  const kingdom = vanaraKingdomNumber(gameType);
+  if (kingdom > 1) {
+    const before = await getProgress(userId, `vanara_k${kingdom - 1}`);
+    if (before.highestLevel < VANARA_UNLOCK_AFTER) throw new LevelError(409, `Clear level ${VANARA_UNLOCK_AFTER} of the kingdom before to open this one.`);
   }
   const client = await pool.connect();
   try {

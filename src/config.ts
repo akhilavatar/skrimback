@@ -1093,6 +1093,8 @@ export interface GamesRewardConfig {
   levelRewardStep: number;
   /** Awaaz Uchhal (10,000 levels): the most coins its levels pay one player in one India day. Env GAMES_AWAAZ_DAILY_COIN_LIMIT, default 2,000. */
   awaazDailyCoinLimit: number;
+  /** Vanara Veer (10,000 levels): the most coins its levels pay one player in one India day. Env GAMES_VANARA_DAILY_COIN_LIMIT, default 2,000. */
+  vanaraDailyCoinLimit: number;
 }
 
 // -----------------------------------------------------------------------------
@@ -3175,6 +3177,7 @@ export const config: AppConfig = {
     levelRewardBase: parsePositiveInt(process.env.GAMES_LEVEL_REWARD_BASE, 20),
     levelRewardStep: parsePositiveInt(process.env.GAMES_LEVEL_REWARD_STEP, 2),
     awaazDailyCoinLimit: parsePositiveInt(process.env.GAMES_AWAAZ_DAILY_COIN_LIMIT, 2_000),
+    vanaraDailyCoinLimit: parsePositiveInt(process.env.GAMES_VANARA_DAILY_COIN_LIMIT, 2_000),
   },
   gamesSessionTtlSeconds: parsePositiveInt(process.env.GAMES_SESSION_TTL_SECONDS, 600),
   coinsClientEarn: {
