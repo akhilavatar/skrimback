@@ -1,0 +1,143 @@
+// -----------------------------------------------------------------------------
+// src/creatorGamesRegistry.ts
+//
+// Creator round 4: creator-made games. Every account is a creator, so any
+// signed-in account can make a game and upload it. Nothing is public until
+// a reviewer approves a version (round 6).
+//
+//   POST   /creator-games                     make a game {title, description?, category?, orientation?, coverUrl?}
+//   GET    /creator-games/mine                your games, with every version
+//   GET    /creator-games/:gameId             a game (owner: any state; others: live only, else 404)
+//   PATCH  /creator-games/:gameId             edit details (owner)
+//   DELETE /creator-games/:gameId             delete with all its files (owner)
+//   POST   /creator-games/:gameId/versions    upload a version: the zip as the raw body
+//                                             (Content-Type: application/zip), checked, stored,
+//                                             sent for review
+// -----------------------------------------------------------------------------
+
+import express, { Router } from "express";
+import type { NextFunction, Request, Response } from "express";
+import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
+import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
+import { sendValidationError } from "./utils/httpResponse.js";
+import { logAudit, logWarn } from "./logger.js";
+import { config } from "./config.js";
+import { createGameSchema, updateGameSchema, gameIdParamSchema } from "./validators/creatorGamesSchemas.js";
+import {
+  createGame, updateGame, deleteGame, listMyGames, getGameForViewer, uploadVersion, type GameOutcome,
+} from "./services/creatorGames/creatorGamesService.js";
+
+const creatorGamesRouter = Router();
+const readLimiter = new TokenBucketRateLimiter("http-creator-games-read");
+const writeLimiter = new TokenBucketRateLimiter("http-creator-games-write");
+const uploadLimiter = new TokenBucketRateLimiter("http-creator-games-upload");
+
+function limited(res: Response, userId: string, route: string) {
+  logWarn("Creator games rate limited", { userId, route });
+  res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+}
+
+function sendOutcome<T>(res: Response, out: GameOutcome<T>, ok: (value: T) => void) {
+  if (out.outcome === "not_found") { res.status(404).json({ success: false, error: "Game not found." }); return; }
+  if (out.outcome === "invalid") { sendValidationError(res, out.reason); return; }
+  if (out.outcome === "limit") { res.status(409).json({ success: false, code: "GAME_LIMIT", error: out.reason }); return; }
+  ok(out.value);
+}
+
+creatorGamesRouter.post("/creator-games", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const body = createGameSchema.safeParse(req.body);
+  if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid game"); return; }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.creatorGames.writeRateLimit))) { limited(res, userId, "create"); return; }
+    const out = await createGame(userId, body.data);
+    sendOutcome(res, out, (game) => {
+      logAudit("creator_game_created", { actorUserId: userId, gameId: game.gameId }, true);
+      res.status(201).json({ success: true, game });
+    });
+  })().catch(next);
+});
+
+creatorGamesRouter.get("/creator-games/mine", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.creatorGames.readRateLimit))) { limited(res, userId, "mine"); return; }
+    res.status(200).json({ success: true, games: await listMyGames(userId) });
+  })().catch(next);
+});
+
+creatorGamesRouter.get("/creator-games/:gameId", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = gameIdParamSchema.safeParse(req.params);
+  if (!p.success) { res.status(404).json({ success: false, error: "Game not found." }); return; }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.creatorGames.readRateLimit))) { limited(res, userId, "get"); return; }
+    const game = await getGameForViewer(userId, p.data.gameId);
+    if (!game) { res.status(404).json({ success: false, error: "Game not found." }); return; }
+    res.status(200).json({ success: true, game });
+  })().catch(next);
+});
+
+creatorGamesRouter.patch("/creator-games/:gameId", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = gameIdParamSchema.safeParse(req.params);
+  if (!p.success) { res.status(404).json({ success: false, error: "Game not found." }); return; }
+  const body = updateGameSchema.safeParse(req.body);
+  if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid game"); return; }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.creatorGames.writeRateLimit))) { limited(res, userId, "update"); return; }
+    const out = await updateGame(userId, p.data.gameId, body.data);
+    sendOutcome(res, out, (game) => {
+      logAudit("creator_game_updated", { actorUserId: userId, gameId: game.gameId }, true);
+      res.status(200).json({ success: true, game });
+    });
+  })().catch(next);
+});
+
+creatorGamesRouter.delete("/creator-games/:gameId", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = gameIdParamSchema.safeParse(req.params);
+  if (!p.success) { res.status(404).json({ success: false, error: "Game not found." }); return; }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.creatorGames.writeRateLimit))) { limited(res, userId, "delete"); return; }
+    const out = await deleteGame(userId, p.data.gameId);
+    sendOutcome(res, out, () => {
+      logAudit("creator_game_deleted", { actorUserId: userId, gameId: p.data.gameId }, true);
+      res.status(200).json({ success: true });
+    });
+  })().catch(next);
+});
+
+// The zip comes as the raw request body. The global JSON parser ignores
+// non-JSON bodies, so this route reads it itself, capped at the zip limit
+// (anything larger is refused with 413 before it is held in memory).
+const zipBody = express.raw({ type: ["application/zip", "application/x-zip-compressed", "application/octet-stream"], limit: config.creatorGames.maxZipBytes });
+
+creatorGamesRouter.post(
+  "/creator-games/:gameId/versions",
+  requireJwtAuth,
+  (req: Request, res: Response, next: NextFunction) => {
+    const userId = req.authUser!.userId;
+    // Rate limit before reading up to 25 MB of body.
+    uploadLimiter.consume(userId, config.creatorGames.uploadRateLimit)
+      .then((ok) => { if (ok) next(); else limited(res, userId, "upload"); })
+      .catch(next);
+  },
+  zipBody,
+  (req: Request, res: Response, next: NextFunction) => {
+    const p = gameIdParamSchema.safeParse(req.params);
+    if (!p.success) { res.status(404).json({ success: false, error: "Game not found." }); return; }
+    const userId = req.authUser!.userId;
+    const body: unknown = req.body;
+    if (!Buffer.isBuffer(body)) { sendValidationError(res, "Send the game as a zip file (Content-Type: application/zip)."); return; }
+    (async () => {
+      const out = await uploadVersion(userId, p.data.gameId, body);
+      sendOutcome(res, out, (version) => {
+        logAudit("creator_game_version_uploaded", { actorUserId: userId, gameId: p.data.gameId, versionId: version.versionId, files: version.fileCount, bytes: version.totalBytes }, true);
+        res.status(201).json({ success: true, version });
+      });
+    })().catch(next);
+  },
+);
+
+export { creatorGamesRouter };
