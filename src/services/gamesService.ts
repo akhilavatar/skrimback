@@ -349,11 +349,15 @@ const MAX_LEADERBOARD_LIMIT = 50;
  */
 export async function getLeaderboard(
   gameType: GameType,
-  options: { limit?: number; offset?: number } = {},
+  options: { limit?: number; offset?: number; window?: "daily" | "all" } = {},
   viewerUserId?: string,
 ): Promise<LeaderboardEntry[]> {
   const limit = Math.min(Math.max(options.limit ?? DEFAULT_LEADERBOARD_LIMIT, 1), MAX_LEADERBOARD_LIMIT);
   const offset = Math.max(options.offset ?? 0, 0);
+  // "daily" = since the latest 6 AM India time, when the Awaaz Uchhal daily run changes.
+  const since = options.window === "daily"
+    ? "AND created_at >= ((date_trunc('day', (now() AT TIME ZONE 'Asia/Kolkata') - interval '6 hours') + interval '6 hours') AT TIME ZONE 'Asia/Kolkata')"
+    : "";
 
   const result = await pool.query<LeaderboardDbRow>(
     `SELECT best.user_id, best.score, best.achieved_at,
@@ -361,7 +365,7 @@ export async function getLeaderboard(
      FROM (
        SELECT DISTINCT ON (user_id) user_id, score, created_at AS achieved_at
        FROM game_scores
-       WHERE game_type = $1
+       WHERE game_type = $1 ${since}
        ORDER BY user_id, score DESC, created_at DESC
      ) best
      LEFT JOIN users u ON u.user_id = best.user_id
