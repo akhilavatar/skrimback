@@ -29,13 +29,16 @@ export function gameFilesCsp(frameAncestors: string[]): string {
   const ancestors = frameAncestors.length > 0 ? frameAncestors.join(" ") : "*";
   return [
     "sandbox allow-scripts allow-pointer-lock",
-    "default-src 'self' https: data: blob:",
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https: blob:",
-    "style-src 'self' 'unsafe-inline' https:",
-    "img-src 'self' data: blob: https:",
-    "media-src 'self' data: blob: https:",
-    "font-src 'self' data: https:",
-    "connect-src 'self' https: data: blob:",
+    // Round 9: a game may only use files from its own zip (no loading from
+    // other sites), so the automatic check at upload sees everything the
+    // game can show.
+    "default-src 'self' data: blob:",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "media-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self' data: blob:",
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'none'",

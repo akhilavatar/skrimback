@@ -39,6 +39,8 @@ describe("Part 145 — creator games: player, plays and scores", () => {
     expect(r.status).toBe(200);
     expect(r.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
     expect(r.headers.get("content-security-policy")).toContain("frame-ancestors");
+    // Round 9: games may only use their own files.
+    expect(r.headers.get("content-security-policy")).not.toContain("https:");
     expect(r.headers.get("x-frame-options")).toBeNull();
     expect(r.headers.get("cross-origin-resource-policy")).toBe("cross-origin");
     expect(await r.text()).toContain("<p>hi</p>");

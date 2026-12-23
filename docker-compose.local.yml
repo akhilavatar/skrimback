@@ -47,6 +47,15 @@ x-backend-env: &backend-env
   CREATOR_GAMES_LOCAL_DIR: /data/creator-games
   # Creator round 6: the test login "Rajani" reviews creator games.
   CREATOR_GAMES_REVIEWER_USER_IDS: local-rajani
+  # Creator round 9 (local testing only): there's no AWS here, so the photo
+  # check runs in test mode — a picture named with "nsfw-test" counts as adult,
+  # "unsure-test" as unclear. Removal after reports uses small numbers so you
+  # can try it with the test logins: 2 counted reports remove a game (1 for
+  # sexual content), and new test accounts count. Real servers use 10 / 5 / 7 days.
+  CREATOR_GAMES_PHOTO_CHECK: test
+  CREATOR_GAMES_REMOVE_MIN_REPORTS: "2"
+  CREATOR_GAMES_REMOVE_SEXUAL_REPORTS: "1"
+  CREATOR_GAMES_REPORTER_MIN_ACCOUNT_DAYS: "0"
   # Jyotish Mitra (local only): the test login "Rajani" can write and approve explanations.
   JYOTISH_EDITOR_USER_IDS: local-rajani
   JYOTISH_APPROVER_USER_IDS: local-rajani

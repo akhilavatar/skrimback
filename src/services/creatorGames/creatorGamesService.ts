@@ -13,6 +13,7 @@ import { config } from "../../config.js";
 import { readZip, ZipRejectedError } from "./zipReader.js";
 import { contentTypeFor, deleteGameFiles, playUrlFor, putGameFile, versionPrefix } from "./gameFiles.js";
 import { createNotification } from "../notificationsService.js";
+import { autoCheckEnabled, checkGameVersion } from "./gameCheck.js";
 
 export const GAME_CATEGORIES = ["casual", "puzzle", "action", "arcade", "racing", "sports", "strategy", "word", "quiz", "adventure", "kids", "other"] as const;
 export type GameCategory = (typeof GAME_CATEGORIES)[number];
@@ -50,6 +51,9 @@ export interface VersionRow {
   review_note: string | null;
   reviewed_at: Date | null;
   created_at: Date;
+  /** Round 9: what the automatic check found (null when it was off). */
+  check_result?: "clean" | "unsure" | null;
+  check_note?: string | null;
 }
 
 export interface ClientVersion {
@@ -61,6 +65,9 @@ export interface ClientVersion {
   reviewNote: string | null;
   reviewedAt: string | null;
   createdAt: string;
+  /** Round 9: "clean" went live automatically; "unsure" waits for a reviewer, and checkNote says why. */
+  checkResult: "clean" | "unsure" | null;
+  checkNote: string | null;
   /** Owner (and reviewers) can open any version to test it. */
   playUrl: string;
 }
@@ -99,6 +106,8 @@ export function toClientVersion(v: VersionRow): ClientVersion {
     reviewNote: v.review_note,
     reviewedAt: v.reviewed_at ? new Date(v.reviewed_at).toISOString() : null,
     createdAt: new Date(v.created_at).toISOString(),
+    checkResult: v.check_result ?? null,
+    checkNote: v.check_note ?? null,
     playUrl: playUrlFor(v.storage_prefix, v.entry_file),
   };
 }
@@ -148,7 +157,28 @@ export async function getGameRow(gameId: string): Promise<GameRow | null> {
   return r.rows[0] ?? null;
 }
 
+// Round 9: a creator whose games were removed after reports several times
+// can't add games for a while.
+export async function uploadPauseUntil(ownerUserId: string): Promise<Date | null> {
+  const r = await pool.query<{ n: string; last: Date | null }>(
+    `SELECT count(*) AS n, max(removed_at) AS last FROM creator_game_removals WHERE owner_user_id = $1`,
+    [ownerUserId],
+  );
+  const n = Number(r.rows[0]?.n ?? 0);
+  const last = r.rows[0]?.last;
+  if (n < config.creatorGames.strikesForPause || !last) return null;
+  const until = new Date(new Date(last).getTime() + config.creatorGames.pauseDays * 24 * 60 * 60 * 1000);
+  return until.getTime() > Date.now() ? until : null;
+}
+
+function pauseReason(until: Date): string {
+  const day = until.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+  return `You can't add games until ${day}, because ${config.creatorGames.strikesForPause} or more of your games were removed after player reports.`;
+}
+
 export async function createGame(ownerUserId: string, input: CreateGameInput): Promise<GameOutcome<ClientGame>> {
+  const pausedUntil = await uploadPauseUntil(ownerUserId);
+  if (pausedUntil) return { outcome: "limit", reason: pauseReason(pausedUntil) };
   const count = await pool.query<{ n: string }>(`SELECT count(*) AS n FROM creator_games WHERE owner_user_id = $1`, [ownerUserId]);
   if (Number(count.rows[0].n) >= config.creatorGames.maxGamesPerUser) {
     return { outcome: "limit", reason: `You can have up to ${config.creatorGames.maxGamesPerUser} games. Delete one to make another.` };
@@ -206,10 +236,13 @@ export async function getGameForViewer(viewerUserId: string, gameId: string): Pr
 }
 
 /**
- * Upload a new version from a zip. Checks every file, stores them, and
- * sends the version for review. An older version still waiting for review
- * is replaced (and its files removed). A live game stays live on its
- * current version until the new one is approved.
+ * Upload a new version from a zip. Checks every file, then (round 9) runs
+ * the automatic check: a blocked version is refused and nothing is stored;
+ * a clean one goes live at once; anything the check can't judge waits for a
+ * reviewer. With CREATOR_GAMES_AUTO_CHECK=off every version waits for a
+ * reviewer. An older version still waiting for review is replaced (and its
+ * files removed). A live game stays live on its current version until the
+ * new one is approved.
  */
 export async function uploadVersion(ownerUserId: string, gameId: string, zip: Buffer): Promise<GameOutcome<ClientVersion>> {
   const g = await getGameRow(gameId);
@@ -232,6 +265,20 @@ export async function uploadVersion(ownerUserId: string, gameId: string, zip: Bu
   }
   const bad = files.find((f) => contentTypeFor(f.path) === null);
   if (bad) return { outcome: "invalid", reason: `This kind of file isn't allowed in a game: ${bad.path.slice(0, 80)}` };
+
+  const pausedUntil = await uploadPauseUntil(ownerUserId);
+  if (pausedUntil) return { outcome: "limit", reason: pauseReason(pausedUntil) };
+
+  // Round 9: the automatic check, before anything is stored.
+  let checkResult: "clean" | "unsure" | null = null;
+  let checkNote: string | null = null;
+  if (autoCheckEnabled()) {
+    const check = await checkGameVersion(g.title, g.description, files);
+    if (check.result === "blocked") return { outcome: "invalid", reason: check.note };
+    checkResult = check.result;
+    checkNote = check.note;
+  }
+  const goLive = checkResult === "clean";
 
   const versionId = randomUUID();
   const prefix = versionPrefix(gameId, versionId);
@@ -257,15 +304,29 @@ export async function uploadVersion(ownerUserId: string, gameId: string, zip: Bu
     replacedPrefixes = old.rows.map((r) => r.storage_prefix);
     const next = await client.query<{ n: number }>(`SELECT COALESCE(MAX(version_number), 0) + 1 AS n FROM creator_game_versions WHERE game_id = $1`, [gameId]);
     const ins = await client.query<VersionRow>(
-      `INSERT INTO creator_game_versions (version_id, game_id, version_number, storage_prefix, entry_file, file_count, total_bytes, status)
-       VALUES ($1, $2, $3, $4, 'index.html', $5, $6, 'in_review') RETURNING *`,
-      [versionId, gameId, next.rows[0].n, prefix, files.length, totalBytes],
+      `INSERT INTO creator_game_versions (version_id, game_id, version_number, storage_prefix, entry_file, file_count, total_bytes, status,
+          check_result, check_note, review_note, reviewed_by, reviewed_at)
+       VALUES ($1, $2, $3, $4, 'index.html', $5, $6, $7, $8, $9, $10, $11, CASE WHEN $7 = 'approved' THEN now() ELSE NULL END) RETURNING *`,
+      [versionId, gameId, next.rows[0].n, prefix, files.length, totalBytes, goLive ? "approved" : "in_review",
+        checkResult, checkNote, goLive ? "Checked automatically." : null, goLive ? "auto-check" : null],
     );
     version = ins.rows[0];
-    await client.query(
-      `UPDATE creator_games SET status = CASE WHEN status = 'live' THEN 'live' ELSE 'in_review' END, review_note = NULL, updated_at = now() WHERE game_id = $1`,
-      [gameId],
-    );
+    if (goLive) {
+      // A hidden game stays hidden: a reviewer took it down.
+      await client.query(
+        `UPDATE creator_games SET status = CASE WHEN status = 'hidden' THEN 'hidden' ELSE 'live' END,
+            live_version_id = CASE WHEN status = 'hidden' THEN live_version_id ELSE $2 END,
+            review_note = NULL, published_at = CASE WHEN status = 'hidden' THEN published_at ELSE COALESCE(published_at, now()) END,
+            updated_at = now()
+          WHERE game_id = $1`,
+        [gameId, versionId],
+      );
+    } else {
+      await client.query(
+        `UPDATE creator_games SET status = CASE WHEN status IN ('live','hidden') THEN status ELSE 'in_review' END, review_note = NULL, updated_at = now() WHERE game_id = $1`,
+        [gameId],
+      );
+    }
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
@@ -275,6 +336,10 @@ export async function uploadVersion(ownerUserId: string, gameId: string, zip: Bu
     client.release();
   }
   for (const p of replacedPrefixes) await deleteGameFiles(p);
+  if (goLive) {
+    const game = await getGameRow(gameId);
+    if (game && game.status === "live") await tellOwner(game, "approved", "Checked automatically.");
+  }
   return { outcome: "ok", value: toClientVersion(version) };
 }
 
@@ -344,10 +409,10 @@ export async function endPlay(userId: string, playId: string, score: number | nu
 // Creator round 6: review and reports.
 //
 // Reviewers are CREATOR_GAMES_REVIEWER_USER_IDS, or ADMIN_USER_IDS when that
-// is empty. A version goes public only when a reviewer approves it. Anyone
-// can report a live game (once each); after CREATOR_GAMES_HIDE_AFTER_REPORTS
-// reports it is hidden until a reviewer checks it. The owner is told about
-// every decision in Signal.
+// is empty. Since round 9 a reviewer only decides the versions the automatic
+// check couldn't judge. Anyone can report a live game (once each); round 9
+// removes a game automatically once enough counted reports come in (see
+// reportGame). The owner is told about every decision in Signal.
 // -----------------------------------------------------------------------------
 
 
@@ -359,7 +424,7 @@ export function isGameReviewer(userId: string): boolean {
   return list.includes(userId);
 }
 
-async function tellOwner(game: GameRow, decision: "approved" | "rejected" | "hidden" | "unhidden", note: string | null): Promise<void> {
+async function tellOwner(game: GameRow, decision: "approved" | "rejected" | "hidden" | "unhidden" | "removed", note: string | null): Promise<void> {
   await createNotification({
     recipientUserId: game.owner_user_id,
     actorUserId: null,
@@ -486,30 +551,137 @@ export async function listGameReports(gameId: string): Promise<GameReport[]> {
   return r.rows.map((x) => ({ reason: x.reason, details: x.details, createdAt: new Date(x.created_at).toISOString() }));
 }
 
-export type ReportOutcome = { outcome: "reported"; hidden: boolean } | { outcome: "already_reported" } | { outcome: "own_game" } | { outcome: "not_found" };
+export type ReportOutcome = { outcome: "reported"; removed: boolean } | { outcome: "already_reported" } | { outcome: "own_game" } | { outcome: "not_found" };
 
+/** Plain words for a report reason, for the creator's message. */
+export const REPORT_REASON_WORDS: Record<ReportReason, string> = {
+  not_working: "it doesn't work",
+  scary_or_violent: "scary or violent content",
+  sexual: "sexual content",
+  hate_or_bullying: "hate or bullying",
+  scam_or_ads: "scams or too many ads",
+  copied: "copied from someone else",
+  other: "other problems",
+};
+
+/**
+ * Round 9: a report counts toward removal only when the reporter played the
+ * game and their account is at least CREATOR_GAMES_REPORTER_MIN_ACCOUNT_DAYS
+ * old, so a group of new accounts can't take a good game down. Every report
+ * is kept (and shown to reviewers and the owner's count) either way.
+ *
+ * The game is removed — deleted with its files, no appeal — when its counted
+ * reports reach CREATOR_GAMES_REMOVE_MIN_REPORTS (10) and are at least
+ * CREATOR_GAMES_REMOVE_MIN_PLAYER_PERCENT (5%) of the people who played it,
+ * or when its counted sexual-content reports reach
+ * CREATOR_GAMES_REMOVE_SEXUAL_REPORTS (5). A short record stays in
+ * creator_game_removals.
+ */
 export async function reportGame(userId: string, gameId: string, reason: ReportReason, details: string | null): Promise<ReportOutcome> {
   const g = await getGameRow(gameId);
   if (!g || g.status !== "live") return { outcome: "not_found" };
   if (g.owner_user_id === userId) return { outcome: "own_game" };
+  const cg = config.creatorGames;
+  const countsQ = await pool.query<{ played: boolean; old_enough: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM creator_game_plays WHERE game_id = $1 AND user_id = $2) AS played,
+            ($3::int = 0 OR EXISTS (SELECT 1 FROM users WHERE user_id = $2 AND created_at <= now() - make_interval(days => $3::int))) AS old_enough`,
+    [gameId, userId, cg.reporterMinAccountDays],
+  );
+  const counted = countsQ.rows[0].played && countsQ.rows[0].old_enough;
   const ins = await pool.query(
-    `INSERT INTO creator_game_reports (game_id, reporter_user_id, reason, details) VALUES ($1, $2, $3, $4)
+    `INSERT INTO creator_game_reports (game_id, reporter_user_id, reason, details, counted) VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (game_id, reporter_user_id) DO NOTHING RETURNING report_id`,
-    [gameId, userId, reason, details],
+    [gameId, userId, reason, details, counted],
   );
   if (ins.rowCount === 0) return { outcome: "already_reported" };
-  const up = await pool.query<GameRow>(
-    `UPDATE creator_games SET reports_count = reports_count + 1,
-        status = CASE WHEN status = 'live' AND reports_count + 1 >= $2 THEN 'hidden' ELSE status END,
-        review_note = CASE WHEN status = 'live' AND reports_count + 1 >= $2 THEN 'Hidden after reports. It will be checked again.' ELSE review_note END,
-        updated_at = now()
-      WHERE game_id = $1 RETURNING *`,
-    [gameId, config.creatorGames.hideAfterReports],
+  await pool.query(`UPDATE creator_games SET reports_count = reports_count + 1, updated_at = now() WHERE game_id = $1`, [gameId]);
+  if (!counted) return { outcome: "reported", removed: false };
+  return { outcome: "reported", removed: await removeIfReportedEnough(gameId) };
+}
+
+async function removeIfReportedEnough(gameId: string): Promise<boolean> {
+  const cg = config.creatorGames;
+  const client = await pool.connect();
+  let removed: GameRow | null = null;
+  let mainReason: ReportReason = "other";
+  try {
+    await client.query("BEGIN");
+    const locked = await client.query<GameRow>(`SELECT * FROM creator_games WHERE game_id = $1 AND status = 'live' FOR UPDATE`, [gameId]);
+    const game = locked.rows[0];
+    if (!game) { await client.query("ROLLBACK"); return false; }
+    const stats = await client.query<{ counted: string; sexual: string; players: string }>(
+      `SELECT (SELECT count(*) FROM creator_game_reports WHERE game_id = $1 AND counted) AS counted,
+              (SELECT count(*) FROM creator_game_reports WHERE game_id = $1 AND counted AND reason = 'sexual') AS sexual,
+              (SELECT count(DISTINCT user_id) FROM creator_game_plays WHERE game_id = $1 AND user_id <> $2) AS players`,
+      [gameId, game.owner_user_id],
+    );
+    const countedN = Number(stats.rows[0].counted);
+    const sexualN = Number(stats.rows[0].sexual);
+    const players = Number(stats.rows[0].players);
+    const byShare = countedN >= cg.removeMinReports && countedN * 100 >= cg.removeMinPlayerPercent * players;
+    const bySexual = sexualN >= cg.removeSexualReports;
+    if (!byShare && !bySexual) { await client.query("ROLLBACK"); return false; }
+
+    const byReason = await client.query<{ reason: ReportReason; n: string }>(
+      `SELECT reason, count(*) AS n FROM creator_game_reports WHERE game_id = $1 AND counted GROUP BY reason ORDER BY count(*) DESC, reason`,
+      [gameId],
+    );
+    const reportCounts: Record<string, number> = {};
+    for (const r of byReason.rows) reportCounts[r.reason] = Number(r.n);
+    mainReason = bySexual ? "sexual" : (byReason.rows[0]?.reason ?? "other");
+    await client.query(
+      `INSERT INTO creator_game_removals (game_id, owner_user_id, title, reason, report_counts, counted_reports, players)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)`,
+      [gameId, game.owner_user_id, game.title, mainReason, JSON.stringify(reportCounts), countedN, players],
+    );
+    await client.query(`DELETE FROM creator_games WHERE game_id = $1`, [gameId]);
+    await client.query("COMMIT");
+    removed = game;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+  await deleteGameFiles(`creator-games/${gameId}/`);
+  await tellOwner(removed!, "removed", `Your game was removed after player reports, mostly for ${REPORT_REASON_WORDS[mainReason]}.`);
+  return true;
+}
+
+export interface RemovedGameItem {
+  gameId: string;
+  title: string;
+  ownerUserId: string;
+  ownerUsername: string | null;
+  reason: ReportReason;
+  reportCounts: Record<string, number>;
+  countedReports: number;
+  players: number;
+  removedAt: string;
+}
+
+/** Reviewers only: the newest games removed after reports. */
+export async function listRemovedGames(limit = 100): Promise<RemovedGameItem[]> {
+  const r = await pool.query<{
+    game_id: string; title: string; owner_user_id: string; username: string | null; reason: ReportReason;
+    report_counts: Record<string, number>; counted_reports: number; players: number; removed_at: Date;
+  }>(
+    `SELECT r.game_id, r.title, r.owner_user_id, u.username, r.reason, r.report_counts, r.counted_reports, r.players, r.removed_at
+       FROM creator_game_removals r LEFT JOIN users u ON u.user_id = r.owner_user_id
+      ORDER BY r.removed_at DESC LIMIT $1`,
+    [limit],
   );
-  const after = up.rows[0];
-  const hidden = after.status === "hidden" && g.status === "live";
-  if (hidden) await tellOwner(after, "hidden", after.review_note);
-  return { outcome: "reported", hidden };
+  return r.rows.map((x) => ({
+    gameId: x.game_id,
+    title: x.title,
+    ownerUserId: x.owner_user_id,
+    ownerUsername: x.username,
+    reason: x.reason,
+    reportCounts: x.report_counts ?? {},
+    countedReports: x.counted_reports,
+    players: x.players,
+    removedAt: new Date(x.removed_at).toISOString(),
+  }));
 }
 
 // -----------------------------------------------------------------------------
