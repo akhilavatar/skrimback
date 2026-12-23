@@ -692,8 +692,21 @@ export interface CreatorGamesConfig {
   maxGamesPerUser: number;
   /** Round 6: who can approve or reject games. Empty → ADMIN_USER_IDS. */
   reviewerUserIds: string[];
-  /** Round 6: a live game is hidden for review after this many reports. */
-  hideAfterReports: number;
+  /**
+   * Round 9: a live game is removed (deleted with its files) once it has at
+   * least removeMinReports counted reports AND those are at least
+   * removeMinPlayerPercent of the people who played it, or once it has
+   * removeSexualReports counted reports for sexual content. A report counts
+   * only if the reporter played the game and their account is at least
+   * reporterMinAccountDays old.
+   */
+  removeMinReports: number;
+  removeMinPlayerPercent: number;
+  removeSexualReports: number;
+  reporterMinAccountDays: number;
+  /** Round 9: after this many removed games, the creator can't add games for pauseDays. */
+  strikesForPause: number;
+  pauseDays: number;
   readRateLimit: RateLimitRule;
   writeRateLimit: RateLimitRule;
   uploadRateLimit: RateLimitRule;
@@ -1863,6 +1876,13 @@ function parseAllowedOrigins(raw: string | undefined): string[] {
   return csv(raw);
 }
 
+/** Like parsePositiveInt, but 0 is allowed (used where 0 means "no wait"). */
+function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : fallback;
+}
+
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
   if (!raw) return fallback;
   const parsed = Number(raw);
@@ -2972,7 +2992,7 @@ export const config: AppConfig = {
     write: rateLimitRuleFromEnv("RATE_LIMIT_CALENDAR_WRITE", 20, 60 * 1000),
   },
 
-  // Creator rounds 4–8 (see CreatorGamesConfig).
+  // Creator rounds 4–9 (see CreatorGamesConfig).
   creatorGames: {
     storage: creatorGamesStorageFromEnv(process.env.CREATOR_GAMES_STORAGE, !!(process.env.S3_BUCKET_NAME && process.env.S3_REGION)),
     s3Bucket: process.env.CREATOR_GAMES_S3_BUCKET || process.env.S3_BUCKET_NAME || undefined,
@@ -2983,7 +3003,12 @@ export const config: AppConfig = {
     maxFiles: parsePositiveInt(process.env.CREATOR_GAMES_MAX_FILES, 500),
     maxGamesPerUser: parsePositiveInt(process.env.CREATOR_GAMES_MAX_PER_USER, 20),
     reviewerUserIds: csv(process.env.CREATOR_GAMES_REVIEWER_USER_IDS),
-    hideAfterReports: parsePositiveInt(process.env.CREATOR_GAMES_HIDE_AFTER_REPORTS, 3),
+    removeMinReports: parsePositiveInt(process.env.CREATOR_GAMES_REMOVE_MIN_REPORTS, 10),
+    removeMinPlayerPercent: parsePositiveInt(process.env.CREATOR_GAMES_REMOVE_MIN_PLAYER_PERCENT, 5),
+    removeSexualReports: parsePositiveInt(process.env.CREATOR_GAMES_REMOVE_SEXUAL_REPORTS, 5),
+    reporterMinAccountDays: parseNonNegativeInt(process.env.CREATOR_GAMES_REPORTER_MIN_ACCOUNT_DAYS, 7),
+    strikesForPause: parsePositiveInt(process.env.CREATOR_GAMES_STRIKES_FOR_PAUSE, 3),
+    pauseDays: parsePositiveInt(process.env.CREATOR_GAMES_PAUSE_DAYS, 30),
     readRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_READ", 120, 60 * 1000),
     writeRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_WRITE", 30, 60 * 1000),
     uploadRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_UPLOAD", 10, 60 * 60 * 1000),

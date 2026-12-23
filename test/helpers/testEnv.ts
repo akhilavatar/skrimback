@@ -34,6 +34,10 @@ process.env.TRACING_ENABLED = "false";
 process.env.CREATOR_GAMES_STORAGE = "local";
 process.env.CREATOR_GAMES_LOCAL_DIR = process.env.CREATOR_GAMES_LOCAL_DIR ?? "/tmp/skrim-creator-games-test";
 process.env.CREATOR_GAMES_REVIEWER_USER_IDS = "test-game-reviewer";
+// Creator round 9: the automatic check is off by default in tests so the
+// round 4-8 tests keep sending versions to the reviewer; part148 turns it on.
+process.env.CREATOR_GAMES_AUTO_CHECK = "off";
+process.env.CREATOR_GAMES_PHOTO_CHECK = "test";
 
 // The generic HTTP rate limiter (keyRegistry.ts/groupKeyRegistry.ts/
 // streamRegistry.ts/backupCodeRegistry.ts's rateLimiterMiddleware) is keyed

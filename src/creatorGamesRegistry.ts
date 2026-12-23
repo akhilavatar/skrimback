@@ -13,15 +13,17 @@
 //   PATCH  /creator-games/:gameId             edit details (owner)
 //   DELETE /creator-games/:gameId             delete with all its files (owner)
 //   POST   /creator-games/:gameId/versions    upload a version: the zip as the raw body
-//                                             (Content-Type: application/zip), checked, stored,
-//                                             sent for review
+//                                             (Content-Type: application/zip), checked, then the
+//                                             automatic check (round 9): blocked → 400 with the
+//                                             reason, clean → live at once, unsure → a reviewer
 //   POST   /creator-games/:gameId/plays       open a game: {playId, counted, testMode}
 //                                             (live for everyone; any state for its owner)
 //   POST   /creator-games/plays/:playId/end   {score?} the score the game reported
 //                                             (only feeds that game's leaderboard; no coins)
 //   POST   /creator-games/:gameId/like        like (round 7); DELETE the same path to unlike
 //   GET    /creator-games/:gameId/leaderboard top scores as the game reported them (round 7)
-//   POST   /creator-games/:gameId/report      {reason, details?} once per person; hidden after N reports
+//   POST   /creator-games/:gameId/report      {reason, details?} once per person → {removed}; enough
+//                                             counted reports remove the game (round 9)
 // Review (reviewers only — CREATOR_GAMES_REVIEWER_USER_IDS, else ADMIN_USER_IDS; 404 for others):
 //   GET    /creator-games/review/me           {isReviewer} (any account; the app uses it to show Review)
 //   GET    /creator-games/review/queue        versions waiting + reported games
@@ -30,6 +32,7 @@
 //   POST   /creator-games/review/games/:gameId/hide           {note}
 //   POST   /creator-games/review/games/:gameId/unhide         (clears reports)
 //   GET    /creator-games/review/games/:gameId/reports        reasons only, never who
+//   GET    /creator-games/review/removed                      games removed after reports (round 9)
 // -----------------------------------------------------------------------------
 
 import express, { Router } from "express";
@@ -45,7 +48,7 @@ import {
 } from "./validators/creatorGamesSchemas.js";
 import {
   createGame, updateGame, deleteGame, listMyGames, uploadVersion, startPlay, endPlay, type GameOutcome,
-  isGameReviewer, listReviewQueue, approveVersion, rejectVersion, hideGame, unhideGame, listGameReports, reportGame,
+  isGameReviewer, listReviewQueue, approveVersion, rejectVersion, hideGame, unhideGame, listGameReports, reportGame, listRemovedGames,
   listLiveGames, getGamePage, setGameLike, getGameLeaderboard,
 } from "./services/creatorGames/creatorGamesService.js";
 
@@ -205,8 +208,9 @@ creatorGamesRouter.post("/creator-games/:gameId/report", requireJwtAuth, (req: R
     if (out.outcome === "not_found") { res.status(404).json({ success: false, error: "Game not found." }); return; }
     if (out.outcome === "own_game") { res.status(400).json({ success: false, error: "You can't report your own game." }); return; }
     if (out.outcome === "already_reported") { res.status(409).json({ success: false, code: "ALREADY_REPORTED", error: "You've already reported this game." }); return; }
-    logAudit("creator_game_reported", { actorUserId: userId, gameId: p.data.gameId, reason: body.data.reason, hidden: out.hidden }, true);
-    res.status(201).json({ success: true });
+    logAudit("creator_game_reported", { actorUserId: userId, gameId: p.data.gameId, reason: body.data.reason, removed: out.removed }, true);
+    if (out.removed) logAudit("creator_game_removed_after_reports", { gameId: p.data.gameId }, true);
+    res.status(201).json({ success: true, removed: out.removed });
   })().catch(next);
 });
 
@@ -299,6 +303,14 @@ creatorGamesRouter.get("/creator-games/review/games/:gameId/reports", requireJwt
   (async () => {
     if (!(await readLimiter.consume(userId, config.creatorGames.readRateLimit))) { limited(res, userId, "reports"); return; }
     res.status(200).json({ success: true, reports: await listGameReports(p.data.gameId) });
+  })().catch(next);
+});
+
+creatorGamesRouter.get("/creator-games/review/removed", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = reviewerOnly(req, res); if (!userId) return;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.creatorGames.readRateLimit))) { limited(res, userId, "review_removed"); return; }
+    res.status(200).json({ success: true, removed: await listRemovedGames() });
   })().catch(next);
 });
 

@@ -1,7 +1,8 @@
 // -----------------------------------------------------------------------------
 // PART 146 — Creator round 6: review and reports. Only reviewers see the
 // queue and decide; approving makes a game public; rejecting keeps it
-// private with a note; reports hide a live game after the set number; the
+// private with a note; reports are kept for reviewers (round 9 removes a
+// game after enough counted reports, see part148); the
 // owner hears about every decision in Signal.
 // -----------------------------------------------------------------------------
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -66,7 +67,7 @@ describe("Part 146 — creator games: review and reports", () => {
     expect((await http("GET", `/creator-games/${gameId}`, owner)).j.game.reviewNote).toBe("The game doesn't start on phones.");
   });
 
-  it("a live game is hidden after enough reports, and a reviewer can put it back", async () => {
+  it("reports are kept for reviewers, who can hide a game and put it back", async () => {
     const { gameId, versionId } = await makeGameWithVersion("Report Me");
     await http("POST", `/creator-games/review/versions/${versionId}/approve`, reviewer, {});
     expect((await http("POST", `/creator-games/${gameId}/report`, owner, { reason: "other" })).status).toBe(400);
@@ -74,14 +75,16 @@ describe("Part 146 — creator games: review and reports", () => {
     expect((await http("POST", `/creator-games/${gameId}/report`, p1, { reason: "not_working" })).status).toBe(201);
     expect((await http("POST", `/creator-games/${gameId}/report`, p1, { reason: "not_working" })).status).toBe(409);
     await http("POST", `/creator-games/${gameId}/report`, p2, { reason: "scam_or_ads", details: "full of ads" });
+    const third = await http("POST", `/creator-games/${gameId}/report`, p3, { reason: "scary_or_violent" });
+    // Round 9: these reporters never played the game, so their reports don't count toward removal.
+    expect(third.j.removed).toBe(false);
     expect((await http("GET", `/creator-games/${gameId}`, p3)).status).toBe(200);
-    await http("POST", `/creator-games/${gameId}/report`, p3, { reason: "scary_or_violent" });
-    expect((await http("GET", `/creator-games/${gameId}`, p3)).status).toBe(404);
     const reports = await http("GET", `/creator-games/review/games/${gameId}/reports`, reviewer);
     expect(reports.j.reports).toHaveLength(3);
     expect(JSON.stringify(reports.j.reports)).not.toContain("p146-");
+    expect((await http("POST", `/creator-games/review/games/${gameId}/hide`, reviewer, { note: "Checking a complaint." })).j.game.status).toBe("hidden");
+    expect((await http("GET", `/creator-games/${gameId}`, p3)).status).toBe(404);
     expect((await http("POST", `/creator-games/review/games/${gameId}/unhide`, reviewer)).j.game.status).toBe("live");
     expect((await http("GET", `/creator-games/${gameId}`, p3)).status).toBe(200);
-    expect((await http("POST", `/creator-games/review/games/${gameId}/hide`, reviewer, { note: "Checking a complaint." })).j.game.status).toBe("hidden");
   });
 });
