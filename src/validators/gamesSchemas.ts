@@ -26,7 +26,7 @@ export const GAME_TYPES = [
   // Awaaz Uchhal (voice game): played by voice, by touch, and the daily run.
   "awaaz_voice", "awaaz_touch", "awaaz_daily",
   // Vanara Veer (monkey platformer): a level, and the daily challenge level.
-  "vanara_play", "vanara_daily",
+  "vanara_play", "vanara_daily", "vanara_speed",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -70,6 +70,7 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   // Vanara Veer: one level's score is shells, fruit, freed animals and a time bonus, far under this.
   vanara_play: 100_000,
   vanara_daily: 100_000,
+  vanara_speed: 100_000,
 };
 
 export const gameTypeParamSchema = z.object({

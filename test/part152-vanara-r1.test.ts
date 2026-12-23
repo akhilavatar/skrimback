@@ -39,8 +39,8 @@ describe("Part 152 — Vanara Veer round 1", () => {
     expect(vanaraKingdomOf(10_000)).toEqual({ progressId: "vanara_k10", kingdom: 10, localLevel: 1_000 });
   });
 
-  it("level and daily scores both save", async () => {
-    for (const t of ["vanara_play", "vanara_daily"]) {
+  it("level, daily and weekly speed-run scores all save", async () => {
+    for (const t of ["vanara_play", "vanara_daily", "vanara_speed"]) {
       const r = await play(t, { score: 900 });
       expect(r.status).toBe(201);
     }

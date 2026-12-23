@@ -218,7 +218,7 @@ export function isAwaazType(gameType: string): boolean {
 
 /** The Vanara Veer score types (a level, the daily challenge level). */
 export function isVanaraType(gameType: string): boolean {
-  return gameType === "vanara_play" || gameType === "vanara_daily";
+  return gameType === "vanara_play" || gameType === "vanara_daily" || gameType === "vanara_speed";
 }
 
 /** Score game type -> the id its level progress is kept under (gameLevelsService.ts's LEVEL_GAMES). */
