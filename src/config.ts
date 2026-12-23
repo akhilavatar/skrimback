@@ -1091,6 +1091,8 @@ export interface GamesRewardConfig {
   /** Low round 9 (GAM-D01): a level game pays a fixed reward per level, shown before playing: base + step x (level - 1), capped at maxCoinsPerSession. */
   levelRewardBase: number;
   levelRewardStep: number;
+  /** Awaaz Uchhal (10,000 levels): the most coins its levels pay one player in one India day. Env GAMES_AWAAZ_DAILY_COIN_LIMIT, default 2,000. */
+  awaazDailyCoinLimit: number;
 }
 
 // -----------------------------------------------------------------------------
@@ -3172,6 +3174,7 @@ export const config: AppConfig = {
     pulseScorePoints: parsePositiveInt(process.env.GAMES_PULSE_SCORE_POINTS, 3),
     levelRewardBase: parsePositiveInt(process.env.GAMES_LEVEL_REWARD_BASE, 20),
     levelRewardStep: parsePositiveInt(process.env.GAMES_LEVEL_REWARD_STEP, 2),
+    awaazDailyCoinLimit: parsePositiveInt(process.env.GAMES_AWAAZ_DAILY_COIN_LIMIT, 2_000),
   },
   gamesSessionTtlSeconds: parsePositiveInt(process.env.GAMES_SESSION_TTL_SECONDS, 600),
   coinsClientEarn: {

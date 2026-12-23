@@ -23,6 +23,8 @@ export const GAME_TYPES = [
   "snake", "emoji_guess",
   "gilli", "kancha", "lagori", "kabaddi", "ludo", "snakesladders", "tictactoe",
   "quiz", "wordchain", "bluff", "bubble", "mafia", "truthdare",
+  // Awaaz Uchhal (voice game): played by voice, by touch, and the daily run.
+  "awaaz_voice", "awaaz_touch", "awaaz_daily",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -59,6 +61,10 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   bubble: 500_000,
   mafia: 2_000,
   truthdare: 2_000,
+  // Awaaz Uchhal: one level's score is kaudi shells x 10 + a time bonus, far under this.
+  awaaz_voice: 50_000,
+  awaaz_touch: 50_000,
+  awaaz_daily: 50_000,
 };
 
 export const gameTypeParamSchema = z.object({
