@@ -93,7 +93,7 @@ export const leaderboardQuerySchema = z.object({
   offset: z.coerce.number().int().nonnegative().optional(),
   // Awaaz Uchhal round 3: "daily" keeps only scores since the latest 6 AM India time,
   // when the daily run changes.
-  window: z.enum(["daily", "all"]).optional(),
+  window: z.enum(["daily", "week", "all"]).optional(),
 });
 
 export type GameTypeParam = z.infer<typeof gameTypeParamSchema>;

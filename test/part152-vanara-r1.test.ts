@@ -46,6 +46,14 @@ describe("Part 152 — Vanara Veer round 1", () => {
     }
   });
 
+  it("the weekly speed-run board keeps this week's scores", async () => {
+    await play("vanara_speed", { score: 4321 });
+    const r = await http("GET", "/games/vanara_speed/leaderboard?window=week");
+    expect(r.status).toBe(200);
+    const rows = r.j.leaderboard as { score: number; isMe: boolean }[];
+    expect(rows.some((x) => x.isMe && x.score >= 4321)).toBe(true);
+  });
+
   it("kingdom 1 progress saves, and level 1 pays its reward", async () => {
     const r = await play("vanara_play", { score: 500, level: 1, won: true });
     expect(r.j.coinsAwarded).toBe(levelCoinReward(1));

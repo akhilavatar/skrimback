@@ -359,15 +359,18 @@ const MAX_LEADERBOARD_LIMIT = 50;
  */
 export async function getLeaderboard(
   gameType: GameType,
-  options: { limit?: number; offset?: number; window?: "daily" | "all" } = {},
+  options: { limit?: number; offset?: number; window?: "daily" | "week" | "all" } = {},
   viewerUserId?: string,
 ): Promise<LeaderboardEntry[]> {
   const limit = Math.min(Math.max(options.limit ?? DEFAULT_LEADERBOARD_LIMIT, 1), MAX_LEADERBOARD_LIMIT);
   const offset = Math.max(options.offset ?? 0, 0);
   // "daily" = since the latest 6 AM India time, when the Awaaz Uchhal daily run changes.
+  // "week" = since the latest Monday 6 AM India time, when the Vanara Veer weekly speed run changes.
   const since = options.window === "daily"
     ? "AND created_at >= ((date_trunc('day', (now() AT TIME ZONE 'Asia/Kolkata') - interval '6 hours') + interval '6 hours') AT TIME ZONE 'Asia/Kolkata')"
-    : "";
+    : options.window === "week"
+      ? "AND created_at >= ((date_trunc('week', (now() AT TIME ZONE 'Asia/Kolkata') - interval '6 hours') + interval '6 hours') AT TIME ZONE 'Asia/Kolkata')"
+      : "";
 
   const result = await pool.query<LeaderboardDbRow>(
     `SELECT best.user_id, best.score, best.achieved_at,
