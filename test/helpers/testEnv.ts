@@ -30,6 +30,10 @@ process.env.REDIS_URL = process.env.TEST_REDIS_URL ?? "redis://localhost:6390";
 process.env.LOG_LEVEL = "error"; // keep test output focused on assertions, not app log noise
 process.env.METRICS_ENABLED = "true";
 process.env.TRACING_ENABLED = "false";
+// Creator games (creator rounds 4-6): local file storage, and a fixed reviewer account.
+process.env.CREATOR_GAMES_STORAGE = "local";
+process.env.CREATOR_GAMES_LOCAL_DIR = process.env.CREATOR_GAMES_LOCAL_DIR ?? "/tmp/skrim-creator-games-test";
+process.env.CREATOR_GAMES_REVIEWER_USER_IDS = "test-game-reviewer";
 
 // The generic HTTP rate limiter (keyRegistry.ts/groupKeyRegistry.ts/
 // streamRegistry.ts/backupCodeRegistry.ts's rateLimiterMiddleware) is keyed

@@ -12,6 +12,7 @@ import { pool } from "../../db/pool.js";
 import { config } from "../../config.js";
 import { readZip, ZipRejectedError } from "./zipReader.js";
 import { contentTypeFor, deleteGameFiles, playUrlFor, putGameFile, versionPrefix } from "./gameFiles.js";
+import { createNotification } from "../notificationsService.js";
 
 export const GAME_CATEGORIES = ["casual", "puzzle", "action", "arcade", "racing", "sports", "strategy", "word", "quiz", "adventure", "kids", "other"] as const;
 export type GameCategory = (typeof GAME_CATEGORIES)[number];
@@ -334,4 +335,176 @@ export async function endPlay(userId: string, playId: string, score: number | nu
   const best = up.rows[0].best_score;
   const prev = before.rows[0]?.best_score;
   return { outcome: "ok", value: { bestScore: best, newBest: prev === undefined || best > prev } };
+}
+
+// -----------------------------------------------------------------------------
+// Creator round 6: review and reports.
+//
+// Reviewers are CREATOR_GAMES_REVIEWER_USER_IDS, or ADMIN_USER_IDS when that
+// is empty. A version goes public only when a reviewer approves it. Anyone
+// can report a live game (once each); after CREATOR_GAMES_HIDE_AFTER_REPORTS
+// reports it is hidden until a reviewer checks it. The owner is told about
+// every decision in Signal.
+// -----------------------------------------------------------------------------
+
+
+export const REPORT_REASONS = ["not_working", "scary_or_violent", "sexual", "hate_or_bullying", "scam_or_ads", "copied", "other"] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
+
+export function isGameReviewer(userId: string): boolean {
+  const list = config.creatorGames.reviewerUserIds.length > 0 ? config.creatorGames.reviewerUserIds : config.adminUserIds;
+  return list.includes(userId);
+}
+
+async function tellOwner(game: GameRow, decision: "approved" | "rejected" | "hidden" | "unhidden", note: string | null): Promise<void> {
+  await createNotification({
+    recipientUserId: game.owner_user_id,
+    actorUserId: null,
+    type: "creator_game_review",
+    metadata: { gameId: game.game_id, title: game.title, decision, note },
+  }).catch(() => null);
+}
+
+export interface ReviewQueueItem {
+  game: ClientGame;
+  version: ClientVersion;
+}
+export interface ReportedGameItem {
+  game: ClientGame;
+  reports: number;
+}
+
+export async function listReviewQueue(reviewerUserId: string): Promise<{ waiting: ReviewQueueItem[]; reported: ReportedGameItem[] }> {
+  const waiting = await pool.query<VersionRow & { g_owner: string }>(
+    `SELECT v.* FROM creator_game_versions v JOIN creator_games g ON g.game_id = v.game_id
+      WHERE v.status = 'in_review' ORDER BY v.created_at ASC LIMIT 100`,
+  );
+  const items: ReviewQueueItem[] = [];
+  for (const v of waiting.rows) {
+    const g = await getGameRow(v.game_id);
+    if (!g) continue;
+    items.push({ game: toClientGame(g, reviewerUserId, await getVersion(g.live_version_id)), version: toClientVersion(v) });
+  }
+  const reported = await pool.query<GameRow>(
+    `SELECT * FROM creator_games WHERE reports_count > 0 AND status IN ('live','hidden') ORDER BY reports_count DESC, updated_at DESC LIMIT 100`,
+  );
+  const rep: ReportedGameItem[] = [];
+  for (const g of reported.rows) {
+    rep.push({ game: toClientGame(g, reviewerUserId, await getVersion(g.live_version_id)), reports: g.reports_count });
+  }
+  return { waiting: items, reported: rep };
+}
+
+export async function approveVersion(reviewerUserId: string, versionId: string, note: string | null): Promise<GameOutcome<ClientGame>> {
+  const client = await pool.connect();
+  let game: GameRow | undefined;
+  try {
+    await client.query("BEGIN");
+    const v = await client.query<VersionRow>(
+      `UPDATE creator_game_versions SET status = 'approved', review_note = $2, reviewed_by = $3, reviewed_at = now()
+        WHERE version_id = $1 AND status = 'in_review' RETURNING *`,
+      [versionId, note, reviewerUserId],
+    );
+    if (!v.rows[0]) { await client.query("ROLLBACK"); return { outcome: "not_found" }; }
+    const g = await client.query<GameRow>(
+      `UPDATE creator_games SET status = 'live', live_version_id = $2, review_note = NULL,
+          published_at = COALESCE(published_at, now()), updated_at = now()
+        WHERE game_id = $1 RETURNING *`,
+      [v.rows[0].game_id, versionId],
+    );
+    game = g.rows[0];
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+  if (!game) return { outcome: "not_found" };
+  await tellOwner(game, "approved", note);
+  return { outcome: "ok", value: toClientGame(game, reviewerUserId, await getVersion(game.live_version_id)) };
+}
+
+export async function rejectVersion(reviewerUserId: string, versionId: string, note: string): Promise<GameOutcome<ClientGame>> {
+  const v = await pool.query<VersionRow>(
+    `UPDATE creator_game_versions SET status = 'rejected', review_note = $2, reviewed_by = $3, reviewed_at = now()
+      WHERE version_id = $1 AND status = 'in_review' RETURNING *`,
+    [versionId, note, reviewerUserId],
+  );
+  if (!v.rows[0]) return { outcome: "not_found" };
+  // A game that's already live stays live on its approved version.
+  const g = await pool.query<GameRow>(
+    `UPDATE creator_games SET status = CASE WHEN status = 'live' THEN 'live' WHEN status = 'hidden' THEN 'hidden' ELSE 'rejected' END,
+        review_note = $2, updated_at = now()
+      WHERE game_id = $1 RETURNING *`,
+    [v.rows[0].game_id, note],
+  );
+  const game = g.rows[0];
+  await tellOwner(game, "rejected", note);
+  return { outcome: "ok", value: toClientGame(game, reviewerUserId, await getVersion(game.live_version_id)) };
+}
+
+export async function hideGame(reviewerUserId: string, gameId: string, note: string): Promise<GameOutcome<ClientGame>> {
+  const g = await pool.query<GameRow>(
+    `UPDATE creator_games SET status = 'hidden', review_note = $2, updated_at = now() WHERE game_id = $1 AND status <> 'hidden' RETURNING *`,
+    [gameId, note],
+  );
+  const game = g.rows[0];
+  if (!game) return { outcome: "not_found" };
+  await tellOwner(game, "hidden", note);
+  return { outcome: "ok", value: toClientGame(game, reviewerUserId, await getVersion(game.live_version_id)) };
+}
+
+/** Puts a hidden game back (live if it has an approved version) and clears its reports. */
+export async function unhideGame(reviewerUserId: string, gameId: string): Promise<GameOutcome<ClientGame>> {
+  const g = await pool.query<GameRow>(
+    `UPDATE creator_games SET status = CASE WHEN live_version_id IS NOT NULL THEN 'live'
+          WHEN EXISTS (SELECT 1 FROM creator_game_versions v WHERE v.game_id = creator_games.game_id AND v.status = 'in_review') THEN 'in_review'
+          ELSE 'draft' END,
+        review_note = NULL, reports_count = 0, updated_at = now()
+      WHERE game_id = $1 AND (status = 'hidden' OR reports_count > 0) RETURNING *`,
+    [gameId],
+  );
+  const game = g.rows[0];
+  if (!game) return { outcome: "not_found" };
+  await pool.query(`DELETE FROM creator_game_reports WHERE game_id = $1`, [gameId]);
+  await tellOwner(game, "unhidden", null);
+  return { outcome: "ok", value: toClientGame(game, reviewerUserId, await getVersion(game.live_version_id)) };
+}
+
+export interface GameReport { reason: ReportReason; details: string | null; createdAt: string }
+
+/** Reasons only, for reviewers — never who reported. */
+export async function listGameReports(gameId: string): Promise<GameReport[]> {
+  const r = await pool.query<{ reason: ReportReason; details: string | null; created_at: Date }>(
+    `SELECT reason, details, created_at FROM creator_game_reports WHERE game_id = $1 ORDER BY created_at DESC LIMIT 200`,
+    [gameId],
+  );
+  return r.rows.map((x) => ({ reason: x.reason, details: x.details, createdAt: new Date(x.created_at).toISOString() }));
+}
+
+export type ReportOutcome = { outcome: "reported"; hidden: boolean } | { outcome: "already_reported" } | { outcome: "own_game" } | { outcome: "not_found" };
+
+export async function reportGame(userId: string, gameId: string, reason: ReportReason, details: string | null): Promise<ReportOutcome> {
+  const g = await getGameRow(gameId);
+  if (!g || g.status !== "live") return { outcome: "not_found" };
+  if (g.owner_user_id === userId) return { outcome: "own_game" };
+  const ins = await pool.query(
+    `INSERT INTO creator_game_reports (game_id, reporter_user_id, reason, details) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (game_id, reporter_user_id) DO NOTHING RETURNING report_id`,
+    [gameId, userId, reason, details],
+  );
+  if (ins.rowCount === 0) return { outcome: "already_reported" };
+  const up = await pool.query<GameRow>(
+    `UPDATE creator_games SET reports_count = reports_count + 1,
+        status = CASE WHEN status = 'live' AND reports_count + 1 >= $2 THEN 'hidden' ELSE status END,
+        review_note = CASE WHEN status = 'live' AND reports_count + 1 >= $2 THEN 'Hidden after reports. It will be checked again.' ELSE review_note END,
+        updated_at = now()
+      WHERE game_id = $1 RETURNING *`,
+    [gameId, config.creatorGames.hideAfterReports],
+  );
+  const after = up.rows[0];
+  const hidden = after.status === "hidden" && g.status === "live";
+  if (hidden) await tellOwner(after, "hidden", after.review_note);
+  return { outcome: "reported", hidden };
 }

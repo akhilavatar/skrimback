@@ -1,6 +1,6 @@
 // Creator round 4: creator-made games — request shapes.
 import { z } from "zod";
-import { GAME_CATEGORIES } from "../services/creatorGames/creatorGamesService.js";
+import { GAME_CATEGORIES, REPORT_REASONS } from "../services/creatorGames/creatorGamesService.js";
 
 const httpsUrl = z.string().trim().max(2048).url().refine((u) => u.startsWith("https://"), { message: "Use an https:// link" });
 
@@ -20,4 +20,14 @@ export const gameIdParamSchema = z.object({ gameId: z.string().uuid() });
 export const playIdParamSchema = z.object({ playId: z.string().uuid() });
 export const endPlaySchema = z.object({
   score: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
+});
+
+// Creator round 6: review and reports.
+export const versionIdParamSchema = z.object({ versionId: z.string().uuid() });
+export const approveSchema = z.object({ note: z.string().trim().max(500).nullable().optional() });
+export const rejectSchema = z.object({ note: z.string().trim().min(1, "Say what to fix, so the creator knows").max(500) });
+export const hideSchema = z.object({ note: z.string().trim().min(1, "Say why it's hidden").max(500) });
+export const reportGameSchema = z.object({
+  reason: z.enum(REPORT_REASONS),
+  details: z.string().trim().max(500).nullable().optional(),
 });
