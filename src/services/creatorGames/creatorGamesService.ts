@@ -54,6 +54,8 @@ export interface VersionRow {
   /** Round 9: what the automatic check found (null when it was off). */
   check_result?: "clean" | "unsure" | null;
   check_note?: string | null;
+  /** Round 10: cover.png / cover.jpg at the top of the zip (null = none). */
+  cover_file?: string | null;
 }
 
 export interface ClientVersion {
@@ -68,6 +70,8 @@ export interface ClientVersion {
   /** Round 9: "clean" went live automatically; "unsure" waits for a reviewer, and checkNote says why. */
   checkResult: "clean" | "unsure" | null;
   checkNote: string | null;
+  /** Round 10: this version's cover picture, from cover.png / cover.jpg in its zip. */
+  coverUrl: string | null;
   /** Owner (and reviewers) can open any version to test it. */
   playUrl: string;
 }
@@ -108,6 +112,7 @@ export function toClientVersion(v: VersionRow): ClientVersion {
     createdAt: new Date(v.created_at).toISOString(),
     checkResult: v.check_result ?? null,
     checkNote: v.check_note ?? null,
+    coverUrl: v.cover_file ? playUrlFor(v.storage_prefix, v.cover_file) : null,
     playUrl: playUrlFor(v.storage_prefix, v.entry_file),
   };
 }
@@ -121,7 +126,10 @@ export function toClientGame(g: GameRow, viewerUserId: string, liveVersion: Vers
     description: g.description,
     category: g.category,
     orientation: g.orientation,
-    coverUrl: g.cover_url,
+    // Round 10: the picture comes from cover.png / cover.jpg in the live
+    // version's zip, which the automatic check has seen. The old cover_url
+    // web link isn't shown (it would load an unchecked outside picture).
+    coverUrl: liveVersion?.cover_file ? playUrlFor(liveVersion.storage_prefix, liveVersion.cover_file) : null,
     status: g.status,
     reviewNote: isOwner ? g.review_note : null,
     plays: g.plays_count,
@@ -244,6 +252,9 @@ export async function getGameForViewer(viewerUserId: string, gameId: string): Pr
  * files removed). A live game stays live on its current version until the
  * new one is approved.
  */
+/** Round 10: the cover picture's file name, at the top of the zip. */
+export const COVER_FILE_NAMES = ["cover.png", "cover.jpg", "cover.jpeg"];
+
 export async function uploadVersion(ownerUserId: string, gameId: string, zip: Buffer): Promise<GameOutcome<ClientVersion>> {
   const g = await getGameRow(gameId);
   if (!g || g.owner_user_id !== ownerUserId) return { outcome: "not_found" };
@@ -279,6 +290,8 @@ export async function uploadVersion(ownerUserId: string, gameId: string, zip: Bu
     checkNote = check.note;
   }
   const goLive = checkResult === "clean";
+  // Round 10: a cover picture at the top of the zip becomes the game's picture.
+  const coverFile = files.find((f) => COVER_FILE_NAMES.includes(f.path.toLowerCase()))?.path ?? null;
 
   const versionId = randomUUID();
   const prefix = versionPrefix(gameId, versionId);
@@ -305,10 +318,10 @@ export async function uploadVersion(ownerUserId: string, gameId: string, zip: Bu
     const next = await client.query<{ n: number }>(`SELECT COALESCE(MAX(version_number), 0) + 1 AS n FROM creator_game_versions WHERE game_id = $1`, [gameId]);
     const ins = await client.query<VersionRow>(
       `INSERT INTO creator_game_versions (version_id, game_id, version_number, storage_prefix, entry_file, file_count, total_bytes, status,
-          check_result, check_note, review_note, reviewed_by, reviewed_at)
-       VALUES ($1, $2, $3, $4, 'index.html', $5, $6, $7, $8, $9, $10, $11, CASE WHEN $7 = 'approved' THEN now() ELSE NULL END) RETURNING *`,
+          check_result, check_note, review_note, reviewed_by, reviewed_at, cover_file)
+       VALUES ($1, $2, $3, $4, 'index.html', $5, $6, $7, $8, $9, $10, $11, CASE WHEN $7 = 'approved' THEN now() ELSE NULL END, $12) RETURNING *`,
       [versionId, gameId, next.rows[0].n, prefix, files.length, totalBytes, goLive ? "approved" : "in_review",
-        checkResult, checkNote, goLive ? "Checked automatically." : null, goLive ? "auto-check" : null],
+        checkResult, checkNote, goLive ? "Checked automatically." : null, goLive ? "auto-check" : null, coverFile],
     );
     version = ins.rows[0];
     if (goLive) {
@@ -697,10 +710,10 @@ const NOT_BLOCKED_SQL = `NOT EXISTS (
   SELECT 1 FROM blocked_users b
    WHERE (b.blocker_id = $1 AND b.blocked_id = g.owner_user_id) OR (b.blocker_id = g.owner_user_id AND b.blocked_id = $1))`;
 
-type ListRow = GameRow & { username: string | null; display_name: string | null; avatar_url: string | null; liked: boolean; v_prefix: string | null; v_entry: string | null };
+type ListRow = GameRow & { username: string | null; display_name: string | null; avatar_url: string | null; liked: boolean; v_prefix: string | null; v_entry: string | null; v_cover: string | null };
 
 function toDiscoverGame(r: ListRow, viewerUserId: string): DiscoverGame {
-  const live = r.v_prefix ? ({ storage_prefix: r.v_prefix, entry_file: r.v_entry ?? "index.html" } as VersionRow) : null;
+  const live = r.v_prefix ? ({ storage_prefix: r.v_prefix, entry_file: r.v_entry ?? "index.html", cover_file: r.v_cover } as VersionRow) : null;
   return {
     ...toClientGame(r, viewerUserId, live),
     creator: { username: r.username, displayName: r.display_name, avatarUrl: r.avatar_url },
@@ -718,7 +731,7 @@ export async function listLiveGames(viewerUserId: string, input: ListLiveGamesIn
   params.push(input.limit, input.offset);
   const order = input.sort === "new" ? "g.published_at DESC NULLS LAST" : "(g.likes_count * 5 + g.plays_count) DESC, g.published_at DESC NULLS LAST";
   const r = await pool.query<ListRow>(
-    `SELECT g.*, u.username, u.display_name, u.avatar_url, v.storage_prefix AS v_prefix, v.entry_file AS v_entry,
+    `SELECT g.*, u.username, u.display_name, u.avatar_url, v.storage_prefix AS v_prefix, v.entry_file AS v_entry, v.cover_file AS v_cover,
             EXISTS (SELECT 1 FROM creator_game_likes l WHERE l.game_id = g.game_id AND l.user_id = $1) AS liked
        FROM creator_games g
        JOIN creator_game_versions v ON v.version_id = g.live_version_id

@@ -5,7 +5,8 @@
 // signed-in account can make a game and upload it. Nothing is public until
 // a reviewer approves a version (round 6).
 //
-//   POST   /creator-games                     make a game {title, description?, category?, orientation?, coverUrl?}
+//   POST   /creator-games                     make a game {title, description?, category?, orientation?} (round 10: the
+//                                             picture comes from cover.png / cover.jpg in the zip)
 //   GET    /creator-games                     live games for Discover ?sort=popular|new&category=&q=&limit=&offset=
 //                                             (round 7; never games from someone blocked either way)
 //   GET    /creator-games/mine                your games, with every version
