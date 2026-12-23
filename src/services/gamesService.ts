@@ -35,6 +35,7 @@ import { getBalance, creditCoins } from "./coinsService.js";
 import type { CoinBalance } from "./coinsService.js";
 import { awardPulseScore } from "./userStatsService.js";
 import { SCORE_SANITY_CEILING } from "../validators/gamesSchemas.js";
+import { awaazWorldOf } from "./gameLevelsService.js";
 import type { GameType } from "../validators/gamesSchemas.js";
 
 // -----------------------------------------------------------------------------
@@ -210,6 +211,11 @@ export function levelCoinReward(level: number): number {
   return Math.min(levelRewardBase + levelRewardStep * (lvl - 1), maxCoinsPerSession);
 }
 
+/** The Awaaz Uchhal score types (voice, touch, daily run). */
+export function isAwaazType(gameType: string): boolean {
+  return gameType === "awaaz_voice" || gameType === "awaaz_touch" || gameType === "awaaz_daily";
+}
+
 /** Score game type -> the id its level progress is kept under (gameLevelsService.ts's LEVEL_GAMES). */
 const LEVEL_PROGRESS_ID: Partial<Record<GameType, string>> = {
   snake: "snake", emoji_guess: "emoji_guess", gilli: "gilli", kancha: "kancha", lagori: "lagori",
@@ -248,19 +254,38 @@ export async function submitScore(
   let coinsAwarded = Math.min(score * config.gamesReward.coinsPerPoint, config.gamesReward.maxCoinsPerSession);
   let limitReached = score * config.gamesReward.coinsPerPoint > config.gamesReward.maxCoinsPerSession;
   let rewardRule = `${config.gamesReward.coinsPerPoint} coins per point, up to ${config.gamesReward.maxCoinsPerSession.toLocaleString("en-IN")} per game.`;
-  const progressId = LEVEL_PROGRESS_ID[gameType];
-  if (levelInfo.level !== undefined && progressId) {
+  // Awaaz Uchhal: levels 1 to 10,000 live in worlds of 1,000; each world keeps
+  // its own progress row and its level reward starts again from level 1.
+  const awaaz = isAwaazType(gameType) && levelInfo.level !== undefined ? awaazWorldOf(levelInfo.level) : null;
+  const progressId = awaaz ? awaaz.progressId : LEVEL_PROGRESS_ID[gameType];
+  const rewardLevel = awaaz ? awaaz.localLevel : levelInfo.level;
+  if (levelInfo.level !== undefined && rewardLevel !== undefined && progressId) {
     // A level the player hasn't reached yet pays nothing (the phone can't skip ahead).
     const prog = await pool.query<{ highest_level: number }>(
       `SELECT highest_level FROM game_level_progress WHERE user_id = $1 AND game_type = $2`,
       [userId, progressId],
     );
     const highest = prog.rows[0]?.highest_level ?? 0;
-    coinsAwarded = levelInfo.won === true && levelInfo.level <= highest + 1 ? levelCoinReward(levelInfo.level) : 0;
+    coinsAwarded = levelInfo.won === true && rewardLevel <= highest + 1 ? levelCoinReward(rewardLevel) : 0;
     limitReached = false;
     rewardRule = levelInfo.won === true
-      ? (levelInfo.level <= highest + 1 ? "Each level you clear pays coins, more for higher levels." : "Clear the levels before this one to earn coins here.")
+      ? (rewardLevel <= highest + 1 ? "Each level you clear pays coins, more for higher levels." : "Clear the levels before this one to earn coins here.")
       : "Win the level to earn its coins.";
+  }
+  // Awaaz Uchhal has 10,000 levels, so its coins have a daily limit (India day).
+  if (isAwaazType(gameType) && coinsAwarded > 0) {
+    const today = await pool.query<{ total: string | null }>(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM coin_transactions
+        WHERE user_id = $1 AND reason LIKE 'game_score_reward_awaaz%'
+          AND created_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')`,
+      [userId],
+    );
+    const left = Math.max(0, config.gamesReward.awaazDailyCoinLimit - Number(today.rows[0]?.total ?? 0));
+    if (coinsAwarded > left) {
+      coinsAwarded = left;
+      limitReached = true;
+      rewardRule = `Awaaz Uchhal pays up to ${config.gamesReward.awaazDailyCoinLimit.toLocaleString("en-IN")} coins a day. More tomorrow!`;
+    }
   }
   const balance = coinsAwarded > 0 ? await creditCoins(userId, coinsAwarded, `game_score_reward_${gameType}`) : await getBalance(userId);
 

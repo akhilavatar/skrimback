@@ -28,7 +28,25 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   emoji_guess: { maxLevel: 10_000 },
   bluff: { maxLevel: 10_000 },
   truthdare: { maxLevel: 10_000 },
+  // Awaaz Uchhal: 10 worlds of 1,000 levels, one progress row per world.
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`awaaz_w${i + 1}`, { maxLevel: 1_000 }])),
 };
+
+/** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
+export const AWAAZ_WORLD_SIZE = 1_000;
+export const AWAAZ_WORLDS = 10;
+/** A world opens once the player has cleared this many levels of the world before it. */
+export const AWAAZ_UNLOCK_AFTER = 100;
+/** Overall level (1 to 10,000) -> its world's progress id and the level inside that world. */
+export function awaazWorldOf(level: number): { progressId: string; world: number; localLevel: number } {
+  const world = Math.min(AWAAZ_WORLDS, Math.max(1, Math.ceil(level / AWAAZ_WORLD_SIZE)));
+  return { progressId: `awaaz_w${world}`, world, localLevel: level - (world - 1) * AWAAZ_WORLD_SIZE };
+}
+/** Awaaz Uchhal world number of a progress id, or 0 when it isn't one. */
+function awaazWorldNumber(gameType: string): number {
+  const m = /^awaaz_w(\d+)$/.exec(gameType);
+  return m ? Number(m[1]) : 0;
+}
 
 export class LevelError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -54,6 +72,12 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (!game) throw new LevelError(404, "Unknown game.");
   if (!Number.isInteger(level) || level < 1 || level > game.maxLevel) throw new LevelError(400, "Invalid level.");
   if (![1, 2, 3].includes(stars)) throw new LevelError(400, "Invalid stars.");
+  // Awaaz Uchhal: world 2 and later open only after level 100 of the world before.
+  const world = awaazWorldNumber(gameType);
+  if (world > 1) {
+    const before = await getProgress(userId, `awaaz_w${world - 1}`);
+    if (before.highestLevel < AWAAZ_UNLOCK_AFTER) throw new LevelError(409, `Clear level ${AWAAZ_UNLOCK_AFTER} of the world before to open this one.`);
+  }
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
