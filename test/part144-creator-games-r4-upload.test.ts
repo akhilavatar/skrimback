@@ -112,3 +112,11 @@ describe("Part 144 — creator games: make and upload", () => {
     expect((await http("GET", `/creator-games/${id}`, owner)).status).toBe(404);
   });
 });
+
+describe("Part 144 — creator games: size limits (round 9)", () => {
+  it("takes zips up to 50 MB and 120 MB unzipped by default", async () => {
+    const { config } = await import("../src/config.js");
+    expect(config.creatorGames.maxZipBytes).toBe(50 * 1024 * 1024);
+    expect(config.creatorGames.maxUnzippedBytes).toBe(120 * 1024 * 1024);
+  });
+});
