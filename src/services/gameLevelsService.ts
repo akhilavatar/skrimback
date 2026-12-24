@@ -38,6 +38,8 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`teer_a${i + 1}`, { maxLevel: 1_000 }])),
   // Vikram aur Betaal: 10 trees of 1,000 puzzles, one progress row per tree.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`betaal_t${i + 1}`, { maxLevel: 1_000 }])),
+  // Vanik: 10 regions of 1,000 scenarios, one progress row per region.
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`vanik_r${i + 1}`, { maxLevel: 1_000 }])),
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
@@ -107,6 +109,20 @@ function betaalTreeNumber(gameType: string): number {
   return m ? Number(m[1]) : 0;
 }
 
+/** Vanik: scenarios 1 to 10,000 in regions of 1,000; a region opens after scenario 100 of the one before. */
+export const VANIK_REGION_SIZE = 1_000;
+export const VANIK_REGIONS = 10;
+export const VANIK_UNLOCK_AFTER = 100;
+/** Overall scenario (1 to 10,000) -> its region's progress id and the scenario inside that region. */
+export function vanikRegionOf(level: number): { progressId: string; region: number; localLevel: number } {
+  const region = Math.min(VANIK_REGIONS, Math.max(1, Math.ceil(level / VANIK_REGION_SIZE)));
+  return { progressId: `vanik_r${region}`, region, localLevel: level - (region - 1) * VANIK_REGION_SIZE };
+}
+function vanikRegionNumber(gameType: string): number {
+  const m = /^vanik_r(\d+)$/.exec(gameType);
+  return m ? Number(m[1]) : 0;
+}
+
 function teerArenaNumber(gameType: string): number {
   const m = /^teer_a(\d+)$/.exec(gameType);
   return m ? Number(m[1]) : 0;
@@ -165,6 +181,12 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (tree > 1) {
     const before = await getProgress(userId, `betaal_t${tree - 1}`);
     if (before.highestLevel < BETAAL_UNLOCK_AFTER) throw new LevelError(409, `Solve puzzle ${BETAAL_UNLOCK_AFTER} of the tree before to open this one.`);
+  }
+  // Vanik: region 2 and later open only after scenario 100 of the region before.
+  const vregion = vanikRegionNumber(gameType);
+  if (vregion > 1) {
+    const before = await getProgress(userId, `vanik_r${vregion - 1}`);
+    if (before.highestLevel < VANIK_UNLOCK_AFTER) throw new LevelError(409, `Finish scenario ${VANIK_UNLOCK_AFTER} of the region before to open this one.`);
   }
   const client = await pool.connect();
   try {

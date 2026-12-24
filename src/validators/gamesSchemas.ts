@@ -34,6 +34,8 @@ export const GAME_TYPES = [
   // Vikram aur Betaal: a puzzle path level; the daily riddle streak and the weekly riddle are
   // scored by the server when you answer (they can't be started or submitted from the app).
   "betaal_puzzle", "betaal_daily", "betaal_weekly",
+  // Vanik (trading strategy game): a scenario, the daily scenario, the weekly region challenge.
+  "vanik_play", "vanik_daily", "vanik_weekly",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -91,6 +93,10 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   betaal_puzzle: 1_000,
   betaal_daily: 100_000,
   betaal_weekly: 1_000,
+  // Vanik: Pratishtha (good name) at the end of a scenario, plus the goal bonus.
+  vanik_play: 10_000,
+  vanik_daily: 10_000,
+  vanik_weekly: 10_000,
 };
 
 export const gameTypeParamSchema = z.object({

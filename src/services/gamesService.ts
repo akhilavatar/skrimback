@@ -35,7 +35,7 @@ import { getBalance, creditCoins } from "./coinsService.js";
 import type { CoinBalance } from "./coinsService.js";
 import { awardPulseScore } from "./userStatsService.js";
 import { SCORE_SANITY_CEILING } from "../validators/gamesSchemas.js";
-import { awaazWorldOf, betaalTreeOf, mittiRegionOf, teerArenaOf, vanaraKingdomOf } from "./gameLevelsService.js";
+import { awaazWorldOf, betaalTreeOf, mittiRegionOf, teerArenaOf, vanaraKingdomOf, vanikRegionOf } from "./gameLevelsService.js";
 import type { GameType } from "../validators/gamesSchemas.js";
 
 // -----------------------------------------------------------------------------
@@ -235,6 +235,11 @@ export function isServerScoredType(gameType: string): boolean {
   return gameType === "betaal_daily" || gameType === "betaal_weekly";
 }
 
+/** The Vanik score types (a scenario, the daily scenario, the weekly region challenge). */
+export function isVanikType(gameType: string): boolean {
+  return gameType === "vanik_play" || gameType === "vanik_daily" || gameType === "vanik_weekly";
+}
+
 /** The Swayamvar Teer score types (a level, the daily shot, the weekly arena challenge). */
 export function isTeerType(gameType: string): boolean {
   return gameType === "teer_play" || gameType === "teer_daily" || gameType === "teer_weekly";
@@ -285,7 +290,8 @@ export async function submitScore(
     : gameType === "vanara_play" && levelInfo.level !== undefined ? vanaraKingdomOf(levelInfo.level)
     : gameType === "mitti_play" && levelInfo.level !== undefined ? mittiRegionOf(levelInfo.level)
     : gameType === "teer_play" && levelInfo.level !== undefined ? teerArenaOf(levelInfo.level)
-    : gameType === "betaal_puzzle" && levelInfo.level !== undefined ? betaalTreeOf(levelInfo.level) : null;
+    : gameType === "betaal_puzzle" && levelInfo.level !== undefined ? betaalTreeOf(levelInfo.level)
+    : gameType === "vanik_play" && levelInfo.level !== undefined ? vanikRegionOf(levelInfo.level) : null;
   const progressId = awaaz ? awaaz.progressId : LEVEL_PROGRESS_ID[gameType];
   const rewardLevel = awaaz ? awaaz.localLevel : levelInfo.level;
   if (levelInfo.level !== undefined && rewardLevel !== undefined && progressId) {
@@ -313,7 +319,8 @@ export async function submitScore(
     : isVanaraType(gameType) ? { prefix: "game_score_reward_vanara%", limit: config.gamesReward.vanaraDailyCoinLimit, name: "Vanara Veer" }
     : isMittiType(gameType) ? { prefix: "game_score_reward_mitti%", limit: config.gamesReward.mittiDailyCoinLimit, name: "Mitti" }
     : isTeerType(gameType) ? { prefix: "game_score_reward_teer%", limit: config.gamesReward.teerDailyCoinLimit, name: "Swayamvar Teer" }
-    : isBetaalType(gameType) ? { prefix: "game_score_reward_betaal%", limit: config.gamesReward.betaalDailyCoinLimit, name: "Vikram aur Betaal" } : null;
+    : isBetaalType(gameType) ? { prefix: "game_score_reward_betaal%", limit: config.gamesReward.betaalDailyCoinLimit, name: "Vikram aur Betaal" }
+    : isVanikType(gameType) ? { prefix: "game_score_reward_vanik%", limit: config.gamesReward.vanikDailyCoinLimit, name: "Vanik" } : null;
   if (daily && coinsAwarded > 0) {
     const today = await pool.query<{ total: string | null }>(
       `SELECT COALESCE(SUM(amount), 0) AS total FROM coin_transactions
