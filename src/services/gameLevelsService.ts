@@ -42,6 +42,8 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`vanik_r${i + 1}`, { maxLevel: 1_000 }])),
   // UPI Scam Buster: 10 worlds of 1,000 rounds, one progress row per world.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`scam_w${i + 1}`, { maxLevel: 1_000 }])),
+  // Gully Cricket Super Over: 10 gullies of 1,000 overs, one progress row per gully.
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`gully_g${i + 1}`, { maxLevel: 1_000 }])),
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
@@ -139,6 +141,20 @@ function scamWorldNumber(gameType: string): number {
   return m ? Number(m[1]) : 0;
 }
 
+/** Gully Cricket: overs 1 to 10,000 in gullies of 1,000; a gully opens after over 100 of the one before. */
+export const GULLY_SIZE = 1_000;
+export const GULLIES = 10;
+export const GULLY_UNLOCK_AFTER = 100;
+/** Overall over (1 to 10,000) -> its gully's progress id and the over inside that gully. */
+export function gullyOf(level: number): { progressId: string; gully: number; localLevel: number } {
+  const gully = Math.min(GULLIES, Math.max(1, Math.ceil(level / GULLY_SIZE)));
+  return { progressId: `gully_g${gully}`, gully, localLevel: level - (gully - 1) * GULLY_SIZE };
+}
+function gullyNumber(gameType: string): number {
+  const m = /^gully_g(\d+)$/.exec(gameType);
+  return m ? Number(m[1]) : 0;
+}
+
 function teerArenaNumber(gameType: string): number {
   const m = /^teer_a(\d+)$/.exec(gameType);
   return m ? Number(m[1]) : 0;
@@ -209,6 +225,12 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (sworld > 1) {
     const before = await getProgress(userId, `scam_w${sworld - 1}`);
     if (before.highestLevel < SCAM_UNLOCK_AFTER) throw new LevelError(409, `Clear round ${SCAM_UNLOCK_AFTER} of the world before to open this one.`);
+  }
+  // Gully Cricket: gully 2 and later open only after over 100 of the gully before.
+  const gnum = gullyNumber(gameType);
+  if (gnum > 1) {
+    const before = await getProgress(userId, `gully_g${gnum - 1}`);
+    if (before.highestLevel < GULLY_UNLOCK_AFTER) throw new LevelError(409, `Win over ${GULLY_UNLOCK_AFTER} of the gully before to open this one.`);
   }
   const client = await pool.connect();
   try {

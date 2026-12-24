@@ -38,6 +38,8 @@ export const GAME_TYPES = [
   "vanik_play", "vanik_daily", "vanik_weekly",
   // UPI Scam Buster (spot the fake message): a round, the daily round, the weekly family challenge.
   "scam_play", "scam_daily", "scam_weekly",
+  // Gully Cricket Super Over (one-tap batting): an over, the daily super over, the weekly group challenge.
+  "gully_play", "gully_daily", "gully_weekly",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -103,6 +105,10 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   scam_play: 2_000,
   scam_daily: 2_000,
   scam_weekly: 2_000,
+  // Gully Cricket: 10 points a run (at most 36 runs in an over) plus bonuses for balls to spare and no wicket.
+  gully_play: 1_000,
+  gully_daily: 1_000,
+  gully_weekly: 1_000,
 };
 
 export const gameTypeParamSchema = z.object({
