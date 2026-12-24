@@ -1123,6 +1123,17 @@ export interface GamesRewardConfig {
    */
   mittiLessonsChecked: string[];
   mittiLessonsShowDrafts: boolean;
+  /**
+   * Dharmakshetra's story text (still scenes, the Gita scene and the Kaurava
+   * roster) is a draft until a Mahabharata scholar checks it, so it stays
+   * hidden until then. Env DHARMA_STORY_CHECKED: scene ids the scholar has
+   * checked, comma-separated ("all" = everything). Env
+   * DHARMA_STORY_SHOW_DRAFTS: show unchecked text too, marked "draft"
+   * (default true outside production, false in production). Trial levels
+   * are not affected.
+   */
+  dharmaStoryChecked: string[];
+  dharmaStoryShowDrafts: boolean;
 }
 
 // -----------------------------------------------------------------------------
@@ -3217,6 +3228,8 @@ export const config: AppConfig = {
     betaalStartDate: /^\d{4}-\d{2}-\d{2}$/.test(process.env.BETAAL_START_DATE ?? "") ? process.env.BETAAL_START_DATE! : "2027-01-01",
     mittiLessonsChecked: (process.env.MITTI_LESSONS_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 500),
     mittiLessonsShowDrafts: process.env.MITTI_LESSONS_SHOW_DRAFTS ? process.env.MITTI_LESSONS_SHOW_DRAFTS === "true" : nodeEnv !== "production",
+    dharmaStoryChecked: (process.env.DHARMA_STORY_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),
+    dharmaStoryShowDrafts: process.env.DHARMA_STORY_SHOW_DRAFTS ? process.env.DHARMA_STORY_SHOW_DRAFTS === "true" : nodeEnv !== "production",
   },
   gamesSessionTtlSeconds: parsePositiveInt(process.env.GAMES_SESSION_TTL_SECONDS, 600),
   coinsClientEarn: {
