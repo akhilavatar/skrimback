@@ -40,6 +40,8 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`betaal_t${i + 1}`, { maxLevel: 1_000 }])),
   // Vanik: 10 regions of 1,000 scenarios, one progress row per region.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`vanik_r${i + 1}`, { maxLevel: 1_000 }])),
+  // UPI Scam Buster: 10 worlds of 1,000 rounds, one progress row per world.
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`scam_w${i + 1}`, { maxLevel: 1_000 }])),
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
@@ -123,6 +125,20 @@ function vanikRegionNumber(gameType: string): number {
   return m ? Number(m[1]) : 0;
 }
 
+/** UPI Scam Buster: rounds 1 to 10,000 in worlds of 1,000; a world opens after round 100 of the one before. */
+export const SCAM_WORLD_SIZE = 1_000;
+export const SCAM_WORLDS = 10;
+export const SCAM_UNLOCK_AFTER = 100;
+/** Overall round (1 to 10,000) -> its world's progress id and the round inside that world. */
+export function scamWorldOf(level: number): { progressId: string; world: number; localLevel: number } {
+  const world = Math.min(SCAM_WORLDS, Math.max(1, Math.ceil(level / SCAM_WORLD_SIZE)));
+  return { progressId: `scam_w${world}`, world, localLevel: level - (world - 1) * SCAM_WORLD_SIZE };
+}
+function scamWorldNumber(gameType: string): number {
+  const m = /^scam_w(\d+)$/.exec(gameType);
+  return m ? Number(m[1]) : 0;
+}
+
 function teerArenaNumber(gameType: string): number {
   const m = /^teer_a(\d+)$/.exec(gameType);
   return m ? Number(m[1]) : 0;
@@ -187,6 +203,12 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (vregion > 1) {
     const before = await getProgress(userId, `vanik_r${vregion - 1}`);
     if (before.highestLevel < VANIK_UNLOCK_AFTER) throw new LevelError(409, `Finish scenario ${VANIK_UNLOCK_AFTER} of the region before to open this one.`);
+  }
+  // UPI Scam Buster: world 2 and later open only after round 100 of the world before.
+  const sworld = scamWorldNumber(gameType);
+  if (sworld > 1) {
+    const before = await getProgress(userId, `scam_w${sworld - 1}`);
+    if (before.highestLevel < SCAM_UNLOCK_AFTER) throw new LevelError(409, `Clear round ${SCAM_UNLOCK_AFTER} of the world before to open this one.`);
   }
   const client = await pool.connect();
   try {
