@@ -1097,6 +1097,16 @@ export interface GamesRewardConfig {
   vanaraDailyCoinLimit: number;
   /** Mitti (10,000 seasons): the most coins its seasons pay one player in one India day. Env GAMES_MITTI_DAILY_COIN_LIMIT, default 2,000. */
   mittiDailyCoinLimit: number;
+  /**
+   * Mitti's Kheti Pathshala lessons are farming advice, so each one stays
+   * hidden until an agriculture expert has checked it. Env
+   * MITTI_LESSONS_CHECKED: lesson ids the expert has checked, comma-separated
+   * ("all" = every lesson). Env MITTI_LESSONS_SHOW_DRAFTS: show unchecked
+   * lessons too, marked "draft" (default true outside production, false in
+   * production).
+   */
+  mittiLessonsChecked: string[];
+  mittiLessonsShowDrafts: boolean;
 }
 
 // -----------------------------------------------------------------------------
@@ -3181,6 +3191,8 @@ export const config: AppConfig = {
     awaazDailyCoinLimit: parsePositiveInt(process.env.GAMES_AWAAZ_DAILY_COIN_LIMIT, 2_000),
     vanaraDailyCoinLimit: parsePositiveInt(process.env.GAMES_VANARA_DAILY_COIN_LIMIT, 2_000),
     mittiDailyCoinLimit: parsePositiveInt(process.env.GAMES_MITTI_DAILY_COIN_LIMIT, 2_000),
+    mittiLessonsChecked: (process.env.MITTI_LESSONS_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 500),
+    mittiLessonsShowDrafts: process.env.MITTI_LESSONS_SHOW_DRAFTS ? process.env.MITTI_LESSONS_SHOW_DRAFTS === "true" : nodeEnv !== "production",
   },
   gamesSessionTtlSeconds: parsePositiveInt(process.env.GAMES_SESSION_TTL_SECONDS, 600),
   coinsClientEarn: {

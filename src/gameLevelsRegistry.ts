@@ -49,6 +49,18 @@ gameLevelsRouter.put("/games/classic-bests", requireJwtAuth, async (req: Request
   }
 });
 
+// Mitti round 8: which Kheti Pathshala lessons the app may show (checked by an agriculture expert, or drafts on a test server).
+gameLevelsRouter.get("/games/mitti/lessons", requireJwtAuth, async (req: Request, res: Response) => {
+  const me = req.authUser!.userId;
+  try {
+    if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, checked: config.gamesReward.mittiLessonsChecked, showDrafts: config.gamesReward.mittiLessonsShowDrafts });
+  } catch (e) {
+    logWarn("mitti lessons config failed", { error: (e as Error).name });
+    res.status(500).json({ success: false, error: "Something went wrong." });
+  }
+});
+
 const bodySchema = z.object({ stars: z.number().int().min(1).max(3), score: z.number().int().min(0).max(10_000_000).optional() });
 
 function gameOf(req: Request, res: Response): string | null {
