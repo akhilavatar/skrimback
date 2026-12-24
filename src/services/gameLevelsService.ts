@@ -44,6 +44,8 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`scam_w${i + 1}`, { maxLevel: 1_000 }])),
   // Gully Cricket Super Over: 10 gullies of 1,000 overs, one progress row per gully.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`gully_g${i + 1}`, { maxLevel: 1_000 }])),
+  // Dharmakshetra (Mahabharata): 10 parts of 1,000 levels, one progress row per part.
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`dharma_p${i + 1}`, { maxLevel: 1_000 }])),
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
@@ -155,6 +157,20 @@ function gullyNumber(gameType: string): number {
   return m ? Number(m[1]) : 0;
 }
 
+/** Dharmakshetra: levels 1 to 10,000 in parts of 1,000; a part opens after level 100 of the one before. */
+export const DHARMA_PART_SIZE = 1_000;
+export const DHARMA_PARTS = 10;
+export const DHARMA_UNLOCK_AFTER = 100;
+/** Overall level (1 to 10,000) -> its part's progress id and the level inside that part. */
+export function dharmaPartOf(level: number): { progressId: string; part: number; localLevel: number } {
+  const part = Math.min(DHARMA_PARTS, Math.max(1, Math.ceil(level / DHARMA_PART_SIZE)));
+  return { progressId: `dharma_p${part}`, part, localLevel: level - (part - 1) * DHARMA_PART_SIZE };
+}
+function dharmaPartNumber(gameType: string): number {
+  const m = /^dharma_p(\d+)$/.exec(gameType);
+  return m ? Number(m[1]) : 0;
+}
+
 function teerArenaNumber(gameType: string): number {
   const m = /^teer_a(\d+)$/.exec(gameType);
   return m ? Number(m[1]) : 0;
@@ -231,6 +247,12 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (gnum > 1) {
     const before = await getProgress(userId, `gully_g${gnum - 1}`);
     if (before.highestLevel < GULLY_UNLOCK_AFTER) throw new LevelError(409, `Win over ${GULLY_UNLOCK_AFTER} of the gully before to open this one.`);
+  }
+  // Dharmakshetra: part 2 and later open only after level 100 of the part before.
+  const dnum = dharmaPartNumber(gameType);
+  if (dnum > 1) {
+    const before = await getProgress(userId, `dharma_p${dnum - 1}`);
+    if (before.highestLevel < DHARMA_UNLOCK_AFTER) throw new LevelError(409, `Clear level ${DHARMA_UNLOCK_AFTER} of the part before to open this one.`);
   }
   const client = await pool.connect();
   try {

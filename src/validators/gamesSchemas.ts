@@ -40,6 +40,8 @@ export const GAME_TYPES = [
   "scam_play", "scam_daily", "scam_weekly",
   // Gully Cricket Super Over (one-tap batting): an over, the daily super over, the weekly group challenge.
   "gully_play", "gully_daily", "gully_weekly",
+  // Dharmakshetra (Mahabharata): a level, the daily trial, the weekly challenge.
+  "dharma_play", "dharma_daily", "dharma_weekly",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -109,6 +111,10 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   gully_play: 1_000,
   gully_daily: 1_000,
   gully_weekly: 1_000,
+  // Dharmakshetra: 50 a defeated foe, 40 a heart left, up to 300 for time, 150 for a clean win.
+  dharma_play: 3_000,
+  dharma_daily: 3_000,
+  dharma_weekly: 3_000,
 };
 
 export const gameTypeParamSchema = z.object({
