@@ -27,6 +27,8 @@ export const GAME_TYPES = [
   "awaaz_voice", "awaaz_touch", "awaaz_daily",
   // Vanara Veer (monkey platformer): a level, and the daily challenge level.
   "vanara_play", "vanara_daily", "vanara_speed",
+  // Mitti (farming game): a season, the daily farm challenge, the weekly region challenge, and the soil-health board.
+  "mitti_play", "mitti_daily", "mitti_weekly", "mitti_soil",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -71,6 +73,11 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   vanara_play: 100_000,
   vanara_daily: 100_000,
   vanara_speed: 100_000,
+  // Mitti: a season's score is harvest, soil health, water and village trust; the soil board is soil health 0 to 1,000.
+  mitti_play: 100_000,
+  mitti_daily: 100_000,
+  mitti_weekly: 100_000,
+  mitti_soil: 1_000,
 };
 
 export const gameTypeParamSchema = z.object({

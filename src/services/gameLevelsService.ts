@@ -32,6 +32,8 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`awaaz_w${i + 1}`, { maxLevel: 1_000 }])),
   // Vanara Veer: 10 kingdoms of 1,000 levels, one progress row per kingdom.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`vanara_k${i + 1}`, { maxLevel: 1_000 }])),
+  // Mitti: 10 regions of 1,000 seasons, one progress row per region.
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`mitti_r${i + 1}`, { maxLevel: 1_000 }])),
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
@@ -61,6 +63,20 @@ export function vanaraKingdomOf(level: number): { progressId: string; kingdom: n
 }
 function vanaraKingdomNumber(gameType: string): number {
   const m = /^vanara_k(\d+)$/.exec(gameType);
+  return m ? Number(m[1]) : 0;
+}
+
+/** Mitti: seasons 1 to 10,000 in regions of 1,000; a region opens after season 100 of the one before. */
+export const MITTI_REGION_SIZE = 1_000;
+export const MITTI_REGIONS = 10;
+export const MITTI_UNLOCK_AFTER = 100;
+/** Overall season (1 to 10,000) -> its region's progress id and the season inside that region. */
+export function mittiRegionOf(level: number): { progressId: string; region: number; localLevel: number } {
+  const region = Math.min(MITTI_REGIONS, Math.max(1, Math.ceil(level / MITTI_REGION_SIZE)));
+  return { progressId: `mitti_r${region}`, region, localLevel: level - (region - 1) * MITTI_REGION_SIZE };
+}
+function mittiRegionNumber(gameType: string): number {
+  const m = /^mitti_r(\d+)$/.exec(gameType);
   return m ? Number(m[1]) : 0;
 }
 
@@ -99,6 +115,12 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (kingdom > 1) {
     const before = await getProgress(userId, `vanara_k${kingdom - 1}`);
     if (before.highestLevel < VANARA_UNLOCK_AFTER) throw new LevelError(409, `Clear level ${VANARA_UNLOCK_AFTER} of the kingdom before to open this one.`);
+  }
+  // Mitti: region 2 and later open only after season 100 of the region before.
+  const region = mittiRegionNumber(gameType);
+  if (region > 1) {
+    const before = await getProgress(userId, `mitti_r${region - 1}`);
+    if (before.highestLevel < MITTI_UNLOCK_AFTER) throw new LevelError(409, `Finish season ${MITTI_UNLOCK_AFTER} of the region before to open this one.`);
   }
   const client = await pool.connect();
   try {
