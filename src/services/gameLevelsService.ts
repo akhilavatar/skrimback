@@ -46,6 +46,8 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`gully_g${i + 1}`, { maxLevel: 1_000 }])),
   // Dharmakshetra (Mahabharata): 10 parts of 1,000 levels, one progress row per part.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`dharma_p${i + 1}`, { maxLevel: 1_000 }])),
+  // Sanjeevani: Bharat Reborn: 10 regions of 1,000 missions, one progress row per region.
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`sanj_r${i + 1}`, { maxLevel: 1_000 }])),
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
@@ -171,6 +173,20 @@ function dharmaPartNumber(gameType: string): number {
   return m ? Number(m[1]) : 0;
 }
 
+/** Sanjeevani: missions 1 to 10,000 in regions of 1,000; a region opens after mission 100 of the one before. */
+export const SANJ_REGION_SIZE = 1_000;
+export const SANJ_REGIONS = 10;
+export const SANJ_UNLOCK_AFTER = 100;
+/** Overall mission (1 to 10,000) -> its region's progress id and the mission inside that region. */
+export function sanjRegionOf(level: number): { progressId: string; region: number; localLevel: number } {
+  const region = Math.min(SANJ_REGIONS, Math.max(1, Math.ceil(level / SANJ_REGION_SIZE)));
+  return { progressId: `sanj_r${region}`, region, localLevel: level - (region - 1) * SANJ_REGION_SIZE };
+}
+function sanjRegionNumber(gameType: string): number {
+  const m = /^sanj_r(\d+)$/.exec(gameType);
+  return m ? Number(m[1]) : 0;
+}
+
 function teerArenaNumber(gameType: string): number {
   const m = /^teer_a(\d+)$/.exec(gameType);
   return m ? Number(m[1]) : 0;
@@ -253,6 +269,12 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (dnum > 1) {
     const before = await getProgress(userId, `dharma_p${dnum - 1}`);
     if (before.highestLevel < DHARMA_UNLOCK_AFTER) throw new LevelError(409, `Clear level ${DHARMA_UNLOCK_AFTER} of the part before to open this one.`);
+  }
+  // Sanjeevani: region 2 and later open only after mission 100 of the region before.
+  const snum = sanjRegionNumber(gameType);
+  if (snum > 1) {
+    const before = await getProgress(userId, `sanj_r${snum - 1}`);
+    if (before.highestLevel < SANJ_UNLOCK_AFTER) throw new LevelError(409, `Finish mission ${SANJ_UNLOCK_AFTER} of the region before to open this one.`);
   }
   const client = await pool.connect();
   try {

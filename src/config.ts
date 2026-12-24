@@ -1109,6 +1109,8 @@ export interface GamesRewardConfig {
   gullyDailyCoinLimit: number;
   /** Dharmakshetra (10,000 levels): the most coins its solo levels pay one player in one India day. Env GAMES_DHARMA_DAILY_COIN_LIMIT, default 2,000. */
   dharmaDailyCoinLimit: number;
+  /** Sanjeevani: Bharat Reborn (10,000 missions): the most coins its solo missions pay one player in one India day. Env GAMES_SANJ_DAILY_COIN_LIMIT, default 2,000. */
+  sanjDailyCoinLimit: number;
   /** Coins for the first Chakravyuha break of the day (within Dharmakshetra's daily limit). Env GAMES_DHARMA_CHAKRA_COINS. */
   dharmaChakraCoins: number;
   /** Vikram aur Betaal: coins for answering the daily riddle right, before the streak bonus. Env GAMES_BETAAL_RIDDLE_COINS, default 50. */
@@ -3226,6 +3228,7 @@ export const config: AppConfig = {
     scamDailyCoinLimit: parsePositiveInt(process.env.GAMES_SCAM_DAILY_COIN_LIMIT, 2_000),
     gullyDailyCoinLimit: parsePositiveInt(process.env.GAMES_GULLY_DAILY_COIN_LIMIT, 2_000),
     dharmaDailyCoinLimit: parsePositiveInt(process.env.GAMES_DHARMA_DAILY_COIN_LIMIT, 2_000),
+    sanjDailyCoinLimit: parsePositiveInt(process.env.GAMES_SANJ_DAILY_COIN_LIMIT, 2_000),
     dharmaChakraCoins: parsePositiveInt(process.env.GAMES_DHARMA_CHAKRA_COINS, 100),
     betaalRiddleCoins: parsePositiveInt(process.env.GAMES_BETAAL_RIDDLE_COINS, 50),
     betaalStartDate: /^\d{4}-\d{2}-\d{2}$/.test(process.env.BETAAL_START_DATE ?? "") ? process.env.BETAAL_START_DATE! : "2027-01-01",

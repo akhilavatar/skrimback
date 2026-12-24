@@ -42,6 +42,8 @@ export const GAME_TYPES = [
   "gully_play", "gully_daily", "gully_weekly",
   // Dharmakshetra (Mahabharata): a level, the daily trial, the weekly challenge.
   "dharma_play", "dharma_daily", "dharma_weekly", "dharma_chakra",
+  // Sanjeevani: Bharat Reborn (zombie survival): a mission, the daily outbreak, the weekly horde.
+  "sanj_play", "sanj_daily", "sanj_weekly",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -116,6 +118,10 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   dharma_daily: 3_000,
   dharma_weekly: 3_000,
   dharma_chakra: 1_000,
+  // Sanjeevani: 60 a person rescued, 40 a team heart left, up to 300 for time, supplies, 200 for nobody lost.
+  sanj_play: 3_000,
+  sanj_daily: 3_000,
+  sanj_weekly: 3_000,
 };
 
 export const gameTypeParamSchema = z.object({
