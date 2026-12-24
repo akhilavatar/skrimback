@@ -35,7 +35,7 @@ import { getBalance, creditCoins } from "./coinsService.js";
 import type { CoinBalance } from "./coinsService.js";
 import { awardPulseScore } from "./userStatsService.js";
 import { SCORE_SANITY_CEILING } from "../validators/gamesSchemas.js";
-import { awaazWorldOf, betaalTreeOf, dharmaPartOf, gullyOf, mittiRegionOf, sanjRegionOf, scamWorldOf, teerArenaOf, vanaraKingdomOf, vanikRegionOf } from "./gameLevelsService.js";
+import { awaazWorldOf, betaalTreeOf, dharmaPartOf, gullyOf, mittiRegionOf, sanjRegionOf, unboundDistrictOf, scamWorldOf, teerArenaOf, vanaraKingdomOf, vanikRegionOf } from "./gameLevelsService.js";
 import type { GameType } from "../validators/gamesSchemas.js";
 
 // -----------------------------------------------------------------------------
@@ -255,6 +255,11 @@ export function isSanjType(gameType: string): boolean {
   return gameType === "sanj_play" || gameType === "sanj_daily" || gameType === "sanj_weekly";
 }
 
+/** The India Unbound score types (a case, the daily case, the weekly city challenge). */
+export function isUnboundType(gameType: string): boolean {
+  return gameType === "unbound_play" || gameType === "unbound_daily" || gameType === "unbound_weekly";
+}
+
 /** The Gully Cricket Super Over score types (an over, the daily super over, the weekly group challenge). */
 export function isGullyType(gameType: string): boolean {
   return gameType === "gully_play" || gameType === "gully_daily" || gameType === "gully_weekly";
@@ -315,7 +320,8 @@ export async function submitScore(
     : gameType === "scam_play" && levelInfo.level !== undefined ? scamWorldOf(levelInfo.level)
     : gameType === "gully_play" && levelInfo.level !== undefined ? gullyOf(levelInfo.level)
     : gameType === "dharma_play" && levelInfo.level !== undefined ? dharmaPartOf(levelInfo.level)
-    : gameType === "sanj_play" && levelInfo.level !== undefined ? sanjRegionOf(levelInfo.level) : null;
+    : gameType === "sanj_play" && levelInfo.level !== undefined ? sanjRegionOf(levelInfo.level)
+    : gameType === "unbound_play" && levelInfo.level !== undefined ? unboundDistrictOf(levelInfo.level) : null;
   const progressId = awaaz ? awaaz.progressId : LEVEL_PROGRESS_ID[gameType];
   const rewardLevel = awaaz ? awaaz.localLevel : levelInfo.level;
   if (levelInfo.level !== undefined && rewardLevel !== undefined && progressId) {
@@ -348,7 +354,8 @@ export async function submitScore(
     : isScamType(gameType) ? { prefix: "game_score_reward_scam%", limit: config.gamesReward.scamDailyCoinLimit, name: "UPI Scam Buster" }
     : isGullyType(gameType) ? { prefix: "game_score_reward_gully%", limit: config.gamesReward.gullyDailyCoinLimit, name: "Gully Cricket Super Over" }
     : isDharmaType(gameType) ? { prefix: "game_score_reward_dharma%", limit: config.gamesReward.dharmaDailyCoinLimit, name: "Dharmakshetra" }
-    : isSanjType(gameType) ? { prefix: "game_score_reward_sanj%", limit: config.gamesReward.sanjDailyCoinLimit, name: "Sanjeevani" } : null;
+    : isSanjType(gameType) ? { prefix: "game_score_reward_sanj%", limit: config.gamesReward.sanjDailyCoinLimit, name: "Sanjeevani" }
+    : isUnboundType(gameType) ? { prefix: "game_score_reward_unbound%", limit: config.gamesReward.unboundDailyCoinLimit, name: "India Unbound" } : null;
   if (daily && coinsAwarded > 0) {
     const today = await pool.query<{ total: string | null }>(
       `SELECT COALESCE(SUM(amount), 0) AS total FROM coin_transactions

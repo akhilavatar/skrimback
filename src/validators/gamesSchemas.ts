@@ -44,6 +44,8 @@ export const GAME_TYPES = [
   "dharma_play", "dharma_daily", "dharma_weekly", "dharma_chakra",
   // Sanjeevani: Bharat Reborn (zombie survival): a mission, the daily outbreak, the weekly horde.
   "sanj_play", "sanj_daily", "sanj_weekly",
+  // India Unbound (Crime Branch cases): a case, the daily case, the weekly city challenge.
+  "unbound_play", "unbound_daily", "unbound_weekly",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -122,6 +124,10 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   sanj_play: 3_000,
   sanj_daily: 3_000,
   sanj_weekly: 3_000,
+  // India Unbound: 300 a stage done well (5 stages), up to 500 for evidence, 500 for a clean arrest and no bystander hurt.
+  unbound_play: 3_000,
+  unbound_daily: 3_000,
+  unbound_weekly: 3_000,
 };
 
 export const gameTypeParamSchema = z.object({
