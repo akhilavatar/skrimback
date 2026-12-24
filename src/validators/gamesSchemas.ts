@@ -31,6 +31,9 @@ export const GAME_TYPES = [
   "mitti_play", "mitti_daily", "mitti_weekly", "mitti_soil",
   // Swayamvar Teer (archery skill shot): a level, the daily shot, the weekly arena challenge.
   "teer_play", "teer_daily", "teer_weekly",
+  // Vikram aur Betaal: a puzzle path level; the daily riddle streak and the weekly riddle are
+  // scored by the server when you answer (they can't be started or submitted from the app).
+  "betaal_puzzle", "betaal_daily", "betaal_weekly",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -84,6 +87,10 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   teer_play: 1_000,
   teer_daily: 1_000,
   teer_weekly: 1_000,
+  // Vikram aur Betaal: a puzzle is worth up to 300 points; a streak counts days; the weekly riddle up to 1,000.
+  betaal_puzzle: 1_000,
+  betaal_daily: 100_000,
+  betaal_weekly: 1_000,
 };
 
 export const gameTypeParamSchema = z.object({

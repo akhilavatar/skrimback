@@ -1099,6 +1099,12 @@ export interface GamesRewardConfig {
   mittiDailyCoinLimit: number;
   /** Swayamvar Teer (10,000 levels): the most coins its levels pay one player in one India day. Env GAMES_TEER_DAILY_COIN_LIMIT, default 2,000. */
   teerDailyCoinLimit: number;
+  /** Vikram aur Betaal: the most coins the daily riddle, the weekly riddle and the puzzle path pay one player in one India day. Env GAMES_BETAAL_DAILY_COIN_LIMIT, default 1,000. */
+  betaalDailyCoinLimit: number;
+  /** Vikram aur Betaal: coins for answering the daily riddle right, before the streak bonus. Env GAMES_BETAAL_RIDDLE_COINS, default 50. */
+  betaalRiddleCoins: number;
+  /** Vikram aur Betaal: the India date (YYYY-MM-DD) of riddle number 1. The bank runs in order from that day. Env BETAAL_START_DATE, default 2027-01-01. */
+  betaalStartDate: string;
   /**
    * Mitti's Kheti Pathshala lessons are farming advice, so each one stays
    * hidden until an agriculture expert has checked it. Env
@@ -3194,6 +3200,9 @@ export const config: AppConfig = {
     vanaraDailyCoinLimit: parsePositiveInt(process.env.GAMES_VANARA_DAILY_COIN_LIMIT, 2_000),
     mittiDailyCoinLimit: parsePositiveInt(process.env.GAMES_MITTI_DAILY_COIN_LIMIT, 2_000),
     teerDailyCoinLimit: parsePositiveInt(process.env.GAMES_TEER_DAILY_COIN_LIMIT, 2_000),
+    betaalDailyCoinLimit: parsePositiveInt(process.env.GAMES_BETAAL_DAILY_COIN_LIMIT, 1_000),
+    betaalRiddleCoins: parsePositiveInt(process.env.GAMES_BETAAL_RIDDLE_COINS, 50),
+    betaalStartDate: /^\d{4}-\d{2}-\d{2}$/.test(process.env.BETAAL_START_DATE ?? "") ? process.env.BETAAL_START_DATE! : "2027-01-01",
     mittiLessonsChecked: (process.env.MITTI_LESSONS_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 500),
     mittiLessonsShowDrafts: process.env.MITTI_LESSONS_SHOW_DRAFTS ? process.env.MITTI_LESSONS_SHOW_DRAFTS === "true" : nodeEnv !== "production",
   },
