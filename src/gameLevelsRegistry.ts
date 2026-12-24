@@ -61,6 +61,18 @@ gameLevelsRouter.get("/games/mitti/lessons", requireJwtAuth, async (req: Request
   }
 });
 
+// Dharmakshetra round 7: which story scenes the app may show (checked by a Mahabharata scholar, or drafts on a test server).
+gameLevelsRouter.get("/games/dharma/story", requireJwtAuth, async (req: Request, res: Response) => {
+  const me = req.authUser!.userId;
+  try {
+    if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, checked: config.gamesReward.dharmaStoryChecked, showDrafts: config.gamesReward.dharmaStoryShowDrafts });
+  } catch (e) {
+    logWarn("dharma story config failed", { error: (e as Error).name });
+    res.status(500).json({ success: false, error: "Something went wrong." });
+  }
+});
+
 const bodySchema = z.object({ stars: z.number().int().min(1).max(3), score: z.number().int().min(0).max(10_000_000).optional() });
 
 function gameOf(req: Request, res: Response): string | null {
