@@ -35,7 +35,7 @@ import { getBalance, creditCoins } from "./coinsService.js";
 import type { CoinBalance } from "./coinsService.js";
 import { awardPulseScore } from "./userStatsService.js";
 import { SCORE_SANITY_CEILING } from "../validators/gamesSchemas.js";
-import { awaazWorldOf } from "./gameLevelsService.js";
+import { awaazWorldOf, vanaraKingdomOf } from "./gameLevelsService.js";
 import type { GameType } from "../validators/gamesSchemas.js";
 
 // -----------------------------------------------------------------------------
@@ -216,6 +216,11 @@ export function isAwaazType(gameType: string): boolean {
   return gameType === "awaaz_voice" || gameType === "awaaz_touch" || gameType === "awaaz_daily";
 }
 
+/** The Vanara Veer score types (a level, the daily challenge level). */
+export function isVanaraType(gameType: string): boolean {
+  return gameType === "vanara_play" || gameType === "vanara_daily" || gameType === "vanara_speed";
+}
+
 /** Score game type -> the id its level progress is kept under (gameLevelsService.ts's LEVEL_GAMES). */
 const LEVEL_PROGRESS_ID: Partial<Record<GameType, string>> = {
   snake: "snake", emoji_guess: "emoji_guess", gilli: "gilli", kancha: "kancha", lagori: "lagori",
@@ -256,7 +261,9 @@ export async function submitScore(
   let rewardRule = `${config.gamesReward.coinsPerPoint} coins per point, up to ${config.gamesReward.maxCoinsPerSession.toLocaleString("en-IN")} per game.`;
   // Awaaz Uchhal: levels 1 to 10,000 live in worlds of 1,000; each world keeps
   // its own progress row and its level reward starts again from level 1.
-  const awaaz = isAwaazType(gameType) && levelInfo.level !== undefined ? awaazWorldOf(levelInfo.level) : null;
+  // Vanara Veer works the same way with kingdoms of 1,000 (its daily level has no progress row).
+  const awaaz = isAwaazType(gameType) && levelInfo.level !== undefined ? awaazWorldOf(levelInfo.level)
+    : gameType === "vanara_play" && levelInfo.level !== undefined ? vanaraKingdomOf(levelInfo.level) : null;
   const progressId = awaaz ? awaaz.progressId : LEVEL_PROGRESS_ID[gameType];
   const rewardLevel = awaaz ? awaaz.localLevel : levelInfo.level;
   if (levelInfo.level !== undefined && rewardLevel !== undefined && progressId) {
@@ -273,18 +280,21 @@ export async function submitScore(
       : "Win the level to earn its coins.";
   }
   // Awaaz Uchhal has 10,000 levels, so its coins have a daily limit (India day).
-  if (isAwaazType(gameType) && coinsAwarded > 0) {
+  // Vanara Veer has the same kind of daily limit, counted on its own.
+  const daily = isAwaazType(gameType) ? { prefix: "game_score_reward_awaaz%", limit: config.gamesReward.awaazDailyCoinLimit, name: "Awaaz Uchhal" }
+    : isVanaraType(gameType) ? { prefix: "game_score_reward_vanara%", limit: config.gamesReward.vanaraDailyCoinLimit, name: "Vanara Veer" } : null;
+  if (daily && coinsAwarded > 0) {
     const today = await pool.query<{ total: string | null }>(
       `SELECT COALESCE(SUM(amount), 0) AS total FROM coin_transactions
-        WHERE user_id = $1 AND reason LIKE 'game_score_reward_awaaz%'
+        WHERE user_id = $1 AND reason LIKE $2
           AND created_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')`,
-      [userId],
+      [userId, daily.prefix],
     );
-    const left = Math.max(0, config.gamesReward.awaazDailyCoinLimit - Number(today.rows[0]?.total ?? 0));
+    const left = Math.max(0, daily.limit - Number(today.rows[0]?.total ?? 0));
     if (coinsAwarded > left) {
       coinsAwarded = left;
       limitReached = true;
-      rewardRule = `Awaaz Uchhal pays up to ${config.gamesReward.awaazDailyCoinLimit.toLocaleString("en-IN")} coins a day. More tomorrow!`;
+      rewardRule = `${daily.name} pays up to ${daily.limit.toLocaleString("en-IN")} coins a day. More tomorrow!`;
     }
   }
   const balance = coinsAwarded > 0 ? await creditCoins(userId, coinsAwarded, `game_score_reward_${gameType}`) : await getBalance(userId);
@@ -349,15 +359,18 @@ const MAX_LEADERBOARD_LIMIT = 50;
  */
 export async function getLeaderboard(
   gameType: GameType,
-  options: { limit?: number; offset?: number; window?: "daily" | "all" } = {},
+  options: { limit?: number; offset?: number; window?: "daily" | "week" | "all" } = {},
   viewerUserId?: string,
 ): Promise<LeaderboardEntry[]> {
   const limit = Math.min(Math.max(options.limit ?? DEFAULT_LEADERBOARD_LIMIT, 1), MAX_LEADERBOARD_LIMIT);
   const offset = Math.max(options.offset ?? 0, 0);
   // "daily" = since the latest 6 AM India time, when the Awaaz Uchhal daily run changes.
+  // "week" = since the latest Monday 6 AM India time, when the Vanara Veer weekly speed run changes.
   const since = options.window === "daily"
     ? "AND created_at >= ((date_trunc('day', (now() AT TIME ZONE 'Asia/Kolkata') - interval '6 hours') + interval '6 hours') AT TIME ZONE 'Asia/Kolkata')"
-    : "";
+    : options.window === "week"
+      ? "AND created_at >= ((date_trunc('week', (now() AT TIME ZONE 'Asia/Kolkata') - interval '6 hours') + interval '6 hours') AT TIME ZONE 'Asia/Kolkata')"
+      : "";
 
   const result = await pool.query<LeaderboardDbRow>(
     `SELECT best.user_id, best.score, best.achieved_at,
