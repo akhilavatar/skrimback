@@ -17,6 +17,7 @@ import { CART_LOAD, GOODS, PRICE_PER_HOP, STOCK_CAP, TOWN_SLOTS, type GoodId } f
 import { BOOST_PRICE, cardFor, FARM_GOODS, farmChange, type SeasonCard } from './seasons.js';
 import { MILL_COST_TIMES, MILL_RATE_TIMES, ONLINE_BONUS, ONLINE_LOAD, RAIL_COST_TIMES, SOLAR_COST, SOLAR_POINTS, TRAIN_LOAD, WAREHOUSE_CAP, WAREHOUSE_COST, type Age } from './ages.js';
 import { BOATMAN_SAVES, MUNIM_PER_SEASON, STATIONMASTER_TIMES } from './kit.js';
+import { regionOf } from './regions.js';
 import { BUILT_POINTS, DIRTY_GOODS, GIFT, GIFT_POINTS, HUNDI_AMOUNT, HUNDI_SEASONS, hundiOwed, TRUST_MAX, worksFor, type WorkDef } from './shreni.js';
 
 export interface Town {
@@ -45,7 +46,8 @@ export const GOAL_KINDS = [
   'money', 'towns', 'pratishtha', 'workshops', 'beat', 'trade', 'guild', 'gifts', 'happy', 'clean', 'debtfree', 'units',
   'sell_kapas', 'sell_jowar', 'sell_handloom', 'sell_oil', 'mills', 'rails', 'solar', 'online', 'festival', 'network', 'roads', 'reach',
 ] as const;
-export type GoalKind = (typeof GOAL_KINDS)[number];
+/** Any good can be a "sell this many" goal in the regions that make it. */
+export type GoalKind = (typeof GOAL_KINDS)[number] | `sell_${GoodId}`;
 /** town: for "reach" goals, the town to serve */
 export interface Goal { kind: GoalKind; target: number; town?: number }
 
@@ -185,14 +187,20 @@ export function newGame(def: ScenarioDef, opts: { helpers?: string[] } = {}): St
 function freshDemand(def: ScenarioDef, card: SeasonCard): State['demand'] {
   const d: State['demand'] = {};
   for (const t of def.towns) d[t.id] = { ...t.wants };
-  if (card.monsoon === 'dry') for (const t of def.towns) if (d[t.id].jowar !== undefined || t.makes.length === 0) d[t.id].jowar = (d[t.id].jowar ?? 0) + 1;
+  // in a dry season every haat that eats the region's staple food (and every market town) wants one more
+  const food = regionOf(def.region).staple;
+  if (card.monsoon === 'dry') for (const t of def.towns) if (d[t.id][food] !== undefined || t.makes.length === 0) d[t.id][food] = (d[t.id][food] ?? 0) + 1;
   for (const b of card.boosts) d[b.town][b.good] = (d[b.town][b.good] ?? 0) + b.extra;
   return d;
 }
 
-/** A link that can't be used this season (river boats in a heavy monsoon). */
+/** Hill cart roads this long or longer close in a heavy monsoon, in hill regions. */
+export const HILL_ROAD_COST = 30;
+/** A link that can't be used this season: river boats in a heavy monsoon, and in hill regions the long hill roads too (landslides). */
 export function closed(s: State, linkId: number): boolean {
-  return s.card.monsoon === 'heavy' && linkOf(s.def, linkId).kind === 'boat';
+  if (s.card.monsoon !== 'heavy') return false;
+  const l = linkOf(s.def, linkId);
+  return l.kind === 'boat' || (!!regionOf(s.def.region).hillRoads && l.cost >= HILL_ROAD_COST);
 }
 
 export function clone(s: State): State {
@@ -572,6 +580,7 @@ export function goalValue(s: State, goal: Goal, who = 0): number {
   const p = s.players[who];
   const P = () => pratishtha(s, who).total;
   const count = (xs: Record<string, number> | Partial<Record<string, number>>) => Object.values(xs).reduce((t: number, v) => t + (v ?? 0), 0);
+  if (goal.kind.startsWith('sell_')) return p.units[goal.kind.slice(5) as GoodId] ?? 0;
   switch (goal.kind) {
     case 'money': return p.money;
     case 'towns': return p.served.length;
@@ -589,10 +598,6 @@ export function goalValue(s: State, goal: Goal, who = 0): number {
     case 'clean': return s.workshops.some((w) => w.owner === who && dirties(w) && dirtyRiver(s, w.town)) ? 0 : P();
     case 'debtfree': return p.hundi || p.broken ? 0 : P();
     case 'units': return count(p.units);
-    case 'sell_kapas': return p.units.kapas ?? 0;
-    case 'sell_jowar': return p.units.jowar ?? 0;
-    case 'sell_handloom': return p.units.handloom ?? 0;
-    case 'sell_oil': return p.units.oil ?? 0;
     case 'mills': return s.workshops.filter((w) => w.owner === who && w.mill).length;
     case 'rails': return p.rails.length;
     case 'solar': return Object.values(s.solar).filter((o) => o === who).length;
@@ -602,6 +607,7 @@ export function goalValue(s: State, goal: Goal, who = 0): number {
     case 'roads': return p.routes.length;
     case 'reach': return goal.town !== undefined && p.served.includes(goal.town) ? P() : 0;
   }
+  return 0;
 }
 
 export function goalMet(s: State, who = 0): boolean { return goalValue(s, s.def.goal, who) >= s.def.goal.target; }

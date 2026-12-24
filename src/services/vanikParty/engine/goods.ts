@@ -2,10 +2,32 @@
 // the server runs these same rules for games with friends.
 /**
  * Vanik — the goods. Round 1 has the first three, from the Deccan plateau,
- * and Age 2 adds groundnut oil; later regions add more (about 30 in the whole game).
+ * and Age 2 adds groundnut oil; each later region adds its own (34 in the whole game).
  * Prices are play ₹ inside the game: never real money.
  */
-export type GoodId = 'kapas' | 'jowar' | 'handloom' | 'oil';
+/** Every good in the game, in a fixed order (the Deccan plateau's first). */
+export const ALL_GOODS = [
+  'kapas', 'jowar', 'handloom', 'oil',
+  // region 2 Konkan coast
+  'cashew', 'fish', 'salt', 'kokum',
+  // region 3 Gangetic plain
+  'sugarcane', 'wheat', 'carpet', 'brass',
+  // region 4 Malabar spice coast
+  'pepper', 'coconut', 'coir', 'cardamom',
+  // region 5 Rann and desert edge
+  'wool', 'bajra', 'blockprint',
+  // region 6 Bengal delta
+  'jute', 'rice', 'terracotta',
+  // region 7 Northeast hills
+  'tea', 'ginger', 'silk', 'bamboo',
+  // region 8 Himalayan foothills
+  'apples', 'herbs', 'timber',
+  // region 9 Kaveri delta and Coromandel coast
+  'bronze',
+  // region 10 Central India mineral belt
+  'lac', 'forest', 'iron', 'coal',
+] as const;
+export type GoodId = (typeof ALL_GOODS)[number];
 
 export interface GoodDef {
   id: GoodId;
@@ -18,14 +40,55 @@ export interface GoodDef {
   rate: number;
   /** the first age it can be made in (1 if not given) */
   age?: 1 | 2 | 3;
+  /** grown in fields or orchards, so the monsoon changes how much is made */
+  farm?: boolean;
+  /** its workshop dirties a river town's water (dyeing, retting, smelting) */
+  dirty?: boolean;
 }
 
+// four kinds of good, priced alike so every region plays fair:
+// a field crop, a staple food, a craft, and a good made from Age 2 on
+const crop = (id: GoodId, emoji: string, farm = true): GoodDef => ({ id, emoji, base: 8, workshopCost: 40, rate: 2, farm: farm || undefined });
+const staple = (id: GoodId, emoji: string, farm = true): GoodDef => ({ id, emoji, base: 6, workshopCost: 30, rate: 3, farm: farm || undefined });
+const craft = (id: GoodId, emoji: string, dirty = false): GoodDef => ({ id, emoji, base: 15, workshopCost: 60, rate: 1, dirty: dirty || undefined });
+const late = (id: GoodId, emoji: string, dirty = false): GoodDef => ({ id, emoji, base: 12, workshopCost: 50, rate: 2, age: 2, dirty: dirty || undefined });
+
 export const GOODS: Record<GoodId, GoodDef> = {
-  kapas: { id: 'kapas', emoji: '☁️', base: 8, workshopCost: 40, rate: 2 },
-  jowar: { id: 'jowar', emoji: '🌾', base: 6, workshopCost: 30, rate: 3 },
-  handloom: { id: 'handloom', emoji: '🧵', base: 15, workshopCost: 60, rate: 1 },
+  kapas: crop('kapas', '☁️'),
+  jowar: staple('jowar', '🌾'),
+  handloom: craft('handloom', '🧵', true),
   // groundnut oil, pressed in Age 2 and later
-  oil: { id: 'oil', emoji: '🫙', base: 12, workshopCost: 50, rate: 2, age: 2 },
+  oil: late('oil', '🫙'),
+  cashew: crop('cashew', '🥜'),
+  fish: staple('fish', '🐟', false),
+  salt: craft('salt', '🧂'),
+  kokum: late('kokum', '🍷'),
+  sugarcane: crop('sugarcane', '🎋'),
+  wheat: staple('wheat', '🌾'),
+  carpet: craft('carpet', '🧶', true),
+  brass: late('brass', '🏺', true),
+  pepper: crop('pepper', '🌶️'),
+  coconut: staple('coconut', '🥥'),
+  coir: craft('coir', '🪢', true),
+  cardamom: late('cardamom', '🫛'),
+  wool: crop('wool', '🐑', false),
+  bajra: staple('bajra', '🌾'),
+  blockprint: late('blockprint', '🎨', true),
+  jute: crop('jute', '🌿'),
+  rice: staple('rice', '🍚'),
+  terracotta: late('terracotta', '🏺'),
+  tea: crop('tea', '🍵'),
+  ginger: staple('ginger', '🫚'),
+  silk: craft('silk', '🧣', true),
+  bamboo: late('bamboo', '🎍'),
+  apples: crop('apples', '🍎'),
+  herbs: staple('herbs', '🌿'),
+  timber: late('timber', '🪵'),
+  bronze: late('bronze', '🔔', true),
+  lac: crop('lac', '🟤', false),
+  forest: staple('forest', '🍃'),
+  iron: craft('iron', '⚒️', true),
+  coal: late('coal', '⛏️', true),
 };
 
 export const goodOf = (id: GoodId) => GOODS[id];

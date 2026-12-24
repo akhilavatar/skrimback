@@ -198,10 +198,16 @@ export function playBots(s0: State): State {
   return s;
 }
 
-/** One bot move at a time, for showing the bots' turns slowly. */
-export function botStep(s: State): State {
-  if (s.over || !s.players[s.current].bot) return s;
+/** The move the bot whose turn it is would make now (null on a person's turn). */
+export function botMove(s: State): Action | null {
+  if (s.over || !s.players[s.current].bot) return null;
   const p = s.players[s.current];
   const roll = rng(s.def.seed * 31 + s.turn * 7 + p.id * 101 + s.actionsLeft);
-  return act(s, chooseAction(s, p.bot ? brainFor(p.bot.style, p.bot.level) : GOOD_TRADER, roll));
+  return chooseAction(s, p.bot ? brainFor(p.bot.style, p.bot.level) : GOOD_TRADER, roll);
+}
+
+/** One bot move at a time, for showing the bots' turns slowly. */
+export function botStep(s: State): State {
+  const a = botMove(s);
+  return a ? act(s, a) : s;
 }
