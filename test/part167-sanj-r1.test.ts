@@ -48,12 +48,12 @@ describe("Part 167 — Sanjeevani round 1", () => {
   });
 
   it("a score over 3,000 is refused", async () => {
-    const r = await play("sanj_rlay", { score: 3_001 });
+    const r = await play("sanj_play", { score: 3_001 });
     expect(r.status).toBe(400);
   });
 
   it("region 1 progress saves, and level 1 pays its reward", async () => {
-    const r = await play("sanj_rlay", { score: 300, level: 1, won: true });
+    const r = await play("sanj_play", { score: 300, level: 1, won: true });
     expect(r.j.coinsAwarded).toBe(levelCoinReward(1));
     const c = await http("POST", "/games/sanj_r1/levels/1/complete", { stars: 3, score: 300 });
     expect(c.status).toBe(200);
@@ -72,17 +72,17 @@ describe("Part 167 — Sanjeevani round 1", () => {
   it("mission 1,001 (region 2, mission 1) pays the mission 1 reward again", async () => {
     const v = `part167-k-${stamp}`;
     await pool.query(`INSERT INTO game_level_progress (user_id, game_type, highest_level) VALUES ($1, 'sanj_r2', 0)`, [v]);
-    const r = await play("sanj_rlay", { score: 50, level: 1_001, won: true }, v);
+    const r = await play("sanj_play", { score: 50, level: 1_001, won: true }, v);
     expect(r.j.coinsAwarded).toBe(levelCoinReward(1));
   });
 
   it("has its own daily limit, separate from the other games", async () => {
     const d = `part167-d-${stamp}`;
     await pool.query(`INSERT INTO coin_transactions (user_id, amount, reason) VALUES ($1, $2, 'game_score_reward_mitti_play')`, [d, config.gamesReward.mittiDailyCoinLimit]);
-    const first = await play("sanj_rlay", { score: 80, level: 1, won: true }, d);
+    const first = await play("sanj_play", { score: 80, level: 1, won: true }, d);
     expect(first.j.coinsAwarded).toBe(levelCoinReward(1));
-    await pool.query(`INSERT INTO coin_transactions (user_id, amount, reason) VALUES ($1, $2, 'game_score_reward_sanj_rlay')`, [d, config.gamesReward.sanjDailyCoinLimit]);
-    const r = await play("sanj_rlay", { score: 80, level: 1, won: true }, d);
+    await pool.query(`INSERT INTO coin_transactions (user_id, amount, reason) VALUES ($1, $2, 'game_score_reward_sanj_play')`, [d, config.gamesReward.sanjDailyCoinLimit]);
+    const r = await play("sanj_play", { score: 80, level: 1, won: true }, d);
     expect(r.j.coinsAwarded).toBe(0);
     expect(r.j.limitReached).toBe(true);
   });
