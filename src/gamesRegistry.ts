@@ -32,7 +32,7 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logInfo, logWarn, logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { gameTypeParamSchema, submitScoreSchema, leaderboardQuerySchema } from "./validators/gamesSchemas.js";
-import { startGameSession, submitScore, getLeaderboard, getOverallLeaderboard, getMyBest, getMyBests } from "./services/gamesService.js";
+import { isServerScoredType, startGameSession, submitScore, getLeaderboard, getOverallLeaderboard, getMyBest, getMyBests } from "./services/gamesService.js";
 import { z } from "zod";
 import { gamesRequestsTotal } from "./metrics/definitions.js";
 
@@ -59,6 +59,12 @@ gamesRouter.post("/games/:gameType/start", requireJwtAuth, (req: Request, res: R
   }
   const { gameType } = paramsParsed.data;
   const userId = req.authUser!.userId;
+  // Vikram aur Betaal's daily and weekly riddles are scored when you answer them.
+  if (isServerScoredType(gameType)) {
+    gamesRequestsTotal.inc({ action: "start", outcome: "invalid" });
+    res.status(400).json({ success: false, error: "This game is scored when you answer the riddle." });
+    return;
+  }
 
   (async () => {
     const allowed = await startLimiter.consume(userId, START_RATE_LIMIT);

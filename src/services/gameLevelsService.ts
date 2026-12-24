@@ -36,6 +36,8 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`mitti_r${i + 1}`, { maxLevel: 1_000 }])),
   // Swayamvar Teer: 10 arenas of 1,000 levels, one progress row per arena.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`teer_a${i + 1}`, { maxLevel: 1_000 }])),
+  // Vikram aur Betaal: 10 trees of 1,000 puzzles, one progress row per tree.
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`betaal_t${i + 1}`, { maxLevel: 1_000 }])),
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
@@ -91,6 +93,20 @@ export function teerArenaOf(level: number): { progressId: string; arena: number;
   const arena = Math.min(TEER_ARENAS, Math.max(1, Math.ceil(level / TEER_ARENA_SIZE)));
   return { progressId: `teer_a${arena}`, arena, localLevel: level - (arena - 1) * TEER_ARENA_SIZE };
 }
+/** Vikram aur Betaal: puzzles 1 to 10,000 in trees of 1,000; a tree opens after puzzle 100 of the one before. */
+export const BETAAL_TREE_SIZE = 1_000;
+export const BETAAL_TREES = 10;
+export const BETAAL_UNLOCK_AFTER = 100;
+/** Overall puzzle (1 to 10,000) -> its tree's progress id and the puzzle inside that tree. */
+export function betaalTreeOf(level: number): { progressId: string; tree: number; localLevel: number } {
+  const tree = Math.min(BETAAL_TREES, Math.max(1, Math.ceil(level / BETAAL_TREE_SIZE)));
+  return { progressId: `betaal_t${tree}`, tree, localLevel: level - (tree - 1) * BETAAL_TREE_SIZE };
+}
+function betaalTreeNumber(gameType: string): number {
+  const m = /^betaal_t(\d+)$/.exec(gameType);
+  return m ? Number(m[1]) : 0;
+}
+
 function teerArenaNumber(gameType: string): number {
   const m = /^teer_a(\d+)$/.exec(gameType);
   return m ? Number(m[1]) : 0;
@@ -143,6 +159,12 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (arena > 1) {
     const before = await getProgress(userId, `teer_a${arena - 1}`);
     if (before.highestLevel < TEER_UNLOCK_AFTER) throw new LevelError(409, `Clear level ${TEER_UNLOCK_AFTER} of the arena before to open this one.`);
+  }
+  // Vikram aur Betaal: tree 2 and later open only after puzzle 100 of the tree before.
+  const tree = betaalTreeNumber(gameType);
+  if (tree > 1) {
+    const before = await getProgress(userId, `betaal_t${tree - 1}`);
+    if (before.highestLevel < BETAAL_UNLOCK_AFTER) throw new LevelError(409, `Solve puzzle ${BETAAL_UNLOCK_AFTER} of the tree before to open this one.`);
   }
   const client = await pool.connect();
   try {
