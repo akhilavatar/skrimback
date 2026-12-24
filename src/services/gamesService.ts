@@ -232,7 +232,7 @@ export function isBetaalType(gameType: string): boolean {
 }
 /** Score types the server scores itself when a riddle is answered: the app can't start or submit them. */
 export function isServerScoredType(gameType: string): boolean {
-  return gameType === "betaal_daily" || gameType === "betaal_weekly";
+  return gameType === "betaal_daily" || gameType === "betaal_weekly" || gameType === "dharma_chakra";
 }
 
 /** The Vanik score types (a scenario, the daily scenario, the weekly region challenge). */
