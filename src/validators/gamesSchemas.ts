@@ -36,6 +36,8 @@ export const GAME_TYPES = [
   "betaal_puzzle", "betaal_daily", "betaal_weekly",
   // Vanik (trading strategy game): a scenario, the daily scenario, the weekly region challenge.
   "vanik_play", "vanik_daily", "vanik_weekly",
+  // UPI Scam Buster (spot the fake message): a round, the daily round, the weekly family challenge.
+  "scam_play", "scam_daily", "scam_weekly",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -97,6 +99,10 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   vanik_play: 10_000,
   vanik_daily: 10_000,
   vanik_weekly: 10_000,
+  // UPI Scam Buster: up to 12 items of 100 points plus a speed bonus of up to 50, and a perfect-round bonus.
+  scam_play: 2_000,
+  scam_daily: 2_000,
+  scam_weekly: 2_000,
 };
 
 export const gameTypeParamSchema = z.object({
