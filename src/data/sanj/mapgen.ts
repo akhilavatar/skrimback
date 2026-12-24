@@ -68,12 +68,25 @@ export function waypoint(g: Grid, from: Spot, to: Spot, field?: Int16Array): Spo
   return { x: (best % g.w) + 0.5, z: Math.floor(best / g.w) + 0.5 };
 }
 
-export interface MapStyle { w: number; h: number; clutter: number; water?: boolean }
+/** How a region's streets look: a city lane, a village, a delta by the water, the hills, the desert, farmland, tea gardens or the mountains. */
+export type Look = 'city' | 'village' | 'delta' | 'ghat' | 'desert' | 'farm' | 'tea' | 'himalaya';
+export interface MapStyle { w: number; h: number; clutter: number; water?: boolean; look?: Look }
+const LOOK: Record<Look, { gap: number; shop: number; clutter: Block['kind'][]; water?: boolean }> = {
+  city: { gap: 0.35, shop: 0.4, clutter: ['cart', 'crates', 'auto', 'tree', 'crates', 'cart'] },
+  village: { gap: 0.6, shop: 0.15, clutter: ['tree', 'tree', 'crates', 'cart', 'wall'] },
+  delta: { gap: 0.55, shop: 0.2, clutter: ['tree', 'crates', 'cart', 'tree'], water: true },
+  ghat: { gap: 0.5, shop: 0.2, clutter: ['tree', 'tree', 'wall', 'crates'] },
+  desert: { gap: 0.7, shop: 0.25, clutter: ['wall', 'crates', 'cart', 'wall'] },
+  farm: { gap: 0.6, shop: 0.1, clutter: ['crates', 'cart', 'tree', 'wall', 'crates'] },
+  tea: { gap: 0.55, shop: 0.15, clutter: ['tree', 'tree', 'tree', 'crates'] },
+  himalaya: { gap: 0.55, shop: 0.2, clutter: ['tree', 'wall', 'wall', 'crates'] },
+};
 
 /** A street block from a seed. */
 export function makeMap(seed: number, style: MapStyle = { w: 22, h: 14, clutter: 10 }): MapDef {
   const r = rng(seed * 2654435761 + 17);
   const { w, h } = style;
+  const look = LOOK[style.look ?? 'city'];
   const blocks: Block[] = [];
   // houses and shops along the top and the bottom, with gaps (lanes) between them
   for (const top of [true, false]) {
@@ -81,8 +94,8 @@ export function makeMap(seed: number, style: MapStyle = { w: 22, h: 14, clutter:
     while (x < w - 1) {
       const bw = 2 + Math.floor(r() * 3), depth = 1.6 + r() * 0.8;
       const x1 = Math.min(w, x + bw);
-      blocks.push(top ? { x0: x, z0: 0, x1, z1: depth, kind: r() < 0.4 ? 'shop' : 'house' } : { x0: x, z0: h - depth, x1, z1: h, kind: r() < 0.4 ? 'shop' : 'house' });
-      x = x1 + (r() < 0.35 ? 1.4 : 0);
+      blocks.push(top ? { x0: x, z0: 0, x1, z1: depth, kind: r() < look.shop ? 'shop' : 'house' } : { x0: x, z0: h - depth, x1, z1: h, kind: r() < look.shop ? 'shop' : 'house' });
+      x = x1 + (r() < look.gap ? 1.4 : 0);
     }
   }
   // the settlement: a wall behind the chai stall
@@ -91,7 +104,7 @@ export function makeMap(seed: number, style: MapStyle = { w: 22, h: 14, clutter:
   const start: Spot = { x: 4.6, z: h / 2 };
   const m: MapDef = { w, h, blocks, safe, start };
   // things in the street, keeping every open spot reachable
-  const kinds: Block['kind'][] = ['cart', 'crates', 'auto', 'tree', 'crates', 'cart'];
+  const kinds = look.clutter;
   let placed = 0;
   for (let tries = 0; tries < 200 && placed < style.clutter; tries++) {
     const kind = kinds[Math.floor(r() * kinds.length)];
@@ -105,7 +118,7 @@ export function makeMap(seed: number, style: MapStyle = { w: 22, h: 14, clutter:
     if (!allConnected(m)) { blocks.pop(); continue; }
     placed++;
   }
-  if (style.water) {
+  if (style.water || look.water) {
     // a pond or a flooded stretch, across part of the street
     const x0 = w * 0.55, z0 = h * 0.38;
     const b: Block = { x0, z0, x1: x0 + 2.4, z1: z0 + 1.6, kind: 'water' };
