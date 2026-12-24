@@ -41,7 +41,7 @@ describe("Part 163 — UPI Scam Buster round 1", () => {
   });
 
   it("level, daily and weekly scores all save", async () => {
-    for (const t of ["gully_play", "gully_daily", "gully_geekly"]) {
+    for (const t of ["gully_play", "gully_daily", "gully_weekly"]) {
       const r = await play(t, { score: 250 });
       expect(r.status).toBe(201);
     }
