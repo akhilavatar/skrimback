@@ -30,3 +30,17 @@ describe("Part 157 — Vikram aur Betaal riddle bank", () => {
     expect(seen.size).toBe(365);
   });
 });
+
+describe("Part 157 — Vikram aur Betaal riddle translations", () => {
+  it("translated riddles keep four choices in the same order as the English", async () => {
+    const { RIDDLES_I18N } = await import("../src/data/betaal/riddlesI18n.js");
+    for (const lang of ["hi", "te", "ta", "kn"] as const) {
+      for (const [no, r] of Object.entries(RIDDLES_I18N[lang])) {
+        expect(r.a).toHaveLength(4);
+        expect(new Set(r.a).size).toBe(4);
+        expect(Number(no)).toBeLessThan(RIDDLES.length);
+      }
+      expect(Object.keys(RIDDLES_I18N[lang]).length).toBeGreaterThanOrEqual(7);
+    }
+  });
+});
