@@ -34,6 +34,8 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`vanara_k${i + 1}`, { maxLevel: 1_000 }])),
   // Mitti: 10 regions of 1,000 seasons, one progress row per region.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`mitti_r${i + 1}`, { maxLevel: 1_000 }])),
+  // Swayamvar Teer: 10 arenas of 1,000 levels, one progress row per arena.
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`teer_a${i + 1}`, { maxLevel: 1_000 }])),
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
@@ -80,6 +82,20 @@ function mittiRegionNumber(gameType: string): number {
   return m ? Number(m[1]) : 0;
 }
 
+/** Swayamvar Teer: levels 1 to 10,000 in arenas of 1,000; an arena opens after level 100 of the one before. */
+export const TEER_ARENA_SIZE = 1_000;
+export const TEER_ARENAS = 10;
+export const TEER_UNLOCK_AFTER = 100;
+/** Overall level (1 to 10,000) -> its arena's progress id and the level inside that arena. */
+export function teerArenaOf(level: number): { progressId: string; arena: number; localLevel: number } {
+  const arena = Math.min(TEER_ARENAS, Math.max(1, Math.ceil(level / TEER_ARENA_SIZE)));
+  return { progressId: `teer_a${arena}`, arena, localLevel: level - (arena - 1) * TEER_ARENA_SIZE };
+}
+function teerArenaNumber(gameType: string): number {
+  const m = /^teer_a(\d+)$/.exec(gameType);
+  return m ? Number(m[1]) : 0;
+}
+
 export class LevelError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -121,6 +137,12 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (region > 1) {
     const before = await getProgress(userId, `mitti_r${region - 1}`);
     if (before.highestLevel < MITTI_UNLOCK_AFTER) throw new LevelError(409, `Finish season ${MITTI_UNLOCK_AFTER} of the region before to open this one.`);
+  }
+  // Swayamvar Teer: arena 2 and later open only after level 100 of the arena before.
+  const arena = teerArenaNumber(gameType);
+  if (arena > 1) {
+    const before = await getProgress(userId, `teer_a${arena - 1}`);
+    if (before.highestLevel < TEER_UNLOCK_AFTER) throw new LevelError(409, `Clear level ${TEER_UNLOCK_AFTER} of the arena before to open this one.`);
   }
   const client = await pool.connect();
   try {

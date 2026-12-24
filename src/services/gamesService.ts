@@ -35,7 +35,7 @@ import { getBalance, creditCoins } from "./coinsService.js";
 import type { CoinBalance } from "./coinsService.js";
 import { awardPulseScore } from "./userStatsService.js";
 import { SCORE_SANITY_CEILING } from "../validators/gamesSchemas.js";
-import { awaazWorldOf, mittiRegionOf, vanaraKingdomOf } from "./gameLevelsService.js";
+import { awaazWorldOf, mittiRegionOf, teerArenaOf, vanaraKingdomOf } from "./gameLevelsService.js";
 import type { GameType } from "../validators/gamesSchemas.js";
 
 // -----------------------------------------------------------------------------
@@ -226,6 +226,11 @@ export function isMittiType(gameType: string): boolean {
   return gameType === "mitti_play" || gameType === "mitti_daily" || gameType === "mitti_weekly" || gameType === "mitti_soil";
 }
 
+/** The Swayamvar Teer score types (a level, the daily shot, the weekly arena challenge). */
+export function isTeerType(gameType: string): boolean {
+  return gameType === "teer_play" || gameType === "teer_daily" || gameType === "teer_weekly";
+}
+
 /** Score game type -> the id its level progress is kept under (gameLevelsService.ts's LEVEL_GAMES). */
 const LEVEL_PROGRESS_ID: Partial<Record<GameType, string>> = {
   snake: "snake", emoji_guess: "emoji_guess", gilli: "gilli", kancha: "kancha", lagori: "lagori",
@@ -269,7 +274,8 @@ export async function submitScore(
   // Vanara Veer works the same way with kingdoms of 1,000 (its daily level has no progress row).
   const awaaz = isAwaazType(gameType) && levelInfo.level !== undefined ? awaazWorldOf(levelInfo.level)
     : gameType === "vanara_play" && levelInfo.level !== undefined ? vanaraKingdomOf(levelInfo.level)
-    : gameType === "mitti_play" && levelInfo.level !== undefined ? mittiRegionOf(levelInfo.level) : null;
+    : gameType === "mitti_play" && levelInfo.level !== undefined ? mittiRegionOf(levelInfo.level)
+    : gameType === "teer_play" && levelInfo.level !== undefined ? teerArenaOf(levelInfo.level) : null;
   const progressId = awaaz ? awaaz.progressId : LEVEL_PROGRESS_ID[gameType];
   const rewardLevel = awaaz ? awaaz.localLevel : levelInfo.level;
   if (levelInfo.level !== undefined && rewardLevel !== undefined && progressId) {
@@ -295,7 +301,8 @@ export async function submitScore(
   // Vanara Veer has the same kind of daily limit, counted on its own.
   const daily = isAwaazType(gameType) ? { prefix: "game_score_reward_awaaz%", limit: config.gamesReward.awaazDailyCoinLimit, name: "Awaaz Uchhal" }
     : isVanaraType(gameType) ? { prefix: "game_score_reward_vanara%", limit: config.gamesReward.vanaraDailyCoinLimit, name: "Vanara Veer" }
-    : isMittiType(gameType) ? { prefix: "game_score_reward_mitti%", limit: config.gamesReward.mittiDailyCoinLimit, name: "Mitti" } : null;
+    : isMittiType(gameType) ? { prefix: "game_score_reward_mitti%", limit: config.gamesReward.mittiDailyCoinLimit, name: "Mitti" }
+    : isTeerType(gameType) ? { prefix: "game_score_reward_teer%", limit: config.gamesReward.teerDailyCoinLimit, name: "Swayamvar Teer" } : null;
   if (daily && coinsAwarded > 0) {
     const today = await pool.query<{ total: string | null }>(
       `SELECT COALESCE(SUM(amount), 0) AS total FROM coin_transactions

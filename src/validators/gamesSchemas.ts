@@ -29,6 +29,8 @@ export const GAME_TYPES = [
   "vanara_play", "vanara_daily", "vanara_speed",
   // Mitti (farming game): a season, the daily farm challenge, the weekly region challenge, and the soil-health board.
   "mitti_play", "mitti_daily", "mitti_weekly", "mitti_soil",
+  // Swayamvar Teer (archery skill shot): a level, the daily shot, the weekly arena challenge.
+  "teer_play", "teer_daily", "teer_weekly",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -78,6 +80,10 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   mitti_daily: 100_000,
   mitti_weekly: 100_000,
   mitti_soil: 1_000,
+  // Swayamvar Teer: 3 arrows of up to 100 points each, plus a perfect-eye bonus and a time bonus.
+  teer_play: 1_000,
+  teer_daily: 1_000,
+  teer_weekly: 1_000,
 };
 
 export const gameTypeParamSchema = z.object({
