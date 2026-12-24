@@ -15,7 +15,7 @@
  * the water dirty and the town unhappy, unless a clean-water works is built.
  */
 import { hash, rng } from './rng.js';
-import type { GoodId } from './goods.js';
+import { ALL_GOODS, GOODS, type GoodId } from './goods.js';
 import type { ScenarioDef, Town } from './sim.js';
 
 export const HUNDI_AMOUNT = 60;
@@ -37,7 +37,7 @@ export const GIFT_POINTS = 4;
 export const BUILT_POINTS = 8;
 
 /** Goods whose workshops dirty a river town's water. */
-export const DIRTY_GOODS: GoodId[] = ['handloom'];
+export const DIRTY_GOODS: GoodId[] = ALL_GOODS.filter((g) => GOODS[g].dirty);
 
 /** The guild works of a scenario: the map's own list, or two chosen from the seed. Every river town gets a clean-water works. */
 export function worksFor(def: ScenarioDef): WorkDef[] {

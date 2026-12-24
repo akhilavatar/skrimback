@@ -16,6 +16,7 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logWarn } from "./logger.js";
 import { actParty, createParty, friendsBoard, getParty, joinParty, leaveParty, PartyError, startParty } from "./services/vanikPartyService.js";
+import { ALL_GOODS } from "./services/vanikParty/engine/goods.js";
 
 export const vanikPartyRouter = Router();
 const readLimiter = new TokenBucketRateLimiter("http-vanik-party-read");
@@ -24,7 +25,8 @@ const READ = { max: 150, windowMs: 60_000 };
 const WRITE = { max: 60, windowMs: 60_000 };
 
 const id = z.number().int().min(0).max(1_000);
-const goods = z.enum(["kapas", "jowar", "handloom", "oil"]);
+// every good in the game, from the same list the rules use
+const goods = z.enum(ALL_GOODS);
 export const actionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("sell"), workshop: id, to: id }),
   z.object({ kind: z.literal("online"), workshop: id, to: id }),
