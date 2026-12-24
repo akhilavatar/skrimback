@@ -1105,6 +1105,8 @@ export interface GamesRewardConfig {
   vanikDailyCoinLimit: number;
   /** UPI Scam Buster (10,000 rounds): the most coins its solo rounds pay one player in one India day. Family challenges pay no coins. Env GAMES_SCAM_DAILY_COIN_LIMIT, default 2,000. */
   scamDailyCoinLimit: number;
+  /** Gully Cricket Super Over (10,000 overs): the most coins its solo overs pay one player in one India day. Friend challenges pay no coins. Env GAMES_GULLY_DAILY_COIN_LIMIT, default 2,000. */
+  gullyDailyCoinLimit: number;
   /** Vikram aur Betaal: coins for answering the daily riddle right, before the streak bonus. Env GAMES_BETAAL_RIDDLE_COINS, default 50. */
   betaalRiddleCoins: number;
   /** Vikram aur Betaal: the India date (YYYY-MM-DD) of riddle number 1. The bank runs in order from that day. Env BETAAL_START_DATE, default 2027-01-01. */
@@ -3207,6 +3209,7 @@ export const config: AppConfig = {
     betaalDailyCoinLimit: parsePositiveInt(process.env.GAMES_BETAAL_DAILY_COIN_LIMIT, 1_000),
     vanikDailyCoinLimit: parsePositiveInt(process.env.GAMES_VANIK_DAILY_COIN_LIMIT, 2_000),
     scamDailyCoinLimit: parsePositiveInt(process.env.GAMES_SCAM_DAILY_COIN_LIMIT, 2_000),
+    gullyDailyCoinLimit: parsePositiveInt(process.env.GAMES_GULLY_DAILY_COIN_LIMIT, 2_000),
     betaalRiddleCoins: parsePositiveInt(process.env.GAMES_BETAAL_RIDDLE_COINS, 50),
     betaalStartDate: /^\d{4}-\d{2}-\d{2}$/.test(process.env.BETAAL_START_DATE ?? "") ? process.env.BETAAL_START_DATE! : "2027-01-01",
     mittiLessonsChecked: (process.env.MITTI_LESSONS_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 500),
