@@ -1115,6 +1115,8 @@ export interface GamesRewardConfig {
   unboundDailyCoinLimit: number;
   /** Shaadi Plate Stack: the most coins its solo plates pay one player in one India day. Env GAMES_PLATE_DAILY_COIN_LIMIT, default 2,000. */
   plateDailyCoinLimit: number;
+  /** Shaadi Plate Stack: coins for the first checked win of the daily plate (inside the daily limit). Env GAMES_PLATE_DAILY_PLATE_COINS, default 120. */
+  plateDailyPlateCoins: number;
   /** Local Train Rush: the most coins its solo stations pay one player in one India day. Env GAMES_TRAIN_DAILY_COIN_LIMIT, default 2,000. */
   trainDailyCoinLimit: number;
   /** coins for the first closed daily case of the day (round 19) */
@@ -3243,6 +3245,7 @@ export const config: AppConfig = {
     sanjDailyCoinLimit: parsePositiveInt(process.env.GAMES_SANJ_DAILY_COIN_LIMIT, 2_000),
     unboundDailyCoinLimit: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_COIN_LIMIT, 2_000),
     plateDailyCoinLimit: parsePositiveInt(process.env.GAMES_PLATE_DAILY_COIN_LIMIT, 2_000),
+    plateDailyPlateCoins: parsePositiveInt(process.env.GAMES_PLATE_DAILY_PLATE_COINS, 120),
     trainDailyCoinLimit: parsePositiveInt(process.env.GAMES_TRAIN_DAILY_COIN_LIMIT, 2_000),
     unboundDailyCaseCoins: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_CASE_COINS, 150),
     unboundWeeklyCoins: parsePositiveInt(process.env.GAMES_UNBOUND_WEEKLY_COINS, 400),
