@@ -148,6 +148,13 @@ export const atDateQuerySchema = z.object({
   years: z.coerce.number().int().min(1).max(12).default(5),
 });
 
+// 3D round J5: planet positions day by day for the moving transits view.
+export const transitPathQuerySchema = z.object({
+  from: dateSchema.refine((d) => wallClockMs(d, "12:00") !== null, "That date doesn't exist"),
+  days: z.coerce.number().int().min(1).max(400).default(365),
+  step: z.coerce.number().int().min(1).max(7).default(1),
+});
+
 export const varshaphalQuerySchema = z.object({
   year: z.coerce.number().int().min(PANCHANG_MIN_YEAR).max(PANCHANG_MAX_YEAR),
   lat: z.coerce.number().min(-66).max(66).optional(),
