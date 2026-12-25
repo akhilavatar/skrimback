@@ -48,6 +48,10 @@ export const GAME_TYPES = [
   "unbound_play", "unbound_daily", "unbound_weekly",
   // Shaadi Plate Stack (a plate, the daily plate, the weekly challenge) and Local Train Rush (a station, the daily rush, the weekly challenge).
   "plate_play", "plate_daily", "plate_weekly", "train_play", "train_daily", "train_weekly",
+  // Nine more games (a level, the daily level, the weekly challenge each): Bullet Train Sprint, Ghat Road Rider,
+  // Auto Wala, Gaadi Park Karo, Chai Tapri Tycoon, Indus Seal Decoder, Gaganyaan Docking, Chandrayaan Rover Run,
+  // Bharat 2047 City Builder.
+  "bullet_play", "bullet_daily", "bullet_weekly", "ride_play", "ride_daily", "ride_weekly", "auto_play", "auto_daily", "auto_weekly", "park_play", "park_daily", "park_weekly", "chai_play", "chai_daily", "chai_weekly", "indus_play", "indus_daily", "indus_weekly", "dock_play", "dock_daily", "dock_weekly", "rover_play", "rover_daily", "rover_weekly", "city_play", "city_daily", "city_weekly",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -137,6 +141,34 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   train_play: 3_000,
   train_daily: 3_000,
   train_weekly: 3_000,
+  // The nine games: up to 3,000 a level (goal, stars, bonuses).
+  bullet_play: 3_000,
+  bullet_daily: 3_000,
+  bullet_weekly: 3_000,
+  ride_play: 3_000,
+  ride_daily: 3_000,
+  ride_weekly: 3_000,
+  auto_play: 3_000,
+  auto_daily: 3_000,
+  auto_weekly: 3_000,
+  park_play: 3_000,
+  park_daily: 3_000,
+  park_weekly: 3_000,
+  chai_play: 3_000,
+  chai_daily: 3_000,
+  chai_weekly: 3_000,
+  indus_play: 3_000,
+  indus_daily: 3_000,
+  indus_weekly: 3_000,
+  dock_play: 3_000,
+  dock_daily: 3_000,
+  dock_weekly: 3_000,
+  rover_play: 3_000,
+  rover_daily: 3_000,
+  rover_weekly: 3_000,
+  city_play: 3_000,
+  city_daily: 3_000,
+  city_weekly: 3_000,
 };
 
 export const gameTypeParamSchema = z.object({
