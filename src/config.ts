@@ -31,6 +31,14 @@ const csv = (raw: string | undefined): string[] =>
 const creatorGamesStorageFromEnv = (raw: string | undefined, s3Configured: boolean): "s3" | "local" =>
   raw === "s3" || raw === "local" ? raw : s3Configured ? "s3" : "local";
 
+/** An https:// URL from env, or null when empty or not https (http:// is allowed for localhost only). */
+const httpsUrlOrNull = (raw: string | undefined): string | null => {
+  const v = (raw ?? "").trim();
+  if (!v) return null;
+  if (/^https:\/\//i.test(v) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(v)) return v;
+  return null;
+};
+
 const boolFromEnv = (raw: string | undefined, fallback: boolean): boolean => {
   if (raw === undefined) return fallback;
   return raw.toLowerCase() === "true" || raw === "1";
@@ -721,6 +729,15 @@ export interface RailConfig {
   enabled: boolean;
   /** Round 3: search, trains, stations, status. */
   readRateLimit: RateLimitRule;
+  /**
+   * Round 4: the base map. A Protomaps PMTiles file of India built from
+   * OpenStreetMap, on our own storage (S3/CloudFront or any HTTPS host), and
+   * optionally a glyphs URL for place names ("{fontstack}/{range}.pbf").
+   * Empty = the app draws the route on a plain background, no base map.
+   * Env RAIL_MAP_PMTILES_URL, RAIL_MAP_GLYPHS_URL.
+   */
+  mapPmtilesUrl: string | null;
+  mapGlyphsUrl: string | null;
 }
 
 export interface JyotishConfig {
@@ -3141,6 +3158,8 @@ export const config: AppConfig = {
   rail: {
     enabled: boolFromEnv(process.env.RAIL_ENABLED, false),
     readRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_RAIL_READ", 120, 60 * 1000),
+    mapPmtilesUrl: httpsUrlOrNull(process.env.RAIL_MAP_PMTILES_URL),
+    mapGlyphsUrl: httpsUrlOrNull(process.env.RAIL_MAP_GLYPHS_URL),
   },
 
   // Jyotish Mitra round 1 (see JyotishConfig).

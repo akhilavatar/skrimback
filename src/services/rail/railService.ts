@@ -138,3 +138,19 @@ export async function railCounts(): Promise<{ stations: number; trains: number; 
   );
   return r.rows[0];
 }
+
+export interface RouteRow {
+  points: Array<[number, number]>;
+  stopKm: Array<number | null>;
+  lengthKm: number;
+  kind: "tracks" | "mixed" | "straight";
+  builtAt: string;
+}
+
+/** Round 4: a train's route line, or null when none has been built yet. */
+export async function getRoute(number: string): Promise<RouteRow | null> {
+  const r = await pool.query(`SELECT points, stop_km, length_km, kind, built_at FROM rail_routes WHERE train_number = $1`, [number]);
+  if (r.rowCount === 0) return null;
+  const x: any = r.rows[0];
+  return { points: x.points, stopKm: x.stop_km, lengthKm: Number(x.length_km), kind: x.kind, builtAt: new Date(x.built_at).toISOString() };
+}

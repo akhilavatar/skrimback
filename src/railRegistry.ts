@@ -8,6 +8,9 @@
 //   GET /rail/trains/:number         round 3: one train and its stops (times in minutes after
 //                                    00:00 India time on the run date; see src/data/rail/time.ts)
 //   GET /rail/stations/:code         round 3: one station and every train that calls there
+//   GET /rail/trains/:number/route   round 4: the train's route line ([lon, lat] points, km of
+//                                    each stop, "tracks" / "mixed" / "straight"), or route: null
+// /rail/status also gives the base map settings (round 4).
 //
 // Timetable data only: nothing here is about users, so reads aren't logged.
 // -----------------------------------------------------------------------------
@@ -18,7 +21,7 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { railSearchQuerySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
-import { getStation, getTrain, listSources, railCounts, searchRail } from "./services/rail/railService.js";
+import { getRoute, getStation, getTrain, listSources, railCounts, searchRail } from "./services/rail/railService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-rail-read");
 
@@ -40,7 +43,13 @@ railRouter.get("/rail/status", requireJwtAuth, (req: Request, res: Response, nex
   (async () => {
     if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
     const [sources, counts] = await Promise.all([listSources(), railCounts()]);
-    res.set("Cache-Control", "private, max-age=300").json({ success: true, enabled: true, sources, counts });
+    res.set("Cache-Control", "private, max-age=300").json({
+      success: true,
+      enabled: true,
+      sources,
+      counts,
+      map: { pmtilesUrl: config.rail.mapPmtilesUrl, glyphsUrl: config.rail.mapGlyphsUrl },
+    });
   })().catch(next);
 });
 
@@ -91,5 +100,19 @@ railRouter.get("/rail/stations/:code", requireJwtAuth, (req: Request, res: Respo
       return;
     }
     res.set("Cache-Control", "private, max-age=600").json({ success: true, ...result });
+  })().catch(next);
+});
+
+railRouter.get("/rail/trains/:number/route", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = trainParamSchema.safeParse(req.params);
+  if (!parsed.success) {
+    sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid train number");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    const route = await getRoute(parsed.data.number);
+    res.set("Cache-Control", "private, max-age=3600").json({ success: true, route });
   })().catch(next);
 });

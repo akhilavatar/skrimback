@@ -74,4 +74,14 @@ describe("Part 189 — Skrim Rail search and timetable", () => {
     expect(r.j.station).toMatchObject({ code: "XTB", name: "Test Beta" });
     expect(r.j.trains.find((t: any) => t.number === RAIL_FIXTURE.train)).toMatchObject({ arr: 420, dep: 425, seq: 2 });
   });
+
+  it("round 4: gives the route line and the map settings", async () => {
+    const r = await http(`/rail/trains/${RAIL_FIXTURE.train}/route`);
+    expect(r.status).toBe(200);
+    expect(r.j.route.kind).toBe("tracks");
+    expect(r.j.route.points).toHaveLength(4);
+    expect(r.j.route.stopKm[3]).toBeCloseTo(r.j.route.lengthKm, 3);
+    expect((await http("/rail/trains/ZZ999/route")).j.route).toBeNull();
+    expect((await http("/rail/status")).j.map).toEqual({ pmtilesUrl: null, glyphsUrl: null });
+  });
 });
