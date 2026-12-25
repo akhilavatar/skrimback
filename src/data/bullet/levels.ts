@@ -13,7 +13,7 @@ import { SEEDS } from './seeds.js';
 export const LINE_SIZE = 1_000;
 export const LINE_COUNT = 10;
 /** Lines whose stations are made so far. */
-export const LINES_MADE = 5;
+export const LINES_MADE = 10;
 
 const kmh = (k: number) => Math.round((k / 3.6) * 100) / 100;
 const lv = (id: number, stops: number[], o: Partial<LineDef> = {}, goal: Goal = { kind: 'stop' }): LineDef => ({

@@ -11,4 +11,12 @@ export const SEEDS: Record<number, number> = {
   2434: 1, 2984: 1,
   // line 4: every station works with its first seed
   // line 5: every station works with its first seed
+  // line 6: every station works with its first seed
+  // line 7 (1 station)
+  6927: 1,
+  // line 8 (1 station)
+  7418: 1,
+  // line 9 (2 stations)
+  8304: 1, 8548: 1,
+  // line 10: every station works with its first seed
 };
