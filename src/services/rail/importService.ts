@@ -36,7 +36,7 @@ export interface ImportCounts {
 
 const CHUNK = 2000;
 
-async function upsertSource(client: PoolClient, s: DataSourceInput): Promise<void> {
+export async function upsertSource(client: PoolClient, s: DataSourceInput): Promise<void> {
   await client.query(
     `INSERT INTO rail_data_sources (id, name, licence, attribution, url, version, notes, imported_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7, now())

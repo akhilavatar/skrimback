@@ -42,6 +42,8 @@
 //   PUT    /rail/admin/trains/:number/stops/:seq    round 12: correct one stop's times
 //   DELETE /rail/admin/trains/:number/stops/:seq    round 12: drop a correction
 // /rail/status also says whether the caller is a Skrim Rail admin (round 12).
+// round 14: a place in POST /rail/journeys/:id/points may be a phone tower's ids
+// (kind "cell", cell {radio, mcc, mnc, lac, cid}); it's looked up in rail_cells.
 // /rail/status also gives the base map settings (round 4) and the consent version (round 6).
 // PRIVACY: places are never logged; audit entries carry counts only.
 //
@@ -57,6 +59,7 @@ import { addReportSchema, correctionSchema, createShareSchema, deleteMineSchema,
 import { deleteMine, mySummary } from "./services/rail/privacyService.js";
 import { isRailAdmin, listCorrections, railQuality, removeCorrection, setCorrection } from "./services/rail/adminService.js";
 import { addReport, myReports, runReports } from "./services/rail/reportService.js";
+import { resolveCellPoints } from "./services/rail/cellService.js";
 import { addWatchSchema, boardQuerySchema, endJourneySchema, updateWatchSchema, watchParamSchema, journeyParamSchema, liveQuerySchema, pointsBodySchema, railSearchQuerySchema, startJourneySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
 import { activeJourney, addPoints, endJourney, startJourney } from "./services/rail/journeyService.js";
 import { pickRunDate } from "./data/rail/estimate.js";
@@ -273,15 +276,17 @@ railRouter.post("/rail/journeys/:id/points", requireJwtAuth, (req: Request, res:
       sendValidationError(res, `Send at most ${config.rail.maxPointsPerUpload} places at a time.`);
       return;
     }
-    const r = await addPoints(userId, p.data.id, b.data.points);
+    // round 14: phone towers become rough places; unknown towers are dropped
+    const resolved = await resolveCellPoints(b.data.points);
+    const r = await addPoints(userId, p.data.id, resolved.points);
     if (!r) {
       res.status(404).json({ success: false, error: "That journey isn't open." });
       return;
     }
     const bundle = await trainBundle(r.journey.trainNumber);
     const crowd = bundle ? await processFixes(bundle, r.stored) : { accepted: 0, rejected: r.stored.length, ignoredRider: false };
-    logAudit("rail_points_received", { journeyId: r.journey.id, stored: r.stored.length, dropped: r.dropped, accepted: crowd.accepted, rejected: crowd.rejected, actorUserId: userId }, true);
-    res.json({ success: true, stored: r.stored.length, dropped: r.dropped, accepted: crowd.accepted, rejected: crowd.rejected });
+    logAudit("rail_points_received", { journeyId: r.journey.id, stored: r.stored.length, dropped: r.dropped + resolved.unknownCells, unknownCells: resolved.unknownCells, accepted: crowd.accepted, rejected: crowd.rejected, actorUserId: userId }, true);
+    res.json({ success: true, stored: r.stored.length, dropped: r.dropped + resolved.unknownCells, accepted: crowd.accepted, rejected: crowd.rejected });
   })().catch(next);
 });
 

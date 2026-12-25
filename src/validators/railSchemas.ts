@@ -37,15 +37,26 @@ export const startJourneySchema = z.object({
 
 export const journeyParamSchema = z.object({ id: z.string().uuid("Unknown journey") });
 
-export const pointSchema = z.object({
-  lat: z.number().min(6).max(37.5),
-  lon: z.number().min(68).max(97.5),
-  accuracy: z.number().min(0).max(50_000).nullable().optional(),
-  speed: z.number().min(0).max(150).nullable().optional(),
-  heading: z.number().min(0).max(360).nullable().optional(),
-  at: z.number().int().positive(),
-  kind: z.enum(["gps", "cell"]).default("gps"),
+// round 14: a "cell" place may come as the tower's ids (no lat/lon); the server looks the tower up
+export const cellIdsSchema = z.object({
+  radio: z.enum(["GSM", "UMTS", "LTE", "NR", "CDMA", "gsm", "umts", "lte", "nr", "cdma"]),
+  mcc: z.number().int().min(100).max(999),
+  mnc: z.number().int().min(0).max(999),
+  lac: z.number().int().min(0).max(16_777_215),
+  cid: z.number().int().min(0).max(68_719_476_735),
 });
+export const pointSchema = z
+  .object({
+    lat: z.number().min(6).max(37.5).nullable().optional(),
+    lon: z.number().min(68).max(97.5).nullable().optional(),
+    accuracy: z.number().min(0).max(50_000).nullable().optional(),
+    speed: z.number().min(0).max(150).nullable().optional(),
+    heading: z.number().min(0).max(360).nullable().optional(),
+    at: z.number().int().positive(),
+    kind: z.enum(["gps", "cell"]).default("gps"),
+    cell: cellIdsSchema.nullable().optional(),
+  })
+  .refine((p) => (p.lat != null && p.lon != null) || (p.kind === "cell" && !!p.cell), { message: "Each place needs lat and lon, or a phone tower" });
 
 export const pointsBodySchema = z.object({ points: z.array(pointSchema).min(1).max(100) });
 export const endJourneySchema = z.object({ reason: z.enum(["user", "arrived"]).default("user") });
