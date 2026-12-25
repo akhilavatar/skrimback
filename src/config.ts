@@ -1559,6 +1559,27 @@ export interface WebPushConfig {
   subject: string;
 }
 
+/**
+ * Skrim Rail round 16: pushes to the Android and iOS apps through Firebase
+ * Cloud Messaging (HTTP v1). Set all three from a Firebase service account
+ * (Project settings → Service accounts → Generate new private key):
+ * FCM_PROJECT_ID, FCM_CLIENT_EMAIL, FCM_PRIVATE_KEY (the "private_key" value;
+ * literal \n in it are turned into line breaks). Unset = phone-app pushes off.
+ */
+export interface NativePushConfig {
+  projectId: string;
+  clientEmail: string;
+  privateKey: string;
+}
+
+function buildNativePushConfig(): NativePushConfig | undefined {
+  const projectId = process.env.FCM_PROJECT_ID?.trim();
+  const clientEmail = process.env.FCM_CLIENT_EMAIL?.trim();
+  const privateKey = process.env.FCM_PRIVATE_KEY?.replace(/\\n/g, "\n").trim();
+  if (!projectId || !clientEmail || !privateKey) return undefined;
+  return { projectId, clientEmail, privateKey };
+}
+
 // -----------------------------------------------------------------------------
 // Feature: real Web Push — POST/DELETE /push/subscribe, GET
 // /push/subscriptions, GET /push/vapid-public-key
@@ -2784,6 +2805,8 @@ export interface AppConfig {
 
   /** Feature: real Web Push. `undefined` unless VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY/VAPID_SUBJECT are all set — see WebPushConfig's doc comment above. */
   webPush: WebPushConfig | undefined;
+  /** Skrim Rail round 16: phone-app pushes through FCM (see NativePushConfig). */
+  nativePush: NativePushConfig | undefined;
   /** POST/DELETE /push/subscribe, GET /push/subscriptions, GET /push/vapid-public-key route rate limits (see PushSubscriptionsRateLimitConfig doc comment). */
   pushSubscriptionsRateLimits: PushSubscriptionsRateLimitConfig;
 
@@ -3441,6 +3464,7 @@ export const config: AppConfig = {
   // Feature: real Web Push — see WebPushConfig's doc comment for why this
   // is optional.
   webPush: buildWebPushConfig(env),
+  nativePush: buildNativePushConfig(),
 
   // See PushSubscriptionsRateLimitConfig's doc comment for the full
   // magnitude reasoning.
