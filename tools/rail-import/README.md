@@ -37,3 +37,27 @@ The report lists every problem: trains dropped (times going backwards,
 impossible speeds, fewer than 2 stops) and warnings (stations without a map
 place, unknown run days, fast sections). Fix what you can in your own JSON and
 import it last.
+
+## 2. Track lines (round 2): `routes.ts`
+
+Builds one route line per train along OpenStreetMap's railway lines, so the
+map and the "where is the train" maths follow the real tracks. Where tracks
+are missing, that part is a straight line between stations and the route is
+marked "mixed" or "straight".
+
+```
+# 1. railway lines for India (needs osmium-tool and GDAL; about 1.5 GB download)
+#    https://download.geofabrik.de/asia/india.html -> india-latest.osm.pbf
+osmium tags-filter india-latest.osm.pbf w/railway=rail -o india-rail.osm.pbf
+ogr2ogr -f GeoJSON india-rail.geojson india-rail.osm.pbf lines
+
+# 2. build and load (same timetable flags as the import; --trains to try a few first)
+node --max-old-space-size=8192 node_modules/.bin/tsx tools/rail-import/routes.ts \
+  --format gov-csv --file ./rail-data/timetable.csv --places ./rail-data/stations.json \
+  --lines ./rail-data/india-rail.geojson --version 2026-12-25 --sql-out ./rail-data/routes.sql
+docker compose -f docker-compose.local.yml exec -T postgres psql -U skrimchat -d skrimchat_signaling < ./rail-data/routes.sql
+```
+
+OpenStreetMap data is under the ODbL: the app shows "© OpenStreetMap
+contributors". Share-alike only applies if we hand out a changed copy of the
+map database itself, never to SkrimChat's code.
