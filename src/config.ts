@@ -719,6 +719,8 @@ export interface CreatorGamesConfig {
 export interface RailConfig {
   /** Round 1: the switch. Env RAIL_ENABLED, default false. */
   enabled: boolean;
+  /** Round 3: search, trains, stations, status. */
+  readRateLimit: RateLimitRule;
 }
 
 export interface JyotishConfig {
@@ -3138,6 +3140,7 @@ export const config: AppConfig = {
   // Skrim Rail (see RailConfig).
   rail: {
     enabled: boolFromEnv(process.env.RAIL_ENABLED, false),
+    readRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_RAIL_READ", 120, 60 * 1000),
   },
 
   // Jyotish Mitra round 1 (see JyotishConfig).

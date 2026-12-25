@@ -1,0 +1,140 @@
+// -----------------------------------------------------------------------------
+// src/services/rail/railService.ts — Skrim Rail: reading the timetable.
+//
+// Round 3: search, one train with its stops, one station with the trains
+// that call there, and the data sources (for the "About data" screen).
+// -----------------------------------------------------------------------------
+import { pool } from "../../db/pool.js";
+
+export interface TrainSummary {
+  number: string;
+  name: string;
+  type: string | null;
+  runDays: number;
+  runDaysChecked: boolean;
+  fromCode: string;
+  toCode: string;
+  fromName: string | null;
+  toName: string | null;
+}
+
+export interface StopRow {
+  seq: number;
+  code: string;
+  name: string;
+  arr: number | null;
+  dep: number | null;
+  km: number | null;
+  lat: number | null;
+  lon: number | null;
+}
+
+export interface StationRow {
+  code: string;
+  name: string;
+  state: string | null;
+  zone: string | null;
+  lat: number | null;
+  lon: number | null;
+}
+
+const TRAIN_SELECT = `SELECT t.number, t.name, t.train_type, t.run_days, t.run_days_checked, t.from_code, t.to_code,
+       fs.name AS from_name, ts.name AS to_name
+  FROM rail_trains t
+  LEFT JOIN rail_stations fs ON fs.code = t.from_code
+  LEFT JOIN rail_stations ts ON ts.code = t.to_code`;
+
+function mapTrain(r: any): TrainSummary {
+  return {
+    number: r.number,
+    name: r.name,
+    type: r.train_type ?? null,
+    runDays: Number(r.run_days),
+    runDaysChecked: !!r.run_days_checked,
+    fromCode: r.from_code,
+    toCode: r.to_code,
+    fromName: r.from_name ?? null,
+    toName: r.to_name ?? null,
+  };
+}
+
+function mapStation(r: any): StationRow {
+  return { code: r.code, name: r.name, state: r.state ?? null, zone: r.zone ?? null, lat: r.lat ?? null, lon: r.lon ?? null };
+}
+
+/** Trains by number (starts with) or name (contains); stations by code (starts with) or name (starts with, or any word). */
+export async function searchRail(q: string, limit = 20): Promise<{ trains: TrainSummary[]; stations: StationRow[] }> {
+  const up = q.toUpperCase();
+  const low = q.toLowerCase();
+  const trains = await pool.query(
+    `${TRAIN_SELECT}
+      WHERE t.active AND (t.number LIKE $1 || '%' OR lower(t.name) LIKE '%' || $2 || '%')
+      ORDER BY (t.number = $1) DESC, (t.number LIKE $1 || '%') DESC, t.number
+      LIMIT $3`,
+    [up, low, limit],
+  );
+  const stations = await pool.query(
+    `SELECT code, name, state, zone, lat, lon FROM rail_stations
+      WHERE code LIKE $1 || '%' OR lower(name) LIKE $2 || '%' OR lower(name) LIKE '% ' || $2 || '%'
+         OR EXISTS (SELECT 1 FROM unnest(alt_names) a WHERE lower(a) LIKE $2 || '%')
+      ORDER BY (code = $1) DESC, (lower(name) LIKE $2 || '%') DESC, name
+      LIMIT $3`,
+    [up, low, limit],
+  );
+  return { trains: trains.rows.map(mapTrain), stations: stations.rows.map(mapStation) };
+}
+
+export async function getTrain(number: string): Promise<{ train: TrainSummary; stops: StopRow[] } | null> {
+  const t = await pool.query(`${TRAIN_SELECT} WHERE t.number = $1 AND t.active`, [number]);
+  if (t.rowCount === 0) return null;
+  const stops = await pool.query(
+    `SELECT s.seq, s.station_code AS code, coalesce(st.name, s.station_code) AS name, s.arr_min, s.dep_min, s.km, st.lat, st.lon
+       FROM rail_train_stops s LEFT JOIN rail_stations st ON st.code = s.station_code
+      WHERE s.train_number = $1 ORDER BY s.seq`,
+    [number],
+  );
+  return {
+    train: mapTrain(t.rows[0]),
+    stops: stops.rows.map((r: any) => ({ seq: r.seq, code: r.code, name: r.name, arr: r.arr_min, dep: r.dep_min, km: r.km, lat: r.lat, lon: r.lon })),
+  };
+}
+
+export interface StationTrain {
+  number: string;
+  name: string;
+  runDays: number;
+  seq: number;
+  arr: number | null;
+  dep: number | null;
+  fromCode: string;
+  toCode: string;
+}
+
+export async function getStation(code: string, limit = 400): Promise<{ station: StationRow; trains: StationTrain[] } | null> {
+  const s = await pool.query(`SELECT code, name, state, zone, lat, lon FROM rail_stations WHERE code = $1`, [code]);
+  if (s.rowCount === 0) return null;
+  const trains = await pool.query(
+    `SELECT t.number, t.name, t.run_days, t.from_code, t.to_code, st.seq, st.arr_min, st.dep_min
+       FROM rail_train_stops st JOIN rail_trains t ON t.number = st.train_number AND t.active
+      WHERE st.station_code = $1
+      ORDER BY mod(coalesce(st.dep_min, st.arr_min), 1440), t.number
+      LIMIT $2`,
+    [code, limit],
+  );
+  return {
+    station: mapStation(s.rows[0]),
+    trains: trains.rows.map((r: any) => ({ number: r.number, name: r.name, runDays: Number(r.run_days), seq: r.seq, arr: r.arr_min, dep: r.dep_min, fromCode: r.from_code, toCode: r.to_code })),
+  };
+}
+
+export async function listSources(): Promise<Array<{ id: string; name: string; licence: string; attribution: string; url: string | null; version: string; importedAt: string }>> {
+  const r = await pool.query(`SELECT id, name, licence, attribution, url, version, imported_at FROM rail_data_sources ORDER BY id`);
+  return r.rows.map((x: any) => ({ id: x.id, name: x.name, licence: x.licence, attribution: x.attribution, url: x.url ?? null, version: x.version, importedAt: new Date(x.imported_at).toISOString() }));
+}
+
+export async function railCounts(): Promise<{ stations: number; trains: number; routes: number }> {
+  const r = await pool.query(
+    `SELECT (SELECT count(*) FROM rail_stations)::int AS stations, (SELECT count(*) FROM rail_trains WHERE active)::int AS trains, (SELECT count(*) FROM rail_routes)::int AS routes`,
+  );
+  return r.rows[0];
+}

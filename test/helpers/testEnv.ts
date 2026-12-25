@@ -132,3 +132,6 @@ process.env.WEBAUTHN_ORIGINS = `http://localhost:${TEST_PORT}`;
 process.env.VAPID_PUBLIC_KEY = "BFkJoGU39KQG5u8QYxLwj_vB4rVK5fEgCZ7eGY6xkc5OTOMREvg6NO3v09rRR-bASqPIeeaocb2DdZmMg8DJVkA";
 process.env.VAPID_PRIVATE_KEY = "-hkw5tbiu9vJNsg8G6nmfBeAozBKnBPsBC5kyrNJNic";
 process.env.VAPID_SUBJECT = "mailto:test@skrimchat.invalid";
+
+// Skrim Rail: on for the test run (part 189 turns it off for one check).
+process.env.RAIL_ENABLED = "true";

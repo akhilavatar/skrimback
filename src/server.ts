@@ -87,6 +87,7 @@ import { sanjOutbreakRouter } from "./sanjOutbreakRegistry.js";
 import { replayDailyRouter } from "./replayDailyRegistry.js";
 import { unboundSpecialRouter } from "./unboundSpecialRegistry.js";
 import { creatorGamesRouter } from "./creatorGamesRegistry.js";
+import { railRouter } from "./railRegistry.js";
 import { mountCreatorGameFiles } from "./creatorGameFilesServe.js";
 import { createAdminSystemRouter } from "./adminSystemRegistry.js";
 import { snlPartyRouter } from "./snlPartyRegistry.js";
@@ -4265,6 +4266,8 @@ app.use(replayDailyRouter);
 app.use(unboundSpecialRouter);
 // Creator round 4: creator-made games (upload; review comes in round 6).
 app.use(creatorGamesRouter);
+// Skrim Rail (train tracker): every /rail route is 404 until RAIL_ENABLED=true.
+app.use(railRouter);
 // Creator round 5: serves locally stored game files (Docker on your computer only).
 mountCreatorGameFiles(app);
 // Round 11 (ADM-I05): read-only health card for listed admins (404 for everyone else).
