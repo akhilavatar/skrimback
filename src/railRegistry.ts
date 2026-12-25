@@ -12,6 +12,8 @@
 //                                    each stop, "tracks" / "mixed" / "straight"), or route: null
 //   GET /rail/trains/:number/live?date=  round 5: where the train should be now by its timetable
 //                                    (label "timetable_estimate"), its expected time at every stop.
+//                                    round 7: riders' places on top ("live_riders", "last_known",
+//                                    "cell_based"), with the delay worked out from them.
 //                                    date = the run date (the day it left its first station);
 //                                    without it, the run that matters now.
 //   POST /rail/journeys              round 6: "I'm on this train" (needs the current consent version)
@@ -33,7 +35,8 @@ import { endJourneySchema, journeyParamSchema, liveQuerySchema, pointsBodySchema
 import { activeJourney, addPoints, endJourney, startJourney } from "./services/rail/journeyService.js";
 import { pickRunDate } from "./data/rail/estimate.js";
 import { logAudit } from "./logger.js";
-import { timetableView, trainBundle } from "./services/rail/liveService.js";
+import { liveView, trainBundle } from "./services/rail/liveService.js";
+import { dropRider, processFixes } from "./services/rail/crowdService.js";
 import { addDays, istDate, runsOn } from "./data/rail/time.js";
 import { getRoute, getStation, getTrain, listSources, railCounts, searchRail } from "./services/rail/railService.js";
 
@@ -159,7 +162,7 @@ railRouter.get("/rail/trains/:number/live", requireJwtAuth, (req: Request, res: 
         return;
       }
     }
-    const live = await timetableView(p.data.number, now, date);
+    const live = await liveView(p.data.number, now, date);
     if (live === null) {
       res.status(404).json({ success: false, error: "We don't have that train." });
       return;
@@ -244,8 +247,10 @@ railRouter.post("/rail/journeys/:id/points", requireJwtAuth, (req: Request, res:
       res.status(404).json({ success: false, error: "That journey isn't open." });
       return;
     }
-    logAudit("rail_points_received", { journeyId: r.journey.id, stored: r.stored.length, dropped: r.dropped, actorUserId: userId }, true);
-    res.json({ success: true, stored: r.stored.length, dropped: r.dropped });
+    const bundle = await trainBundle(r.journey.trainNumber);
+    const crowd = bundle ? await processFixes(bundle, r.stored) : { accepted: 0, rejected: r.stored.length, ignoredRider: false };
+    logAudit("rail_points_received", { journeyId: r.journey.id, stored: r.stored.length, dropped: r.dropped, accepted: crowd.accepted, rejected: crowd.rejected, actorUserId: userId }, true);
+    res.json({ success: true, stored: r.stored.length, dropped: r.dropped, accepted: crowd.accepted, rejected: crowd.rejected });
   })().catch(next);
 });
 
@@ -264,6 +269,7 @@ railRouter.post("/rail/journeys/:id/end", requireJwtAuth, (req: Request, res: Re
       res.status(404).json({ success: false, error: "That journey isn't open." });
       return;
     }
+    await dropRider(j.trainNumber, j.runDate, j.id);
     logAudit("rail_journey_ended", { journeyId: j.id, reason: b.data.reason, actorUserId: userId }, true);
     res.json({ success: true, journey: j });
   })().catch(next);

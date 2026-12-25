@@ -758,6 +758,15 @@ export interface RailConfig {
   retentionIntervalMs: number;
   writeRateLimit: RateLimitRule;
   pointsRateLimit: RateLimitRule;
+  /**
+   * Round 7: the crowd engine. A place farther than this from the route line
+   * is "off the tracks"; a rider with this many failed places in an hour is
+   * left out for the hour; a crowd place stays as "last known" for this long.
+   * Env RAIL_MAX_OFF_TRACK_M (1500), RAIL_REJECT_LIMIT (30), RAIL_LAST_KNOWN_MIN (30).
+   */
+  maxOffTrackM: number;
+  rejectLimit: number;
+  lastKnownMin: number;
 }
 
 export interface JyotishConfig {
@@ -3189,6 +3198,9 @@ export const config: AppConfig = {
     retentionIntervalMs: parsePositiveInt(process.env.RAIL_RETENTION_INTERVAL_MS, 30 * 60 * 1000),
     writeRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_RAIL_WRITE", 30, 60 * 1000),
     pointsRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_RAIL_POINTS", 20, 60 * 1000),
+    maxOffTrackM: parsePositiveInt(process.env.RAIL_MAX_OFF_TRACK_M, 1500),
+    rejectLimit: parsePositiveInt(process.env.RAIL_REJECT_LIMIT, 30),
+    lastKnownMin: parsePositiveInt(process.env.RAIL_LAST_KNOWN_MIN, 30),
   },
 
   // Jyotish Mitra round 1 (see JyotishConfig).
