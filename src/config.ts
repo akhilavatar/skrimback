@@ -1111,6 +1111,8 @@ export interface GamesRewardConfig {
   dharmaDailyCoinLimit: number;
   /** Sanjeevani: Bharat Reborn (10,000 missions): the most coins its solo missions pay one player in one India day. Env GAMES_SANJ_DAILY_COIN_LIMIT, default 2,000. */
   sanjDailyCoinLimit: number;
+  /** India Unbound (10,000 cases): the most coins its solo cases pay one player in one India day. Env GAMES_UNBOUND_DAILY_COIN_LIMIT, default 2,000. */
+  unboundDailyCoinLimit: number;
   /** Coins for the first Chakravyuha break of the day (within Dharmakshetra's daily limit). Env GAMES_DHARMA_CHAKRA_COINS. */
   dharmaChakraCoins: number;
   /** Coins for the first won Sanjeevani daily outbreak of the day (within Sanjeevani's daily limit). Env GAMES_SANJ_OUTBREAK_COINS. */
@@ -3231,6 +3233,7 @@ export const config: AppConfig = {
     gullyDailyCoinLimit: parsePositiveInt(process.env.GAMES_GULLY_DAILY_COIN_LIMIT, 2_000),
     dharmaDailyCoinLimit: parsePositiveInt(process.env.GAMES_DHARMA_DAILY_COIN_LIMIT, 2_000),
     sanjDailyCoinLimit: parsePositiveInt(process.env.GAMES_SANJ_DAILY_COIN_LIMIT, 2_000),
+    unboundDailyCoinLimit: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_COIN_LIMIT, 2_000),
     dharmaChakraCoins: parsePositiveInt(process.env.GAMES_DHARMA_CHAKRA_COINS, 100),
     sanjOutbreakCoins: parsePositiveInt(process.env.GAMES_SANJ_OUTBREAK_COINS, 100),
     betaalRiddleCoins: parsePositiveInt(process.env.GAMES_BETAAL_RIDDLE_COINS, 50),
