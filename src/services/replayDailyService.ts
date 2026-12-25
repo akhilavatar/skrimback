@@ -27,6 +27,9 @@ import { replay as replayBullet, result as bulletResult } from "../data/bullet/s
 import { ROUTES_MADE as RIDE_MADE } from "../data/ride/made.js";
 import { dailyRide, decode as decodeRide } from "../data/ride/daily.js";
 import { replay as replayRide, result as rideResult } from "../data/road/sim.js";
+import { CITIES_MADE as AUTO_MADE } from "../data/auto/made.js";
+import { dailyShift, decode as decodeAuto } from "../data/auto/daily.js";
+import { replay as replayAuto, result as autoResult } from "../data/auto/sim.js";
 
 export class ReplayDailyError extends Error { constructor(public status: number, message: string) { super(message); } }
 /** A run that started before 6 AM may still be sent for a few minutes after the new day begins. */
@@ -101,6 +104,20 @@ export const REPLAY_GAMES: Record<string, ReplayGame> = {
     coins: () => config.gamesReward.rideDailyRideCoins,
     limit: () => config.gamesReward.rideDailyCoinLimit,
     reason: "game_score_reward_ride",
+  },
+  auto: {
+    day: arcadeDay,
+    check(day, inputs) {
+      const codes = decodeAuto(inputs);
+      if (!codes) return null;
+      const l = dailyShift(day, AUTO_MADE);
+      const r = autoResult(l, replayAuto(l, codes));
+      return { won: r.won, score: r.score, stars: r.stars };
+    },
+    scoreType: "auto_daily",
+    coins: () => config.gamesReward.autoDailyShiftCoins,
+    limit: () => config.gamesReward.autoDailyCoinLimit,
+    reason: "game_score_reward_auto",
   },
 };
 
