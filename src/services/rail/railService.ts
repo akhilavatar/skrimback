@@ -88,8 +88,14 @@ export async function getTrain(number: string): Promise<{ train: TrainSummary; s
   const t = await pool.query(`${TRAIN_SELECT} WHERE t.number = $1 AND t.active`, [number]);
   if (t.rowCount === 0) return null;
   const stops = await pool.query(
-    `SELECT s.seq, s.station_code AS code, coalesce(st.name, s.station_code) AS name, s.arr_min, s.dep_min, s.km, st.lat, st.lon
-       FROM rail_train_stops s LEFT JOIN rail_stations st ON st.code = s.station_code
+    // round 12: an admin's correction replaces the stop's times while it still names the same station
+    `SELECT s.seq, s.station_code AS code, coalesce(st.name, s.station_code) AS name,
+            CASE WHEN o.seq IS NULL THEN s.arr_min ELSE o.arr_min END AS arr_min,
+            CASE WHEN o.seq IS NULL THEN s.dep_min ELSE o.dep_min END AS dep_min,
+            s.km, st.lat, st.lon
+       FROM rail_train_stops s
+       LEFT JOIN rail_stations st ON st.code = s.station_code
+       LEFT JOIN rail_stop_overrides o ON o.train_number = s.train_number AND o.seq = s.seq AND o.station_code = s.station_code
       WHERE s.train_number = $1 ORDER BY s.seq`,
     [number],
   );
@@ -114,10 +120,13 @@ export async function getStation(code: string, limit = 400): Promise<{ station: 
   const s = await pool.query(`SELECT code, name, state, zone, lat, lon FROM rail_stations WHERE code = $1`, [code]);
   if (s.rowCount === 0) return null;
   const trains = await pool.query(
-    `SELECT t.number, t.name, t.run_days, t.from_code, t.to_code, st.seq, st.arr_min, st.dep_min
+    `SELECT t.number, t.name, t.run_days, t.from_code, t.to_code, st.seq,
+            CASE WHEN o.seq IS NULL THEN st.arr_min ELSE o.arr_min END AS arr_min,
+            CASE WHEN o.seq IS NULL THEN st.dep_min ELSE o.dep_min END AS dep_min
        FROM rail_train_stops st JOIN rail_trains t ON t.number = st.train_number AND t.active
+       LEFT JOIN rail_stop_overrides o ON o.train_number = st.train_number AND o.seq = st.seq AND o.station_code = st.station_code
       WHERE st.station_code = $1
-      ORDER BY mod(coalesce(st.dep_min, st.arr_min), 1440), t.number
+      ORDER BY mod(coalesce(CASE WHEN o.seq IS NULL THEN st.dep_min ELSE o.dep_min END, CASE WHEN o.seq IS NULL THEN st.arr_min ELSE o.arr_min END), 1440), t.number
       LIMIT $2`,
     [code, limit],
   );

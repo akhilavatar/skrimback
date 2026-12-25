@@ -84,3 +84,9 @@ export const addReportSchema = z.object({
   kind: z.enum(["platform", "arrived", "departed", "crowd"]),
   value: z.string().max(8).nullable().optional(),
 });
+
+// round 12
+export const deleteMineSchema = z.object({ confirm: z.literal("DELETE", { errorMap: () => ({ message: "Confirm with DELETE" }) }) });
+export const stopParamSchema = z.object({ number: trainNumberSchema, seq: z.coerce.number().int().min(1).max(500) });
+const minuteSchema = z.number().int().min(0).max(10080).nullable();
+export const correctionSchema = z.object({ arr: minuteSchema, dep: minuteSchema, note: z.string().trim().max(200).nullable().optional() });
