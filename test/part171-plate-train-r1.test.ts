@@ -40,8 +40,8 @@ describe("Part 171 — Shaadi Plate Stack and Local Train Rush round 1", () => {
   });
 
   it("the score types save, and a score over 3,000 is refused; the daily plate is written only by the server (round 3)", async () => {
-    for (const t of ["plate_play", "plate_weekly", "train_play", "train_daily", "train_weekly"]) expect((await play(t, { score: 200 })).status).toBe(201);
-    expect((await http("POST", "/games/plate_daily/start", {})).status).toBeGreaterThanOrEqual(400);
+    for (const t of ["plate_play", "plate_weekly", "train_play", "train_weekly"]) expect((await play(t, { score: 200 })).status).toBe(201);
+    for (const t of ["plate_daily", "train_daily"]) expect((await http("POST", `/games/${t}/start`, {})).status).toBeGreaterThanOrEqual(400);
     expect((await play("plate_play", { score: 3_001 })).status).toBe(400);
   });
 
