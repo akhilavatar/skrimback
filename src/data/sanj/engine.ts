@@ -139,6 +139,8 @@ export interface MapDef {
   start: Spot;
 }
 export interface KhokhlaGroup { kind: KhokhlaKind; count: number }
+export type VehicleKind = 'auto' | 'tractor' | 'boat' | 'cart';
+export const RIDE_T = 7, RIDE_SPEED = 1.6, RAIN_SLOW = 0.92, PUDDLE_SLOW = 0.6, FOG_SIGHT = 0.75, NIGHT_SIGHT = 1.25;
 export interface LevelDef {
   id: number;
   region: number;
@@ -159,6 +161,14 @@ export interface LevelDef {
   weapon: WeaponId;
   /** things to use: firecrackers (anyone throws them) and bamboo traps (the engineer sets them) */
   items?: { crackers?: number; traps?: number };
+  /** weather: rain slows the team a little; fog makes Khokhle notice you later */
+  weather?: 'rain' | 'fog';
+  /** at night Khokhle see farther, and the street is dark around the team's lamp */
+  night?: boolean;
+  /** shallow flood water (monsoon): everyone wades through it slowly */
+  puddles?: Block[];
+  /** an auto, tractor, cart or boat to ride: the team rides faster for a few seconds and pushes Khokhle aside */
+  vehicles?: { kind: VehicleKind; x: number; z: number }[];
   /** small help from the settlement's buildings (never needed to win) */
   boost?: { specialRate?: Partial<Record<Role, number>>; crawlerSeen?: number };
   /** seconds */
@@ -185,7 +195,7 @@ export interface Lure { x: number; z: number; t: number }
 export interface Trap { id: number; x: number; z: number }
 export interface Person { id: number; x: number; z: number; state: 'waiting' | 'following' | 'safe'; scared: number }
 export interface Crate { id: number; x: number; z: number; taken: boolean }
-export type EventKind = 'swing' | 'shoot' | 'hit' | 'block' | 'crumble' | 'burst' | 'scream' | 'hurt' | 'smash' | 'dodge' | 'heal' | 'spin' | 'flare' | 'down' | 'up' | 'swap' | 'join' | 'safe' | 'crate' | 'scared' | 'horde' | 'throw' | 'pop' | 'trap' | 'snare' | 'win' | 'lose';
+export type EventKind = 'swing' | 'shoot' | 'hit' | 'block' | 'crumble' | 'burst' | 'scream' | 'hurt' | 'smash' | 'dodge' | 'heal' | 'spin' | 'flare' | 'down' | 'up' | 'swap' | 'join' | 'safe' | 'crate' | 'scared' | 'horde' | 'throw' | 'pop' | 'trap' | 'snare' | 'ride' | 'unride' | 'bump' | 'win' | 'lose';
 export interface GameEvent { kind: EventKind; x: number; z: number }
 export interface State {
   t: number; team: Survivor[]; active: number; khokhle: Khokhla[]; people: Person[]; crates: Crate[];
@@ -196,6 +206,8 @@ export interface State {
   shots: Shot[]; clouds: Cloud[]; lures: Lure[]; traps: Trap[];
   /** how far crawlers are seen (the settlement's watchtower) */
   seeCrawlers?: number;
+  /** seconds of riding left, and which vehicle (index in the mission's list); used vehicles stay parked */
+  ride: number; rideOn: number; usedVehicles: number[];
   specialRate: Partial<Record<Role, number>>;
   items: { crackers: number; traps: number };
   prev: Input; events: GameEvent[]; nextId: number; rnd: () => number;
@@ -225,6 +237,12 @@ export function collide(m: MapDef, p: { x: number; z: number }, r: number) {
   p.x = clamp(p.x, r, m.w - r); p.z = clamp(p.z, r, m.h - r);
 }
 
+/** True when someone stands in flood water. */
+export const inPuddle = (l: LevelDef, p: { x: number; z: number }) => !!l.puddles && l.puddles.some((b) => inBox(b, p.x, p.z));
+/** How much the ground slows a survivor: dust clouds, flood water and rain. */
+export function groundSlow(s: State, l: LevelDef, p: { x: number; z: number }): number {
+  return (inCloud(s, p) ? CLOUD_SLOW : 1) * (inPuddle(l, p) ? PUDDLE_SLOW : 1) * (l.weather === 'rain' ? RAIN_SLOW : 1);
+}
 /** True when a survivor stands in a dust cloud (and moves slower). */
 export const inCloud = (s: State, p: { x: number; z: number }) => s.clouds.some((c) => hypot(c.x - p.x, c.z - p.z) < CLOUD_R);
 /** A crawler is seen only close up, or once it is after someone. */
@@ -250,7 +268,7 @@ export function newState(l: LevelDef): State {
   const s: State = {
     t: 0, team: [], active: 0, khokhle: [], people: [], crates: [], status: 'playing',
     crumbled: 0, hurt: 0, supplies: 0, rescued: 0, hordeAt: l.waves ? l.waves.every : Infinity, hordeIdx: 0, trail: [],
-    shots: [], clouds: [], lures: [], traps: [], seeCrawlers: l.boost?.crawlerSeen, specialRate: l.boost?.specialRate ?? {}, items: { crackers: l.items?.crackers ?? 0, traps: l.items?.traps ?? 0 },
+    shots: [], clouds: [], lures: [], traps: [], ride: 0, rideOn: -1, usedVehicles: [], seeCrawlers: l.boost?.crawlerSeen, specialRate: l.boost?.specialRate ?? {}, items: { crackers: l.items?.crackers ?? 0, traps: l.items?.traps ?? 0 },
     prev: NO_INPUT, events: [], nextId: 1, rnd: rng(l.seed * 7919 + 101),
   };
   l.team.forEach((role, i) => {
@@ -320,7 +338,7 @@ export function step(s: State, l: LevelDef, inp: Input): void {
   if (h.dodge > 0) {
     h.x += h.dx * DODGE_V * DT; h.z += h.dz * DODGE_V * DT; h.dodge = Math.max(0, h.dodge - DT);
   } else {
-    const slow = (h.swing >= 0 ? 0.4 : 1) * (inCloud(s, h) ? CLOUD_SLOW : 1);
+    const slow = s.ride > 0 ? RIDE_SPEED : (h.swing >= 0 ? 0.4 : 1) * groundSlow(s, l, h);
     h.x += mx * RUN * slow * DT; h.z += mz * RUN * slow * DT;
     if (mlen > 0.1 && h.swing < 0) h.face = atan2(mz, mx);
   }
@@ -328,8 +346,22 @@ export function step(s: State, l: LevelDef, inp: Input): void {
   const last = s.trail[s.trail.length - 1];
   if (!last || hypot(last.x - h.x, last.z - h.z) > 0.3) { s.trail.push({ x: h.x, z: h.z }); if (s.trail.length > 240) s.trail.shift(); }
 
+  // vehicles: walk up to one to ride it; while riding, the team can't swing but pushes Khokhle aside
+  if (l.vehicles && s.ride === 0) {
+    const vi = l.vehicles.findIndex((v, i) => !s.usedVehicles.includes(i) && hypot(v.x - h.x, v.z - h.z) < 0.9);
+    if (vi >= 0) { s.ride = RIDE_T; s.rideOn = vi; s.usedVehicles.push(vi); s.events.push({ kind: 'ride', x: h.x, z: h.z }); }
+  }
+  if (s.ride > 0) {
+    s.ride = Math.max(0, s.ride - DT);
+    for (const k of s.khokhle) {
+      if (!upright(k) || k.state === 'stun') continue;
+      const dx = k.x - h.x, dz = k.z - h.z, d = hypot(dx, dz);
+      if (d < 0.9 + KHOKHLE[k.kind].r) { const a = atan2(dz, dx), push = KHOKHLE[k.kind].heavy ? 1.5 : 5; k.vx += cos(a) * push; k.vz += sin(a) * push; k.state = 'stun'; k.t = 1; s.events.push({ kind: 'bump', x: k.x, z: k.z }); }
+    }
+    if (s.ride === 0) s.events.push({ kind: 'unride', x: h.x, z: h.z });
+  }
   // swinging: aim at the nearest Khokhla close by, then swing
-  if (pressed('attack') && h.cd === 0 && h.dodge === 0) startSwing(s, h, WEAPONS[h.weapon]);
+  if (pressed('attack') && h.cd === 0 && h.dodge === 0 && s.ride === 0) startSwing(s, h, WEAPONS[h.weapon]);
   if (pressed('special') && h.special >= SPECIALS[h.role].charge && h.dodge === 0) useSpecial(s, h);
   if (inp.cracker && !s.prev.cracker && s.items.crackers > 0) {
     // throw a firecracker 4 steps ahead: Khokhle nearby go to the noise, then it pops and dazes them
@@ -412,6 +444,7 @@ function stepRest(s: State, l: LevelDef, inp: Input) {
       continue;
     }
     trail++;
+    if (s.ride > 0) { p.x = h.x - cos(h.face) * 0.35 * trail; p.z = h.z - sin(h.face) * 0.35 * trail; collide(m, p, PERSON_R); if (inBox(m.safe, p.x, p.z, 0.3)) { p.state = 'safe'; s.rescued++; s.events.push({ kind: 'safe', x: p.x, z: p.z }); } continue; }
     // walk along the leader's trail, two trail points (about 0.6) behind the one in front
     const idx = s.trail.length - 1 - trail * 2;
     // once the leader is home, everyone walks straight into the yard
@@ -460,7 +493,7 @@ function stepRest(s: State, l: LevelDef, inp: Input) {
       if (hypot(lure.x - k.x, lure.z - k.z) > 0.6) { k.x += cos(k.face) * def.speed * DT; k.z += sin(k.face) * def.speed * DT; }
       k.state = 'chase'; collide(m, k, def.r); continue;
     }
-    const sight = (k.state === 'wander' ? def.sight : def.sight * 1.8) * (k.alert > 0 ? 3 : 1);
+    const sight = (k.state === 'wander' ? def.sight : def.sight * 1.8) * (k.alert > 0 ? 3 : 1) * (l.weather === 'fog' ? FOG_SIGHT : 1) * (l.night ? NIGHT_SIGHT : 1);
     const tg = targetOf(s, k, sight);
     if (k.state === 'wander') {
       if (tg) {
@@ -487,7 +520,7 @@ function stepRest(s: State, l: LevelDef, inp: Input) {
         const want = atan2(dz, dx);
         if (k.state === 'chase' || k.state === 'windup') k.face += clamp(angDiff(want, k.face), -def.turn * DT, def.turn * DT);
         if (k.state === 'chase') {
-          if (d > def.reach * 0.85) { k.x += cos(k.face) * def.speed * DT; k.z += sin(k.face) * def.speed * DT; }
+          if (d > def.reach * 0.85) { const sp = def.speed * (inPuddle(l, k) ? PUDDLE_SLOW : 1); k.x += cos(k.face) * sp * DT; k.z += sin(k.face) * sp * DT; }
           k.t += DT;
           if (d <= def.reach + 0.15 && k.t > 0.35) { k.state = 'windup'; k.t = 0; }
         } else if (k.state === 'windup') {
@@ -597,6 +630,8 @@ function teamMates(s: State, l: LevelDef, W: WeaponDef) {
   s.team.forEach((v, i) => {
     if (i === s.active || v.hp <= 0) return;
     n++;
+    // riding: everyone sits on the vehicle with the leader
+    if (s.ride > 0) { v.x = h.x - cos(h.face) * 0.35 * n; v.z = h.z - sin(h.face) * 0.35 * n; v.face = h.face; v.invuln = Math.max(v.invuln, DT * 2); return; }
     const sp = SPECIALS[v.role];
     const foes = s.khokhle.filter(upright);
     const dist = (k: Khokhla) => hypot(k.x - v.x, k.z - v.z);
@@ -617,7 +652,7 @@ function teamMates(s: State, l: LevelDef, W: WeaponDef) {
     }
     const guard = [v, h, ...s.people.filter((p) => p.state === 'following')];
     const target = foes.filter((k) => k.state !== 'wander' || dist(k) < 1.8).filter((k) => guard.some((g) => hypot(g.x - k.x, g.z - k.z) < 2.8)).sort((a, b) => dist(a) - dist(b))[0];
-    let tx: number, tz: number, speed = RUN * 0.92 * (inCloud(s, v) ? CLOUD_SLOW : 1);
+    let tx: number, tz: number, speed = RUN * 0.92 * groundSlow(s, l, v);
     if (target) {
       const Wv = WEAPONS[v.weapon];
       const d = dist(target), reach = (Wv.ranged ? 5 : Wv.reach) + KHOKHLE[target.kind].r - 0.3;

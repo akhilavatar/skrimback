@@ -9,9 +9,9 @@
  * Each mission was played through by the checker bot with only the lathi;
  * the few it couldn't pass use another seed (SEED_SKIPS).
  */
-import type { Goal, KhokhlaGroup, KhokhlaKind, LevelDef, LevelKind } from './engine.js';
+import type { Block, Goal, KhokhlaGroup, KhokhlaKind, LevelDef, LevelKind, VehicleKind } from './engine.js';
 import { build, type Spec } from './levels.js';
-import type { MapStyle } from './mapgen.js';
+import { openSpots, type MapStyle } from './mapgen.js';
 import { rng } from './rng.js';
 import { SEED_SKIPS } from './skips.js';
 
@@ -121,9 +121,40 @@ export function makeFrom(o: { n: number; region: number; local: number; seed: nu
       : Math.round(30 + people * 9 + crates * 6 + groups.reduce((a, g) => a + g.count, 0) * 4 + (waves ? 15 : 0));
     sp = { goal: tpl.goal, people, crates, groups, waves, style, time, title: `mk_${tpl.key}` };
   }
-  return build(n, region, seed, sp, {
+  const l = build(n, region, seed, sp, {
     team: ['doctor', 'farmer', 'engineer'],
     items: { crackers: 2, traps: 2 },
     kind,
   });
+  return addConditions(l, local, region, seed);
+}
+
+/** The vehicle each region has most (more come with later regions). */
+export const REGION_VEHICLE: VehicleKind[] = ['auto', 'tractor', 'boat', 'boat', 'auto', 'cart', 'tractor', 'boat', 'boat', 'cart'];
+/**
+ * Weather, night, monsoon floods and vehicles, from their own seed so the
+ * street, people and Khokhle stay as they were:
+ * - from mission 120: rain (1 in 5) or fog (1 in 7);
+ * - from mission 200: night (1 in 5, never on a boss);
+ * - streets by water: monsoon flood water from mission 150 (1 in 2);
+ * - from mission 150: a vehicle to ride on rescue and supply missions (1 in 3).
+ */
+export function addConditions(l: LevelDef, local: number, region: number, seed: number): LevelDef {
+  const r = rng(seed * 11 + 5);
+  const out: LevelDef = { ...l };
+  const later = region > 1;
+  const w = r();
+  if (later || local >= 120) out.weather = w < 0.2 ? 'rain' : w < 0.34 ? 'fog' : undefined;
+  if ((later || local >= 200) && l.kind !== 'boss' && l.kind !== 'finale' && r() < 0.2) out.night = true;
+  const watery = l.map.blocks.some((b) => b.kind === 'water');
+  if (watery && (later || local >= 150) && r() < 0.5) {
+    const at = openSpots(l.map, seed + 9, 2, 3, 4, [...l.people, ...l.crates]);
+    out.puddles = at.map((p): Block => ({ x0: p.x - 1.2, z0: p.z - 0.7, x1: p.x + 1.2, z1: p.z + 0.7, kind: 'water' }));
+    out.weather = 'rain';
+  }
+  if ((later || local >= 150) && (l.goal === 'rescue' || l.goal === 'supply') && r() < 0.34) {
+    const at = openSpots(l.map, seed + 10, 1, 3, 2, [...l.people, ...l.crates]);
+    if (at.length) out.vehicles = [{ kind: REGION_VEHICLE[region - 1] ?? 'auto', x: at[0].x, z: at[0].z }];
+  }
+  return out;
 }
