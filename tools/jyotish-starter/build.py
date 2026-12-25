@@ -23,6 +23,12 @@ def rows_for(lang):
         except ModuleNotFoundError as e:
             if e.name != f"lang_{lang}_r46":
                 raise
+    try:  # 3D rounds J1–J8: app words for the 3D views
+        from compose_3d import ui3d
+        T.update(ui3d(lang))
+    except ModuleNotFoundError as e:
+        if e.name != "compose_3d":
+            raise
     out = []
     for key, v in sorted(T.items()):
         title, simple, detail = v[0], v[1], v[2]

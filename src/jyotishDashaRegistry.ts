@@ -7,6 +7,10 @@
 //   GET /jyotish/profiles/:id/transits?at=YYYY-MM-DD&years=5
 //       where the planets are on `at` from the Moon and Lagna, Sade Sati and
 //       Dhaiya across life, and Jupiter, Saturn, Rahu and Ketu sign changes.
+//   GET /jyotish/profiles/:id/transits/path?from=YYYY-MM-DD&days=365&step=1
+//       (3D round J5) each planet's sidereal longitude and retrograde flag,
+//       one sample a day at noon India time, for the moving transits view;
+//       with the birth planets' longitudes to draw under them.
 //   GET /jyotish/profiles/:id/varshaphal?year=[&lat=&lon=]
 //       the solar return chart for a year and its Muntha (birth place unless
 //       a place is given). Round 37 adds `tajaka`: day or night year, Muntha
@@ -31,7 +35,8 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { atDateQuerySchema, profileIdParamSchema, varshaphalQuerySchema } from "./validators/jyotishSchemas.js";
+import { atDateQuerySchema, profileIdParamSchema, transitPathQuerySchema, varshaphalQuerySchema } from "./validators/jyotishSchemas.js";
+import { transitPath } from "./services/jyotish/transitPath.js";
 import { chartForProfile, getProfile, type BirthProfile } from "./services/jyotish/profileService.js";
 import { charDasha, currentVimshottari, vimshottari, yogini } from "./services/jyotish/dasha.js";
 import { gocharAt, saturnSpells, slowTransits, varshaphal } from "./services/jyotish/gochar.js";
@@ -118,6 +123,26 @@ jyotishDashaRouter.get("/jyotish/profiles/:id/transits", requireJwtAuth, (req: R
       gochar: gocharAt(chart, new Date(at), nodeType),
       saturn: saturnSpells(chart),
       slow: slowTransits(chart, at - 365.25 * 86_400_000, q.data.years + 1, nodeType),
+    });
+  })().catch(next);
+});
+
+jyotishDashaRouter.get("/jyotish/profiles/:id/transits/path", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const q = transitPathQuerySchema.safeParse(req.query);
+  if (!q.success) {
+    sendValidationError(res, q.error.issues[0]?.message ?? "Invalid dates");
+    return;
+  }
+  (async () => {
+    const loaded = await loadChart(req, res);
+    if (!loaded) return;
+    const { chart } = loaded;
+    res.set("Cache-Control", "private, max-age=3600").json({
+      success: true,
+      path: transitPath(q.data.from, q.data.days, q.data.step, config.jyotish.defaultNodeType),
+      natal: Object.fromEntries(chart.grahas.map((g) => [g.id, g.longitude])),
+      lagna: chart.lagna?.longitude ?? null,
+      moonRashi: chart.summary.moonRashi,
     });
   })().catch(next);
 });
