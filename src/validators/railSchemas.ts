@@ -21,3 +21,6 @@ export const railSearchQuerySchema = z.object({
 
 export const trainParamSchema = z.object({ number: trainNumberSchema });
 export const stationParamSchema = z.object({ code: stationCodeSchema });
+
+export const runDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD");
+export const liveQuerySchema = z.object({ date: runDateSchema.optional() });

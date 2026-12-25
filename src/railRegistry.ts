@@ -10,6 +10,10 @@
 //   GET /rail/stations/:code         round 3: one station and every train that calls there
 //   GET /rail/trains/:number/route   round 4: the train's route line ([lon, lat] points, km of
 //                                    each stop, "tracks" / "mixed" / "straight"), or route: null
+//   GET /rail/trains/:number/live?date=  round 5: where the train should be now by its timetable
+//                                    (label "timetable_estimate"), its expected time at every stop.
+//                                    date = the run date (the day it left its first station);
+//                                    without it, the run that matters now.
 // /rail/status also gives the base map settings (round 4).
 //
 // Timetable data only: nothing here is about users, so reads aren't logged.
@@ -20,7 +24,9 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { railSearchQuerySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
+import { liveQuerySchema, railSearchQuerySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
+import { timetableView, trainBundle } from "./services/rail/liveService.js";
+import { addDays, istDate, runsOn } from "./data/rail/time.js";
 import { getRoute, getStation, getTrain, listSources, railCounts, searchRail } from "./services/rail/railService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-rail-read");
@@ -114,5 +120,42 @@ railRouter.get("/rail/trains/:number/route", requireJwtAuth, (req: Request, res:
     if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
     const route = await getRoute(parsed.data.number);
     res.set("Cache-Control", "private, max-age=3600").json({ success: true, route });
+  })().catch(next);
+});
+
+railRouter.get("/rail/trains/:number/live", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = trainParamSchema.safeParse(req.params);
+  const q = liveQuerySchema.safeParse(req.query);
+  if (!p.success || !q.success) {
+    sendValidationError(res, (!p.success ? p.error.issues[0]?.message : !q.success ? q.error.issues[0]?.message : undefined) ?? "Invalid request");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    const now = Date.now();
+    const date = q.data.date;
+    if (date) {
+      const today = istDate(now);
+      if (date < addDays(today, -4) || date > addDays(today, 1)) {
+        sendValidationError(res, "Pick a run date from the last four days, today or tomorrow.");
+        return;
+      }
+      const b = await trainBundle(p.data.number, now);
+      if (b && !runsOn(b.train.runDays, date)) {
+        sendValidationError(res, "This train doesn't run on that date.");
+        return;
+      }
+    }
+    const live = await timetableView(p.data.number, now, date);
+    if (live === null) {
+      res.status(404).json({ success: false, error: "We don't have that train." });
+      return;
+    }
+    if (live === "no_run") {
+      res.json({ success: true, live: null });
+      return;
+    }
+    res.set("Cache-Control", "private, max-age=20").json({ success: true, live });
   })().catch(next);
 });
