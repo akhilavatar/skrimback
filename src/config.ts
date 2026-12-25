@@ -772,6 +772,9 @@ export interface RailConfig {
   alertIntervalMs: number;
   /** Round 10: most live share links one account can have open at once. Env RAIL_MAX_SHARES (10). */
   maxShares: number;
+  /** Round 11: how long riders' reports are kept (days); how many reports an account may send a minute. Env RAIL_REPORT_RETENTION_DAYS (7), RATE_LIMIT_RAIL_REPORTS (12 per minute). */
+  reportRetentionDays: number;
+  reportsRateLimit: RateLimitRule;
 }
 
 export interface JyotishConfig {
@@ -3209,6 +3212,8 @@ export const config: AppConfig = {
     maxWatches: parsePositiveInt(process.env.RAIL_MAX_WATCHES, 10),
     alertIntervalMs: parsePositiveInt(process.env.RAIL_ALERT_INTERVAL_MS, 60 * 1000),
     maxShares: parsePositiveInt(process.env.RAIL_MAX_SHARES, 10),
+    reportRetentionDays: parsePositiveInt(process.env.RAIL_REPORT_RETENTION_DAYS, 7),
+    reportsRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_RAIL_REPORTS", 12, 60 * 1000),
   },
 
   // Jyotish Mitra round 1 (see JyotishConfig).

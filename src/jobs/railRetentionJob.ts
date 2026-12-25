@@ -5,6 +5,7 @@
 // than RAIL_POINT_RETENTION_HOURS (24) and end journeys that sent nothing for
 // RAIL_JOURNEY_IDLE_MIN (180) or ran longer than RAIL_JOURNEY_MAX_HOURS (48).
 // Round 10: also drops share links that ran out or were turned off a day ago.
+// Round 11: and riders' reports older than RAIL_REPORT_RETENTION_DAYS (7).
 // Runs even while Skrim Rail is switched off, so nothing is kept longer than
 // promised after it's turned off.
 // -----------------------------------------------------------------------------
@@ -12,11 +13,13 @@ import { config } from "../config.js";
 import { logError, logInfo } from "../logger.js";
 import { railRetention } from "../services/rail/journeyService.js";
 import { purgeShares } from "../services/rail/shareService.js";
+import { purgeReports } from "../services/rail/reportService.js";
 
 export async function runRailRetention(): Promise<void> {
   const r = await railRetention();
   const sharesDeleted = await purgeShares();
-  if (r.pointsDeleted || r.journeysEnded || sharesDeleted) logInfo("Skrim Rail clean-up", { ...r, sharesDeleted });
+  const reportsDeleted = await purgeReports();
+  if (r.pointsDeleted || r.journeysEnded || sharesDeleted || reportsDeleted) logInfo("Skrim Rail clean-up", { ...r, sharesDeleted, reportsDeleted });
 }
 
 export function startRailRetentionScheduler(): { stop: () => void } {
