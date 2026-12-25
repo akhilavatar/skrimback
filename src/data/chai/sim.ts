@@ -51,7 +51,13 @@ export interface ChaiLevel {
   goal: Goal;
   kind: 'normal' | 'challenge' | 'boss' | 'finale';
   night: boolean; rain: boolean;
+  /** your stall's upgrades (solo rush hours only): a faster kettle brews in this share of the time, and a helper puts snacks on the tray */
+  brewPct?: number;
+  helper?: boolean;
 }
+
+/** frames a drink takes on this rush's kettles */
+export const brewOf = (l: ChaiLevel, k: number) => Math.floor((DRINKS[k].brew * (l.brewPct ?? 100)) / 100);
 
 export interface Stove { drink: number; sugar: boolean; t: number }
 export interface Guest { i: number; waited: number }
@@ -68,8 +74,8 @@ export interface ChaiState {
   ev: { kind: 'serve' | 'perfect' | 'leave' | 'miss' | 'ready'; n: number }[];
 }
 
-export function initState(l: ChaiLevel, extraStoves = 0): ChaiState {
-  return { f: 0, stoves: Array.from({ length: l.stoves + extraStoves }, () => null), tray: [], next: 0, line: [], served: 0, left: 0, perfect: 0, strong: 0, misses: 0, bins: 0, points: 0, earned: 0, done: false, ev: [] };
+export function initState(l: ChaiLevel): ChaiState {
+  return { f: 0, stoves: Array.from({ length: l.stoves }, () => null), tray: [], next: 0, line: [], served: 0, left: 0, perfect: 0, strong: 0, misses: 0, bins: 0, points: 0, earned: 0, done: false, ev: [] };
 }
 
 export const okCode = (c: string) => /^d[0-7][01]$/.test(c) || /^s[1-6]$/.test(c) || /^c[0-2]$/.test(c) || /^x[0-5]$/.test(c) || c === 'y';
@@ -104,12 +110,12 @@ export function step(l: ChaiLevel, s: ChaiState, codes: string[]): void {
       let best = -1;
       for (let j = 0; j < s.stoves.length; j++) {
         const st = s.stoves[j];
-        if (st && st.drink === o.drink && st.sugar === o.sugar && st.t >= DRINKS[st.drink].brew && (best < 0 || st.t > s.stoves[best]!.t)) best = j;
+        if (st && st.drink === o.drink && st.sugar === o.sugar && st.t >= brewOf(l, st.drink) && (best < 0 || st.t > s.stoves[best]!.t)) best = j;
       }
       const snackAt = o.snack ? s.tray.indexOf(o.snack) : -1;
       if (best < 0 || (o.snack && snackAt < 0)) { s.misses++; s.ev.push({ kind: 'miss', n }); continue; }
       const st = s.stoves[best]!;
-      const perfect = st.t < DRINKS[st.drink].brew + PERFECT;
+      const perfect = st.t < brewOf(l, st.drink) + PERFECT;
       s.stoves[best] = null;
       if (o.snack) s.tray.splice(snackAt, 1);
       const cu = l.customers[g.i];
@@ -123,8 +129,14 @@ export function step(l: ChaiLevel, s: ChaiState, codes: string[]): void {
   }
   // customers arrive
   while (s.next < l.customers.length && l.customers[s.next].at <= s.f) { s.line.push({ i: s.next, waited: 0 }); s.next++; }
+  // your helper puts a counter customer's snack on the tray just before their drink is ready
+  if (l.helper) for (const g of s.line.slice(0, COUNTER)) {
+    const o = l.customers[g.i].order;
+    if (!o.snack || s.tray.includes(o.snack) || s.tray.length >= TRAY) continue;
+    if (s.stoves.some((st) => st && st.drink === o.drink && st.sugar === o.sugar && st.t >= brewOf(l, st.drink) - 40)) s.tray.push(o.snack);
+  }
   // brewing
-  for (let j = 0; j < s.stoves.length; j++) { const st = s.stoves[j]; if (st) { st.t++; if (st.t === DRINKS[st.drink].brew) s.ev.push({ kind: 'ready', n: j }); } }
+  for (let j = 0; j < s.stoves.length; j++) { const st = s.stoves[j]; if (st) { st.t++; if (st.t === brewOf(l, st.drink)) s.ev.push({ kind: 'ready', n: j }); } }
   // waiting: those still in the queue behind the counter wait at half speed (they're chatting)
   for (let n = s.line.length - 1; n >= 0; n--) {
     const g = s.line[n];
@@ -135,8 +147,8 @@ export function step(l: ChaiLevel, s: ChaiState, codes: string[]): void {
   if ((s.next >= l.customers.length && s.line.length === 0) || s.f >= MAX_FRAMES) s.done = true;
 }
 
-export function replay(l: ChaiLevel, inputs: { f: number; c: string }[], extraStoves = 0): ChaiState {
-  const s = initState(l, extraStoves);
+export function replay(l: ChaiLevel, inputs: { f: number; c: string }[]): ChaiState {
+  const s = initState(l);
   const by = new Map<number, string[]>();
   for (const i of inputs) { const a = by.get(i.f) ?? []; a.push(i.c); by.set(i.f, a); }
   while (!s.done) step(l, s, by.get(s.f) ?? []);
@@ -167,8 +179,8 @@ export function result(l: ChaiLevel, s: ChaiState): Result {
  * keeper serves everyone with perfect cups, so every rush can be won with 3
  * stars.
  */
-export function carefulInputs(l: ChaiLevel, extraStoves = 0): { inputs: { f: number; c: string }[]; state: ChaiState } {
-  const s = initState(l, extraStoves);
+export function carefulInputs(l: ChaiLevel): { inputs: { f: number; c: string }[]; state: ChaiState } {
+  const s = initState(l);
   const inputs: { f: number; c: string }[] = [];
   while (!s.done) {
     const codes: string[] = [];
@@ -188,8 +200,8 @@ export function carefulInputs(l: ChaiLevel, extraStoves = 0): { inputs: { f: num
     const tray = [...s.tray];
     for (let n = 0; n < counter.length; n++) {
       const o = l.customers[counter[n].i].order;
-      const ready = s.stoves.some((st) => st && st.drink === o.drink && st.sugar === o.sugar && st.t >= DRINKS[st.drink].brew);
-      const soon = s.stoves.some((st) => st && st.drink === o.drink && st.sugar === o.sugar && st.t >= DRINKS[st.drink].brew - 30);
+      const ready = s.stoves.some((st) => st && st.drink === o.drink && st.sugar === o.sugar && st.t >= brewOf(l, st.drink));
+      const soon = s.stoves.some((st) => st && st.drink === o.drink && st.sugar === o.sugar && st.t >= brewOf(l, st.drink) - 30);
       if (o.snack && soon && !tray.includes(o.snack)) {
         if (tray.length >= TRAY) { codes.push('y'); tray.length = 0; }
         codes.push(`s${o.snack}`); tray.push(o.snack);
