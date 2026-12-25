@@ -16,7 +16,7 @@
  * A short stack stands up by itself; a tall one falls unless you balance it.
  * When it leans too far the top dish falls off (a spill).
  */
-import { dishOf, PLATES, type DishKind, type PlateKind } from './dishes.js';
+import { dishOf, PLATES, ruleKind, type DishKind, type PlateKind } from './dishes.js';
 
 export const FPS = 60;
 export const DT = 1 / FPS;
@@ -39,8 +39,8 @@ export interface Bump {
   at: number;
   /** which way and how hard: -1 … 1 */
   push: number;
-  /** what bumps you, for the pictures */
-  who: 'kid' | 'dancer' | 'photographer' | 'waiter' | 'aunty';
+  /** what bumps you, for the pictures (a step is the mandapam's step, not a person) */
+  who: 'kid' | 'dancer' | 'photographer' | 'waiter' | 'aunty' | 'drummer' | 'cousin' | 'step';
 }
 
 export interface PlateDef {
@@ -56,6 +56,8 @@ export interface PlateDef {
   walk: { length: number; speed: number; bumps: Bump[] };
   goal: Goal;
   kind: 'normal' | 'challenge' | 'boss' | 'finale';
+  /** the wedding's thali bowls hold runny food (wedding 3) */
+  bowls?: boolean;
 }
 
 /** One dish on the plate, from the bottom up. */
@@ -151,13 +153,13 @@ function onLanded(st: PlateState, top: Item, mass: number) {
 }
 
 function land(p: PlateDef, st: PlateState, i: number, o: number) {
-  const k = p.dishes[i].kind, dish = dishOf(k);
+  const k = ruleKind(p.dishes[i].kind), dish = dishOf(k);
   const plate = PLATES[p.plate];
   const below = st.stack[st.stack.length - 1];
   const baseW = below ? below.w : plate.w;
   const baseO = below ? below.o : 0;
-  // a slippery dish underneath (raita, syrup) slides the new one outwards
-  const slide = below ? below.slide : 0;
+  // a slippery dish underneath (raita, syrup) slides the new one outwards; a thali's bowls hold it
+  const slide = below ? below.slide * (plate.bowls || p.bowls ? 0.5 : 1) : 0;
   let off = o + Math.sign(o - baseO || 1) * slide * 2;
   // round food rolls towards the way the tower leans
   off += dish.roll * st.lean * 12;
@@ -221,7 +223,7 @@ export function step(p: PlateDef, st: PlateState, inputs: Input[] = []): PlateSt
   // the tower: a short stack stands up by itself, a tall one tips over
   const h = towerHeight(st);
   if (st.stack.length) {
-    const tip = 6 * (h / 30) - 5 * (14 / (h + 10));
+    const tip = tipOf(p, h);
     const com = towerCom(st);
     const walking = st.phase === 'walk' ? 1 : 0.35;
     const acc = tip * st.lean + (com / (h + 6)) * 2.5 - 2.6 * st.leanV - 3.2 * st.tilt * walking;
@@ -251,6 +253,11 @@ export function step(p: PlateDef, st: PlateState, inputs: Input[] = []): PlateSt
   }
   st.f++;
   return st;
+}
+
+/** How strongly the tower tips over (below 0 it stands up by itself). A paper plate bends and tips sooner. */
+export function tipOf(p: PlateDef, h: number): number {
+  return 6 * (h / 30) - 5 * (14 / (h + 10)) + PLATES[p.plate].flex * (h / 30);
 }
 
 export function counts(st: PlateState): Partial<Record<DishKind, number>> {
@@ -308,7 +315,9 @@ export function result(p: PlateDef, st: PlateState): Result {
   const noMiss = st.missed === 0 || p.goal.kind === 'exact';
   const stars = (won ? 1 + (st.spilled === 0 ? 1 : 0) + (noMiss ? 1 : 0) : 0) as 0 | 1 | 2 | 3;
   const height = Math.round(towerHeight(st));
-  const score = won ? Math.min(3_000, st.stack.length * 60 + height * 8 + 600 + (st.spilled === 0 ? 400 : 0) + (noMiss ? 300 : 0)) : Math.min(500, st.stack.length * 20);
+  const plate = PLATES[p.plate];
+  const bonus = plate.sweetBonus * st.stack.filter((it) => dishOf(it.kind).sweet).length + (plate.flex ? 100 : 0);
+  const score = won ? Math.min(3_000, st.stack.length * 60 + height * 8 + 600 + (st.spilled === 0 ? 400 : 0) + (noMiss ? 300 : 0) + bonus) : Math.min(500, st.stack.length * 20);
   return { won, stars, score, onPlate: st.stack.length, height, spilled: st.spilled, missed: st.missed };
 }
 
@@ -364,7 +373,7 @@ export function carefulInputs(p: PlateDef, maxSeconds = 300): { inputs: Input[];
 export function balanceTilt(p: PlateDef, st: PlateState): number {
   const h = towerHeight(st);
   const walking = st.phase === 'walk' ? 1 : 0.35;
-  const tip = 6 * (h / 30) - 5 * (14 / (h + 10));
+  const tip = tipOf(p, h);
   const com = towerCom(st);
   return ((tip + 4) * st.lean + 1.6 * st.leanV + (com / (h + 6)) * 2.5) / (3.2 * walking);
 }

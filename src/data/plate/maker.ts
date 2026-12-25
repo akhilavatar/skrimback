@@ -14,12 +14,40 @@ export const WEDDING_SIZE = 1_000;
 
 /** The dishes of each wedding, in the order they arrive (a new one every 10 plates). */
 export const POOLS: DishKind[][] = [
+  // 1. neighbourhood wedding hall
   ['rice', 'dal', 'roti', 'paneer', 'salad', 'puri', 'papad', 'samosa', 'gulab', 'jalebi', 'laddoo', 'raita', 'barfi'],
+  // 2. North Indian wedding buffet: naan, paneer and chaat
+  ['naan', 'paneer', 'dal', 'rice', 'chaat', 'samosa', 'raita', 'salad', 'jalebi', 'gulab', 'papad', 'biryani', 'barfi'],
+  // 3. Gujarati and Rajasthani wedding: thalis with many small bowls
+  ['dhokla', 'dal', 'puri', 'rice', 'raita', 'papad', 'barfi', 'samosa', 'laddoo', 'jalebi', 'salad', 'chaat', 'payasam'],
+  // 4. Bengali wedding: fish, rice and a dessert table
+  ['rice', 'fish', 'dal', 'puri', 'salad', 'rasgulla', 'papad', 'payasam', 'paneer', 'barfi', 'gulab', 'chaat', 'laddoo'],
+  // 5. South Indian wedding: banana leaves, dosa, idli and payasam
+  ['idli', 'dosa', 'rice', 'dal', 'payasam', 'papad', 'raita', 'salad', 'laddoo', 'puri', 'jalebi', 'chaat', 'barfi'],
 ];
 /** Who walks into you in each wedding's hall (a new one every 30 plates). */
 export const BUMPERS: Bump['who'][][] = [
   ['kid', 'waiter', 'aunty', 'photographer', 'dancer'],
+  ['kid', 'drummer', 'dancer', 'waiter', 'cousin'],
+  ['kid', 'aunty', 'dancer', 'waiter', 'photographer'],
+  ['kid', 'cousin', 'waiter', 'aunty', 'drummer'],
+  ['kid', 'step', 'waiter', 'aunty', 'cousin'],
 ];
+
+/**
+ * What makes each wedding different, on top of its dishes and its hall:
+ * rush = a faster buffet line, bowls = a thali's bowls hold runny food,
+ * sweetTable = the end of the line is the dessert table, extra = more dishes.
+ */
+export interface WeddingRule { rush: number; bowls: boolean; sweetTable: boolean; extra: number; push: number }
+export const RULES: WeddingRule[] = [
+  { rush: 0, bowls: false, sweetTable: false, extra: 0, push: 0 },
+  { rush: 6, bowls: false, sweetTable: false, extra: 0, push: 0.05 },
+  { rush: 0, bowls: true, sweetTable: false, extra: 2, push: 0 },
+  { rush: 2, bowls: false, sweetTable: true, extra: 1, push: 0.03 },
+  { rush: 3, bowls: false, sweetTable: false, extra: 1, push: 0.06 },
+];
+export const ruleOf = (w: number): WeddingRule => RULES[Math.min(RULES.length, w) - 1];
 
 export type PlateKindOf = 'normal' | 'challenge' | 'boss' | 'finale';
 export function kindOf(local: number): PlateKindOf {
@@ -68,12 +96,18 @@ export function makePlate(w: number, local: number, offset = 0): PlateDef {
   const kind = kindOf(local);
   const hard = Math.min(1, local / 1000) + (w - 1) * 0.04;
   const pool = poolAt(w, local);
-  const count = kind === 'finale' ? 36 : kind === 'boss' ? 30 : 4 + Math.min(6, Math.floor(local / 120)) + int(r, 0, 2);
+  const rule = ruleOf(w);
+  const count = kind === 'finale' ? 36 : kind === 'boss' ? 30 : 4 + Math.min(6, Math.floor(local / 120)) + int(r, 0, 2) + rule.extra;
   const kinds: DishKind[] = Array.from({ length: count }, () => pick(r, pool));
+  // the dessert table: the last third of the line is sweets
+  if (rule.sweetTable) {
+    const sweets = pool.filter((k) => dishOf(k).sweet);
+    if (sweets.length) for (let i = Math.floor(count * 0.67); i < count; i++) kinds[i] = pick(r, sweets);
+  }
   // the dish that just arrived shows up on the first plate after it does
   if (local % 10 === 1 && local > 1) kinds[int(r, 0, count - 1)] = pool[pool.length - 1];
-  const gap = Math.max(0.72, 1.35 - hard * 0.5) * (kind === 'boss' || kind === 'finale' ? 0.8 : 1);
-  const belt = 24 + Math.min(14, hard * 14);
+  const gap = Math.max(0.72, 1.35 - hard * 0.5) * (kind === 'boss' || kind === 'finale' ? 0.8 : 1) * (rule.rush ? 0.92 : 1);
+  const belt = 24 + Math.min(14, hard * 14) + rule.rush;
   const dishes = kinds.map((k, i) => ({ kind: k, at: 1.5 + i * gap }));
   let length = 420 + Math.min(500, local * 0.6) + (w - 1) * 20;
   if (kind === 'challenge') length *= 1.6;
@@ -83,9 +117,9 @@ export function makePlate(w: number, local: number, offset = 0): PlateDef {
   const who = bumpersAt(w, local);
   const bumps: Bump[] = Array.from({ length: nb }, (_, i) => ({
     at: Math.round(((i + 0.5 + (r() - 0.5) * 0.6) / nb) * (length - 80) + 40),
-    push: (r() < 0.5 ? -1 : 1) * (0.3 + Math.min(0.45, hard * 0.45) + r() * 0.15),
+    push: (r() < 0.5 ? -1 : 1) * (0.3 + Math.min(0.45, hard * 0.45) + r() * 0.15 + rule.push),
     who: pick(r, who),
   })).sort((a, b) => a.at - b.at);
   const goal = goalFor(r, local, kinds, kind);
-  return { id, wedding: w, seed, plate: 'steel', belt, dishes, walk: { length: Math.round(length), speed: 140, bumps }, goal, kind };
+  return { id, wedding: w, seed, plate: 'steel', belt, dishes, walk: { length: Math.round(length), speed: 140, bumps }, goal, kind, ...(rule.bowls ? { bowls: true } : {}) };
 }
