@@ -39,6 +39,16 @@ const httpsUrlOrNull = (raw: string | undefined): string | null => {
   return null;
 };
 
+/** Skrim Rail 3D round R5: how a ground-height (raster-dem) file stores heights. */
+const terrainEncodingFromEnv = (raw: string | undefined): "mapbox" | "terrarium" =>
+  (raw ?? "").trim().toLowerCase() === "terrarium" ? "terrarium" : "mapbox";
+
+/** A number from env inside [min, max], or the fallback. */
+const boundedFloatFromEnv = (raw: string | undefined, fallback: number, min: number, max: number): number => {
+  const v = Number((raw ?? "").trim());
+  return raw !== undefined && raw.trim() !== "" && Number.isFinite(v) && v >= min && v <= max ? v : fallback;
+};
+
 const boolFromEnv = (raw: string | undefined, fallback: boolean): boolean => {
   if (raw === undefined) return fallback;
   return raw.toLowerCase() === "true" || raw === "1";
@@ -738,6 +748,20 @@ export interface RailConfig {
    */
   mapPmtilesUrl: string | null;
   mapGlyphsUrl: string | null;
+  /**
+   * 3D round R5: hills and ghats under the 3D map. A ground-height
+   * (raster-dem) PMTiles file of India on our own storage, how it stores
+   * heights ("mapbox", the default made by rio-rgbify, or "terrarium"), how
+   * much to stretch heights (1–3, default 1.5) and the data's credit line.
+   * Empty URL = no hills (the 3D map stays flat-ground). See
+   * tools/rail-import/README.md, section 5.
+   * Env RAIL_MAP_TERRAIN_URL, RAIL_MAP_TERRAIN_ENCODING,
+   * RAIL_MAP_TERRAIN_EXAGGERATION, RAIL_MAP_TERRAIN_ATTRIBUTION.
+   */
+  mapTerrainUrl: string | null;
+  mapTerrainEncoding: "mapbox" | "terrarium";
+  mapTerrainExaggeration: number;
+  mapTerrainAttribution: string | null;
   /**
    * Round 6: "I'm on this train". The consent sheet's version (raise it when
    * its words change, so riders agree again); how long raw places are kept;
@@ -3222,6 +3246,10 @@ export const config: AppConfig = {
     readRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_RAIL_READ", 120, 60 * 1000),
     mapPmtilesUrl: httpsUrlOrNull(process.env.RAIL_MAP_PMTILES_URL),
     mapGlyphsUrl: httpsUrlOrNull(process.env.RAIL_MAP_GLYPHS_URL),
+    mapTerrainUrl: httpsUrlOrNull(process.env.RAIL_MAP_TERRAIN_URL),
+    mapTerrainEncoding: terrainEncodingFromEnv(process.env.RAIL_MAP_TERRAIN_ENCODING),
+    mapTerrainExaggeration: boundedFloatFromEnv(process.env.RAIL_MAP_TERRAIN_EXAGGERATION, 1.5, 1, 3),
+    mapTerrainAttribution: (process.env.RAIL_MAP_TERRAIN_ATTRIBUTION ?? "").trim().slice(0, 300) || null,
     consentVersion: parsePositiveInt(process.env.RAIL_CONSENT_VERSION, 1),
     pointRetentionHours: parsePositiveInt(process.env.RAIL_POINT_RETENTION_HOURS, 24),
     maxPointsPerUpload: Math.min(100, parsePositiveInt(process.env.RAIL_MAX_POINTS_PER_UPLOAD, 20)),

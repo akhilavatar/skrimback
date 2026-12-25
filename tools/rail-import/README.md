@@ -101,3 +101,41 @@ The licence is CC BY-SA 4.0: the About data page credits it automatically.
 If you ever publish the tower table itself, it has to be shared under the
 same licence; using it inside the app to place riders is fine.
 Without this step, tower places are simply dropped and only GPS is used.
+
+## 5. Hills and ghats under the 3D map (3D round R5, optional)
+
+The 3D map can show real ground height, so routes like the Western Ghats
+climb. It needs one more file on our own storage: a ground-height
+("raster-dem") PMTiles file of India. Leave `RAIL_MAP_TERRAIN_URL` empty and
+the 3D map simply has flat ground.
+
+One way to build it, from the free Copernicus GLO-30 height data (30 m):
+
+```
+# 1. Download the GLO-30 tiles that cover India (68–97.5°E, 6–37.5°N), e.g. from
+#    the AWS open data bucket s3://copernicus-dem-30m/ (no account needed:
+#    aws s3 sync --no-sign-request ...). Then join them and turn them to web mercator:
+gdalbuildvrt india-dem.vrt Copernicus_DSM_COG_10_*/*.tif
+gdalwarp -t_srs EPSG:3857 -r bilinear -co COMPRESS=DEFLATE -co BIGTIFF=YES india-dem.vrt india-dem-3857.tif
+
+# 2. Pack heights into colour tiles (Mapbox height encoding) with rio-rgbify
+#    (pip install rio-rgbify). Zoom 12 is plenty for hills on a phone.
+rio rgbify -b -10000 -i 0.1 --min-z 4 --max-z 12 --format webp -j 8 india-dem-3857.tif india-terrain.mbtiles
+
+# 3. Turn it into one PMTiles file
+pmtiles convert india-terrain.mbtiles india-terrain.pmtiles
+```
+
+Upload `india-terrain.pmtiles` next to the base map (same CORS and range
+request rules) and set:
+
+- `RAIL_MAP_TERRAIN_URL` = its https address
+- `RAIL_MAP_TERRAIN_ENCODING=mapbox` (use `terrarium` only for a file in that encoding)
+- `RAIL_MAP_TERRAIN_EXAGGERATION=1.5` (1 = true height; up to 3)
+- `RAIL_MAP_TERRAIN_ATTRIBUTION` = the data's credit line, shown on the map.
+  Copy the exact wording the data's licence asks for from the dataset's own
+  page before launch (for Copernicus DEM it names the European Union, ESA and
+  the data's makers).
+
+Size and cost: measure the finished file before uploading. Phones only fetch
+the hill tiles for the part of the map on screen, and only in 3D.
