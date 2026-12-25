@@ -50,6 +50,9 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`sanj_r${i + 1}`, { maxLevel: 1_000 }])),
   // India Unbound: 10 districts of 1,000 cases, one progress row (and one mid-case save) per district.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`unbound_d${i + 1}`, { maxLevel: 1_000 }])),
+  // Shaadi Plate Stack: 10 weddings of 1,000 plates; Local Train Rush: 10 lines of 1,000 stations.
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`plate_w${i + 1}`, { maxLevel: 1_000 }])),
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`train_l${i + 1}`, { maxLevel: 1_000 }])),
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
@@ -203,6 +206,25 @@ function unboundDistrictNumber(gameType: string): number {
   return m ? Number(m[1]) : 0;
 }
 
+/** Shaadi Plate Stack: plates 1 to 10,000 in weddings of 1,000; a wedding opens after plate 100 of the one before. */
+export const PLATE_SIZE = 1_000;
+export const PLATE_UNLOCK_AFTER = 100;
+export function plateWeddingOf(level: number): { progressId: string; wedding: number; localLevel: number } {
+  const wedding = Math.min(10, Math.max(1, Math.ceil(level / PLATE_SIZE)));
+  return { progressId: `plate_w${wedding}`, wedding, localLevel: level - (wedding - 1) * PLATE_SIZE };
+}
+/** Local Train Rush: stations 1 to 10,000 in lines of 1,000; a line opens after station 100 of the one before. */
+export const TRAIN_SIZE = 1_000;
+export const TRAIN_UNLOCK_AFTER = 100;
+export function trainLineOf(level: number): { progressId: string; line: number; localLevel: number } {
+  const line = Math.min(10, Math.max(1, Math.ceil(level / TRAIN_SIZE)));
+  return { progressId: `train_l${line}`, line, localLevel: level - (line - 1) * TRAIN_SIZE };
+}
+function partNumber(gameType: string, prefix: string): number {
+  const m = new RegExp(`^${prefix}(\\d+)$`).exec(gameType);
+  return m ? Number(m[1]) : 0;
+}
+
 function teerArenaNumber(gameType: string): number {
   const m = /^teer_a(\d+)$/.exec(gameType);
   return m ? Number(m[1]) : 0;
@@ -297,6 +319,14 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (unum > 1) {
     const before = await getProgress(userId, `unbound_d${unum - 1}`);
     if (before.highestLevel < UNBOUND_UNLOCK_AFTER) throw new LevelError(409, `Close case ${UNBOUND_UNLOCK_AFTER} of the district before to open this one.`);
+  }
+  // Shaadi Plate Stack and Local Train Rush: wedding / line 2 and later open after level 100 of the one before.
+  for (const [prefix, after, word] of [["plate_w", PLATE_UNLOCK_AFTER, "plate"], ["train_l", TRAIN_UNLOCK_AFTER, "station"]] as const) {
+    const n = partNumber(gameType, prefix);
+    if (n > 1) {
+      const before = await getProgress(userId, `${prefix}${n - 1}`);
+      if (before.highestLevel < after) throw new LevelError(409, `Finish ${word} ${after} of the one before to open this one.`);
+    }
   }
   const client = await pool.connect();
   try {

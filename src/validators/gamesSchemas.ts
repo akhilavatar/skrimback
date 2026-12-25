@@ -46,6 +46,8 @@ export const GAME_TYPES = [
   "sanj_play", "sanj_daily", "sanj_weekly",
   // India Unbound (Crime Branch cases): a case, the daily case, the weekly city challenge.
   "unbound_play", "unbound_daily", "unbound_weekly",
+  // Shaadi Plate Stack (a plate, the daily plate, the weekly challenge) and Local Train Rush (a station, the daily rush, the weekly challenge).
+  "plate_play", "plate_daily", "plate_weekly", "train_play", "train_daily", "train_weekly",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -128,6 +130,13 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   unbound_play: 3_000,
   unbound_daily: 3_000,
   unbound_weekly: 3_000,
+  // Shaadi Plate Stack and Local Train Rush: up to 3,000 a level (goal, stars, bonuses).
+  plate_play: 3_000,
+  plate_daily: 3_000,
+  plate_weekly: 3_000,
+  train_play: 3_000,
+  train_daily: 3_000,
+  train_weekly: 3_000,
 };
 
 export const gameTypeParamSchema = z.object({
