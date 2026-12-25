@@ -11,6 +11,7 @@
 // -----------------------------------------------------------------------------
 import type { PoolClient } from "pg";
 import type { RailDataset } from "../../data/rail/dataset.js";
+import type { BuiltRoute } from "./routeBuild.js";
 
 /** Anything that hands out a client: the app's pool, or the import tool's own (which doesn't load the app's config). */
 export interface ConnectsLikeAPool {
@@ -108,4 +109,29 @@ export async function writeDataset(db: ConnectsLikeAPool, ds: RailDataset, sourc
     client.release();
   }
   return { stations: ds.stations.length, trains: ds.trains.length, stops };
+}
+
+/** Round 2: writes route lines (one per train) and their data source, in one transaction. */
+export async function writeRoutes(db: ConnectsLikeAPool, routes: Array<{ trainNumber: string; route: BuiltRoute }>, source: DataSourceInput): Promise<number> {
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    await upsertSource(client, source);
+    for (const { trainNumber, route } of routes) {
+      await client.query(
+        `INSERT INTO rail_routes (train_number, points, stop_km, length_km, kind, source_id, built_at)
+         SELECT $1, $2::jsonb, $3::jsonb, $4, $5, $6, now() WHERE EXISTS (SELECT 1 FROM rail_trains WHERE number = $1)
+         ON CONFLICT (train_number) DO UPDATE SET points = EXCLUDED.points, stop_km = EXCLUDED.stop_km, length_km = EXCLUDED.length_km,
+           kind = EXCLUDED.kind, source_id = EXCLUDED.source_id, built_at = now()`,
+        [trainNumber, JSON.stringify(route.points), JSON.stringify(route.stopKm), route.lengthKm, route.kind, source.id],
+      );
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+  return routes.length;
 }
