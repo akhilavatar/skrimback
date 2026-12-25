@@ -9,7 +9,9 @@ export type DishKind =
   | 'laddoo' | 'puri' | 'salad' | 'raita' | 'idli' | 'dosa' | 'naan' | 'biryani'
   | 'kebab' | 'momo' | 'dhokla' | 'rasgulla' | 'payasam' | 'fish' | 'chaat' | 'barfi'
   // veg twins for the "veg only" switch: the same size and feel as the dish they replace
-  | 'kathal' | 'harakebab';
+  | 'kathal' | 'harakebab'
+  // weddings 6 to 10
+  | 'sambar' | 'avial' | 'thukpa' | 'bebinca';
 
 export interface Dish {
   kind: DishKind;
@@ -69,6 +71,10 @@ export const DISHES: Record<DishKind, Dish> = {
   chaat: d('chaat', 'Aloo tikki chaat', 10, 3.5, 0.7, { slide: 0.2, c: ['#a16207', '#16a34a'], shape: 'mound' }),
   barfi: d('barfi', 'Kaju barfi', 6, 1.5, 0.3, { grip: 0.6, sweet: true, c: ['#f1f5f9', '#cbd5e1'], shape: 'cube' }),
   kathal: d('kathal', 'Kathal fry', 14, 2.5, 0.7, { grip: 0.3, c: ['#ca8a04', '#fde68a'], shape: 'long' }),
+  sambar: d('sambar', 'Sambar', 9, 4.5, 1.1, { slide: 0.25, c: ['#c2410c', '#e2e8f0'], shape: 'bowl' }),
+  avial: d('avial', 'Avial', 11, 3.5, 0.8, { grip: 0.45, c: ['#fef9c3', '#16a34a'], shape: 'mound' }),
+  thukpa: d('thukpa', 'Thukpa', 10, 5, 1.2, { slide: 0.35, c: ['#f59e0b', '#e2e8f0'], shape: 'bowl' }),
+  bebinca: d('bebinca', 'Bebinca', 7, 3, 0.5, { grip: 0.5, sweet: true, c: ['#92400e', '#fde68a'], shape: 'cube' }),
   harakebab: d('harakebab', 'Hara bhara kebab', 12, 2.5, 0.6, { roll: 0.45, c: ['#15803d', '#84cc16'], shape: 'long' }),
 };
 

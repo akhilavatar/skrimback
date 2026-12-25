@@ -24,6 +24,16 @@ export const POOLS: DishKind[][] = [
   ['rice', 'fish', 'dal', 'puri', 'salad', 'rasgulla', 'papad', 'payasam', 'paneer', 'barfi', 'gulab', 'chaat', 'laddoo'],
   // 5. South Indian wedding: banana leaves, dosa, idli and payasam
   ['idli', 'dosa', 'rice', 'dal', 'payasam', 'papad', 'raita', 'salad', 'laddoo', 'puri', 'jalebi', 'chaat', 'barfi'],
+  // 6. Kerala sadya: everything on one leaf, nothing over the edge
+  ['rice', 'sambar', 'avial', 'papad', 'payasam', 'idli', 'dal', 'salad', 'laddoo', 'puri', 'raita', 'jalebi', 'barfi'],
+  // 7. Hyderabadi wedding: biryani that spreads and kebabs that roll
+  ['biryani', 'kebab', 'raita', 'naan', 'salad', 'paneer', 'dal', 'chaat', 'gulab', 'samosa', 'papad', 'jalebi', 'barfi'],
+  // 8. Goan beach wedding: windy evening, sand underfoot
+  ['rice', 'fish', 'bebinca', 'puri', 'salad', 'kebab', 'chaat', 'dal', 'samosa', 'paneer', 'gulab', 'barfi', 'raita'],
+  // 9. Hill wedding in the cold: momos and thukpa, slippery floors
+  ['momo', 'thukpa', 'rice', 'dal', 'roti', 'samosa', 'salad', 'paneer', 'jalebi', 'gulab', 'laddoo', 'raita', 'barfi'],
+  // 10. The big destination wedding: the longest buffet and the busiest hall
+  ['biryani', 'naan', 'paneer', 'dosa', 'idli', 'dhokla', 'chaat', 'fish', 'momo', 'rasgulla', 'jalebi', 'gulab', 'payasam'],
 ];
 /** Who walks into you in each wedding's hall (a new one every 30 plates). */
 export const BUMPERS: Bump['who'][][] = [
@@ -32,20 +42,34 @@ export const BUMPERS: Bump['who'][][] = [
   ['kid', 'aunty', 'dancer', 'waiter', 'photographer'],
   ['kid', 'cousin', 'waiter', 'aunty', 'drummer'],
   ['kid', 'step', 'waiter', 'aunty', 'cousin'],
+  ['kid', 'step', 'aunty', 'waiter', 'cousin'],
+  ['kid', 'dancer', 'waiter', 'drummer', 'photographer'],
+  ['kid', 'dancer', 'waiter', 'cousin', 'photographer'],
+  ['kid', 'waiter', 'aunty', 'cousin', 'step'],
+  ['kid', 'dancer', 'drummer', 'photographer', 'cousin'],
 ];
 
 /**
  * What makes each wedding different, on top of its dishes and its hall:
  * rush = a faster buffet line, bowls = a thali's bowls hold runny food,
- * sweetTable = the end of the line is the dessert table, extra = more dishes.
+ * sweetTable = the end of the line is the dessert table, extra = more dishes,
+ * push = harder bumps, edge = nothing may hang over the leaf's edge, wind =
+ * a sea breeze that sways the tower, slippery = a cold, slippery floor that
+ * makes balancing harder, speed = how fast you walk (sand is slower),
+ * crowd = more people in the hall.
  */
-export interface WeddingRule { rush: number; bowls: boolean; sweetTable: boolean; extra: number; push: number }
+export interface WeddingRule { rush: number; bowls: boolean; sweetTable: boolean; extra: number; push: number; edge?: boolean; wind?: number; slippery?: number; speed?: number; crowd?: number }
 export const RULES: WeddingRule[] = [
   { rush: 0, bowls: false, sweetTable: false, extra: 0, push: 0 },
   { rush: 6, bowls: false, sweetTable: false, extra: 0, push: 0.05 },
   { rush: 0, bowls: true, sweetTable: false, extra: 2, push: 0 },
   { rush: 2, bowls: false, sweetTable: true, extra: 1, push: 0.03 },
   { rush: 3, bowls: false, sweetTable: false, extra: 1, push: 0.06 },
+  { rush: 2, bowls: false, sweetTable: false, extra: 2, push: 0.04, edge: true },
+  { rush: 4, bowls: false, sweetTable: false, extra: 1, push: 0.08 },
+  { rush: 3, bowls: false, sweetTable: false, extra: 1, push: 0.05, wind: 0.5, speed: 120 },
+  { rush: 3, bowls: false, sweetTable: false, extra: 1, push: 0.06, slippery: 0.5 },
+  { rush: 6, bowls: false, sweetTable: true, extra: 3, push: 0.08, crowd: 3, wind: 0.2, slippery: 0.2 },
 ];
 export const ruleOf = (w: number): WeddingRule => RULES[Math.min(RULES.length, w) - 1];
 
@@ -113,7 +137,7 @@ export function makePlate(w: number, local: number, offset = 0): PlateDef {
   if (kind === 'challenge') length *= 1.6;
   if (kind === 'boss') length *= 1.3;
   if (kind === 'finale') length *= 1.8;
-  const nb = Math.min(8, 1 + Math.floor(local / 90)) + (kind === 'challenge' ? 1 : 0) + (kind === 'boss' ? 2 : 0) + (kind === 'finale' ? 3 : 0);
+  const nb = Math.min(8, 1 + Math.floor(local / 90)) + (rule.crowd ?? 0) + (kind === 'challenge' ? 1 : 0) + (kind === 'boss' ? 2 : 0) + (kind === 'finale' ? 3 : 0);
   const who = bumpersAt(w, local);
   const bumps: Bump[] = Array.from({ length: nb }, (_, i) => ({
     at: Math.round(((i + 0.5 + (r() - 0.5) * 0.6) / nb) * (length - 80) + 40),
@@ -121,5 +145,8 @@ export function makePlate(w: number, local: number, offset = 0): PlateDef {
     who: pick(r, who),
   })).sort((a, b) => a.at - b.at);
   const goal = goalFor(r, local, kinds, kind);
-  return { id, wedding: w, seed, plate: 'steel', belt, dishes, walk: { length: Math.round(length), speed: 140, bumps }, goal, kind, ...(rule.bowls ? { bowls: true } : {}) };
+  return {
+    id, wedding: w, seed, plate: 'steel', belt, dishes, walk: { length: Math.round(length), speed: rule.speed ?? 140, bumps }, goal, kind,
+    ...(rule.bowls ? { bowls: true } : {}), ...(rule.edge ? { edge: true } : {}), ...(rule.wind ? { wind: rule.wind } : {}), ...(rule.slippery ? { slippery: rule.slippery } : {}),
+  };
 }
