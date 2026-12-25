@@ -1,0 +1,109 @@
+// -----------------------------------------------------------------------------
+// The daily plate (Shaadi Plate Stack) and the daily rush (Local Train Rush),
+// checked on the server.
+//
+// Everyone in India gets the same level on the same day (it changes at 6 AM
+// IST). The app records every tap while playing; the server replays them
+// with the same rules as the app (src/data/plate/, src/data/train/) and keeps
+// each player's best won run of the day. Only a better run changes the record
+// and the board row. The first win of the day pays coins within the game's
+// daily limit.
+// -----------------------------------------------------------------------------
+import { pool } from "../db/pool.js";
+import { config } from "../config.js";
+import { creditCoins, getBalance } from "./coinsService.js";
+import { logAudit } from "../logger.js";
+import { WEDDINGS_MADE } from "../data/plate/made.js";
+import { dailyPlate, decode as decodePlate, plateDay } from "../data/plate/daily.js";
+import { replay as replayPlate, result as plateResult } from "../data/plate/sim.js";
+
+export class ReplayDailyError extends Error { constructor(public status: number, message: string) { super(message); } }
+/** A run that started before 6 AM may still be sent for a few minutes after the new day begins. */
+const GRACE_MS = 15 * 60_000;
+
+interface ReplayGame {
+  /** the day key (YYYY-MM-DD, 6 AM IST) */
+  day(nowMs: number): string;
+  /** replays the recorded taps; null when they can't be read */
+  check(day: string, inputs: string): { won: boolean; score: number; stars: number } | null;
+  scoreType: string;
+  coins(): number;
+  limit(): number;
+  /** coin_transactions reason prefix shared with the game's solo levels */
+  reason: string;
+}
+
+export const REPLAY_GAMES: Record<string, ReplayGame> = {
+  plate: {
+    day: plateDay,
+    check(day, inputs) {
+      const codes = decodePlate(inputs);
+      if (!codes) return null;
+      const p = dailyPlate(day, WEDDINGS_MADE);
+      const r = plateResult(p, replayPlate(p, codes));
+      return { won: r.won, score: r.score, stars: r.stars };
+    },
+    scoreType: "plate_daily",
+    coins: () => config.gamesReward.plateDailyPlateCoins,
+    limit: () => config.gamesReward.plateDailyCoinLimit,
+    reason: "game_score_reward_plate",
+  },
+};
+
+export interface DailyToday { day: string; mine: null | { score: number; stars: number; tries: number }; players: number; rank: number | null }
+
+function gameOf(name: string): ReplayGame {
+  const g = REPLAY_GAMES[name];
+  if (!g) throw new ReplayDailyError(404, "No such daily game.");
+  return g;
+}
+
+export async function getDailyToday(game: string, userId: string, nowMs = Date.now()): Promise<DailyToday> {
+  const day = gameOf(game).day(nowMs);
+  const row = (await pool.query<{ score: number; stars: number; tries: number }>(
+    `SELECT score, stars, tries FROM replay_daily WHERE game = $1 AND user_id = $2 AND day = $3`, [game, userId, day])).rows[0];
+  const players = Number((await pool.query<{ n: string }>(`SELECT COUNT(*)::text AS n FROM replay_daily WHERE game = $1 AND day = $2`, [game, day])).rows[0]?.n ?? 0);
+  let rank: number | null = null;
+  if (row) rank = 1 + Number((await pool.query<{ n: string }>(`SELECT COUNT(*)::text AS n FROM replay_daily WHERE game = $1 AND day = $2 AND score > $3`, [game, day, row.score])).rows[0]?.n ?? 0);
+  return { day, mine: row ? { score: row.score, stars: row.stars, tries: row.tries } : null, players, rank };
+}
+
+export async function submitDaily(game: string, userId: string, day: string, inputs: string, nowMs = Date.now()) {
+  const g = gameOf(game);
+  if (day !== g.day(nowMs) && day !== g.day(nowMs - GRACE_MS)) throw new ReplayDailyError(409, "A new day has started. Open today's level again.");
+  const r = g.check(day, inputs);
+  if (!r) throw new ReplayDailyError(400, "That run can't be read.");
+  if (!r.won) {
+    // a run that didn't finish counts as a try, nothing more
+    await pool.query(`UPDATE replay_daily SET tries = tries + 1 WHERE game = $1 AND user_id = $2 AND day = $3`, [game, userId, day]);
+    return { ...(await getDailyToday(game, userId, nowMs)), won: false, score: 0, improved: false, coinsAwarded: 0, limitReached: false, balance: (await getBalance(userId)).balance };
+  }
+  const before = (await pool.query<{ score: number }>(`SELECT score FROM replay_daily WHERE game = $1 AND user_id = $2 AND day = $3`, [game, userId, day])).rows[0];
+  await pool.query(
+    `INSERT INTO replay_daily (game, user_id, day, score, stars) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (game, user_id, day) DO UPDATE SET tries = replay_daily.tries + 1,
+         stars = CASE WHEN EXCLUDED.score > replay_daily.score THEN EXCLUDED.stars ELSE replay_daily.stars END,
+         best_at = CASE WHEN EXCLUDED.score > replay_daily.score THEN now() ELSE replay_daily.best_at END,
+         score = GREATEST(replay_daily.score, EXCLUDED.score)`,
+    [game, userId, day, r.score, r.stars]);
+  const improved = !before || r.score > before.score;
+  if (improved) {
+    // one board row per day, replaced when the player does better
+    const token = `${game}-daily:${userId}:${day}`;
+    await pool.query(`DELETE FROM game_scores WHERE session_token = $1`, [token]);
+    await pool.query(`INSERT INTO game_scores (user_id, game_type, score, session_token) VALUES ($1, $2, $3, $4) ON CONFLICT (session_token) DO NOTHING`, [userId, g.scoreType, r.score, token]);
+  }
+  let coinsAwarded = 0, limitReached = false;
+  if (!before) {
+    coinsAwarded = g.coins();
+    const spent = await pool.query<{ total: string | null }>(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM coin_transactions
+        WHERE user_id = $1 AND reason LIKE $2
+          AND created_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')`, [userId, `${g.reason}%`]);
+    const left = Math.max(0, g.limit() - Number(spent.rows[0]?.total ?? 0));
+    if (coinsAwarded > left) { coinsAwarded = left; limitReached = true; }
+  }
+  const balance = coinsAwarded > 0 ? await creditCoins(userId, coinsAwarded, `${g.reason}_daily`) : await getBalance(userId);
+  logAudit(`${game}_daily_won`, { actorUserId: userId, day, score: r.score, improved, coinsAwarded }, true);
+  return { ...(await getDailyToday(game, userId, nowMs)), won: true, score: r.score, improved, coinsAwarded, limitReached, balance: balance.balance };
+}

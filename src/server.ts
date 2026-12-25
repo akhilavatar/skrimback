@@ -84,6 +84,7 @@ import { gameLevelsRouter } from "./gameLevelsRegistry.js";
 import { betaalRouter } from "./betaalRegistry.js";
 import { dharmaChakraRouter } from "./dharmaChakraRegistry.js";
 import { sanjOutbreakRouter } from "./sanjOutbreakRegistry.js";
+import { replayDailyRouter } from "./replayDailyRegistry.js";
 import { unboundSpecialRouter } from "./unboundSpecialRegistry.js";
 import { creatorGamesRouter } from "./creatorGamesRegistry.js";
 import { mountCreatorGameFiles } from "./creatorGameFilesServe.js";
@@ -4260,6 +4261,7 @@ app.use(gameLevelsRouter);
 app.use(betaalRouter);
 app.use(dharmaChakraRouter);
 app.use(sanjOutbreakRouter);
+app.use(replayDailyRouter);
 app.use(unboundSpecialRouter);
 // Creator round 4: creator-made games (upload; review comes in round 6).
 app.use(creatorGamesRouter);

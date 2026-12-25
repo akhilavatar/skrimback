@@ -1,0 +1,91 @@
+// Copy of skrimfront src/lib/plate (Shaadi Plate Stack rules), kept the same so the server can replay the daily plate. Re-copy when the app rules change.
+/**
+ * Shaadi Plate Stack — the plate maker. Every plate after the hand-made ones
+ * comes from its number and a seed, so the same plate is the same on every
+ * phone and on the server. Something new arrives every 10 plates (a dish,
+ * a hall obstacle), every 10th plate is a challenge (a longer walk), every
+ * 100th is a boss (the mega buffet) and plate 1,000 is the wedding finale.
+ */
+import { hash, int, pick, rng, sample, type Rand } from './rng.js';
+import { dishOf, type DishKind } from './dishes.js';
+import type { Bump, Goal, PlateDef } from './sim.js';
+
+export const WEDDING_SIZE = 1_000;
+
+/** The dishes of each wedding, in the order they arrive (a new one every 10 plates). */
+export const POOLS: DishKind[][] = [
+  ['rice', 'dal', 'roti', 'paneer', 'salad', 'puri', 'papad', 'samosa', 'gulab', 'jalebi', 'laddoo', 'raita', 'barfi'],
+];
+/** Who walks into you in each wedding's hall (a new one every 30 plates). */
+export const BUMPERS: Bump['who'][][] = [
+  ['kid', 'waiter', 'aunty', 'photographer', 'dancer'],
+];
+
+export type PlateKindOf = 'normal' | 'challenge' | 'boss' | 'finale';
+export function kindOf(local: number): PlateKindOf {
+  return local === WEDDING_SIZE ? 'finale' : local % 100 === 0 ? 'boss' : local % 10 === 0 ? 'challenge' : 'normal';
+}
+
+/** The dishes that have arrived by this plate of the wedding. */
+export function poolAt(w: number, local: number): DishKind[] {
+  const pool = POOLS[Math.min(POOLS.length, w) - 1];
+  return pool.slice(0, Math.min(pool.length, 4 + Math.floor((local - 1) / 10)));
+}
+export function bumpersAt(w: number, local: number): Bump['who'][] {
+  const b = BUMPERS[Math.min(BUMPERS.length, w) - 1];
+  return b.slice(0, Math.min(b.length, 1 + Math.floor(local / 30)));
+}
+
+function goalFor(r: Rand, local: number, kinds: DishKind[], kind: PlateKindOf): Goal {
+  const n = kinds.length;
+  if (kind === 'boss' || kind === 'finale') return { kind: 'count', n: kind === 'finale' ? 9 : 7 + Math.min(2, Math.floor(local / 400)) };
+  const choices: Goal['kind'][] = ['count'];
+  if (local >= 10) choices.push('set');
+  if (local >= 20) choices.push('height');
+  if (local >= 30 && kinds.filter((k) => dishOf(k).sweet).length >= 2) choices.push('sweets');
+  if (local >= 40) choices.push('exact');
+  const g = pick(r, choices);
+  const hard = Math.min(1, local / 1000);
+  switch (g) {
+    case 'count': return { kind: 'count', n: Math.max(2, Math.min(n, Math.round(n * (0.45 + 0.3 * hard)))) };
+    case 'set': return { kind: 'set', dishes: sample(r, [...new Set(kinds)], Math.min(3, 2 + Math.floor(hard * 2))) };
+    case 'height': return { kind: 'height', cm: 8 + Math.round(hard * 14) + int(r, 0, 4) };
+    case 'sweets': return { kind: 'sweets', n: Math.min(kinds.filter((k) => dishOf(k).sweet).length, 2 + Math.floor(hard * 2)) };
+    case 'exact': {
+      const pickK = sample(r, [...new Set(kinds)], Math.min(4, 2 + Math.floor(hard * 2)));
+      const order: Partial<Record<DishKind, number>> = {};
+      for (const k of pickK) order[k] = Math.min(kinds.filter((x) => x === k).length, 1 + (r() < hard * 0.5 ? 1 : 0));
+      return { kind: 'exact', order };
+    }
+  }
+}
+
+/** Plate `local` (1 … 1,000) of wedding `w`. `offset` picks another seed when the checker turned one down. */
+export function makePlate(w: number, local: number, offset = 0): PlateDef {
+  const id = (w - 1) * WEDDING_SIZE + local;
+  const seed = hash(`plate:${w}:${local}:${offset}`);
+  const r = rng(seed);
+  const kind = kindOf(local);
+  const hard = Math.min(1, local / 1000) + (w - 1) * 0.04;
+  const pool = poolAt(w, local);
+  const count = kind === 'finale' ? 36 : kind === 'boss' ? 30 : 4 + Math.min(6, Math.floor(local / 120)) + int(r, 0, 2);
+  const kinds: DishKind[] = Array.from({ length: count }, () => pick(r, pool));
+  // the dish that just arrived shows up on the first plate after it does
+  if (local % 10 === 1 && local > 1) kinds[int(r, 0, count - 1)] = pool[pool.length - 1];
+  const gap = Math.max(0.72, 1.35 - hard * 0.5) * (kind === 'boss' || kind === 'finale' ? 0.8 : 1);
+  const belt = 24 + Math.min(14, hard * 14);
+  const dishes = kinds.map((k, i) => ({ kind: k, at: 1.5 + i * gap }));
+  let length = 420 + Math.min(500, local * 0.6) + (w - 1) * 20;
+  if (kind === 'challenge') length *= 1.6;
+  if (kind === 'boss') length *= 1.3;
+  if (kind === 'finale') length *= 1.8;
+  const nb = Math.min(8, 1 + Math.floor(local / 90)) + (kind === 'challenge' ? 1 : 0) + (kind === 'boss' ? 2 : 0) + (kind === 'finale' ? 3 : 0);
+  const who = bumpersAt(w, local);
+  const bumps: Bump[] = Array.from({ length: nb }, (_, i) => ({
+    at: Math.round(((i + 0.5 + (r() - 0.5) * 0.6) / nb) * (length - 80) + 40),
+    push: (r() < 0.5 ? -1 : 1) * (0.3 + Math.min(0.45, hard * 0.45) + r() * 0.15),
+    who: pick(r, who),
+  })).sort((a, b) => a.at - b.at);
+  const goal = goalFor(r, local, kinds, kind);
+  return { id, wedding: w, seed, plate: 'steel', belt, dishes, walk: { length: Math.round(length), speed: 140, bumps }, goal, kind };
+}
