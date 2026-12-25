@@ -40,11 +40,10 @@ describe("Part 169 — India Unbound round 1", () => {
     expect(unboundDistrictOf(10_000)).toEqual({ progressId: "unbound_d10", district: 10, localLevel: 1_000 });
   });
 
-  it("case, daily and weekly scores all save", async () => {
-    for (const t of ["unbound_play", "unbound_daily", "unbound_weekly"]) {
-      const r = await play(t, { score: 250 });
-      expect(r.status).toBe(201);
-    }
+  it("case scores save; daily and weekly scores are written only by the server (round 19)", async () => {
+    const r = await play("unbound_play", { score: 250 });
+    expect(r.status).toBe(201);
+    for (const t of ["unbound_daily", "unbound_weekly"]) expect((await http("POST", `/games/${t}/start`, {})).status).toBeGreaterThanOrEqual(400);
   });
 
   it("a score over 3,000 is refused", async () => {
