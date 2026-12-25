@@ -24,7 +24,7 @@ export function kindOf(local: number): StationKind {
  * bag, faster boarders, bigger people (umbrellas, kit bags), and how many
  * platform things a station can have.
  */
-export interface LineRule { door: number; boarders: number; inside: number; alight?: number; priority: Kind[]; things: Obstacle['kind'][]; bags: number; quick?: number; wide?: number; manyThings?: number }
+export interface LineRule { door: number; boarders: number; inside: number; alight?: number; priority: Kind[]; things: Obstacle['kind'][]; bags: number; quick?: number; wide?: number; manyThings?: number; slope?: number }
 export const RULES: LineRule[] = [
   // 1. morning office rush
   { door: 0, boarders: 0, inside: 0, priority: ['elder', 'parent', 'load'], things: ['pillar', 'tea', 'puddle'], bags: 0.33 },
@@ -36,6 +36,16 @@ export const RULES: LineRule[] = [
   { door: 0, boarders: 3, inside: 1, priority: ['load', 'load', 'elder', 'parent'], things: ['tea', 'pillar', 'puddle'], bags: 0.4 },
   // 5. cricket match day: kit bags and flags, and a crowd of fans getting off
   { door: 0.5, boarders: 1, inside: 0, alight: 2, priority: ['elder', 'parent', 'load'], things: ['pillar', 'tea', 'puddle'], bags: 0.8 },
+  // 6. AC local: the doors close faster, but fewer people stand inside
+  { door: -2, boarders: 0, inside: -1, priority: ['elder', 'parent'], things: ['pillar', 'tea', 'puddle'], bags: 0.4 },
+  // 7. hill toy train: a slow train (more door time), a steep platform, and goats
+  { door: 2, boarders: -1, inside: 0, priority: ['elder', 'load', 'parent'], things: ['goat', 'pillar', 'tea'], bags: 0.3, slope: 0.12, manyThings: 2 },
+  // 8. new metro line: a very polite crowd that moves calmly
+  { door: 0.5, boarders: 1, inside: 0, priority: ['elder', 'parent', 'load'], things: ['pillar', 'pillar', 'tea'], bags: 0.4, quick: -0.2 },
+  // 9. last train at night: the most people and the least time
+  { door: -1, boarders: 3, inside: 2, priority: ['elder', 'parent', 'load'], things: ['pillar', 'tea', 'puddle'], bags: 0.4 },
+  // 10. The Big Rush: everything at once
+  { door: -1, boarders: 3, inside: 1, alight: 2, priority: ['elder', 'parent', 'load'], things: ['puddle', 'goat', 'pillar', 'tea'], bags: 0.6, wide: 0.01, manyThings: 2, slope: 0.05 },
 ];
 export const ruleOf = (l: number): LineRule => RULES[Math.min(RULES.length, l) - 1];
 
@@ -95,10 +105,10 @@ export function makeStation(l: number, local: number, offset = 0): StationDef {
     if (!things.length || r() >= 0.6) continue;
     const k = pick(r, things);
     const side = (r() < 0.5 ? -1 : 1) * (n % 2 ? -1 : 1);
-    obstacles.push({ kind: k, x: side * (1.4 + Math.round(r() * 15) / 10), y: k === 'puddle' ? 0.9 + Math.round(r() * 6) / 10 : 1.2 + Math.round(r() * 8) / 10, r: k === 'puddle' ? 0.7 : k === 'tea' ? 0.45 : 0.3 });
+    obstacles.push({ kind: k, x: side * (1.4 + Math.round(r() * 15) / 10), y: k === 'puddle' ? 0.9 + Math.round(r() * 6) / 10 : 1.2 + Math.round(r() * 8) / 10, r: k === 'puddle' ? 0.7 : k === 'tea' ? 0.45 : k === 'goat' ? 0.35 : 0.3 });
   }
   const you = { x: Math.round((r() - 0.5) * 3 * 100) / 100, y: 2.2 + Math.round(r() * 8) / 10 };
   const goal = goalFor(r, local, pri.length > 0, kind);
-  return { id, line: l, seed, door, people, you, goal, kind, ...(obstacles.length ? { obstacles } : {}) };
+  return { id, line: l, seed, door, people, you, goal, kind, ...(obstacles.length ? { obstacles } : {}), ...(rule.slope ? { slope: rule.slope } : {}) };
 }
 export { person };

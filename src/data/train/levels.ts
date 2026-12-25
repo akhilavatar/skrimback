@@ -14,7 +14,7 @@ import { SEEDS } from './seeds.js';
 export const LINE_SIZE = 1_000;
 export const LINE_COUNT = 10;
 /** Lines whose stations are made so far. */
-export const LINES_MADE = 5;
+export const LINES_MADE = 10;
 
 /** People: where they stand, how big and heavy they are, how fast they move. */
 export function person(r: Rand, kind: Kind, x: number, y: number): Person {

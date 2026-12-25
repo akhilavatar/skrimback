@@ -50,8 +50,8 @@ export type Goal =
   /** carry a tiffin box in unbroken: no squeezing */
   | { kind: 'tiffin' };
 
-/** Things on the platform: a pillar or a tea stall you go round, a puddle that slows everyone down. */
-export interface Obstacle { kind: 'pillar' | 'tea' | 'puddle'; x: number; y: number; r: number }
+/** Things on the platform: a pillar or a tea stall you go round, a puddle that slows everyone down, a goat that wanders up and down (the hill line). */
+export interface Obstacle { kind: 'pillar' | 'tea' | 'puddle' | 'goat'; x: number; y: number; r: number }
 
 export interface StationDef {
   /** the overall station number (1 … 10,000) */
@@ -67,7 +67,18 @@ export interface StationDef {
   obstacles?: Obstacle[];
   /** your bag (round 4): a backpack or guitar can snag on the door post; a big pot makes you heavier but slower */
   youBag?: Bag;
+  /** a steep platform (the hill line): everyone on the platform drifts downhill (m/s along x) */
+  slope?: number;
 }
+
+/** A smooth wave between -1 and 1 that repeats every 1, made from plain sums (a stand-in for sine that every phone works out the same). */
+export function wave(x: number): number {
+  const u = x - Math.floor(x);
+  const tri = u < 0.25 ? 4 * u : u < 0.75 ? 2 - 4 * u : 4 * u - 4;
+  return tri * (1.5 - 0.5 * tri * tri);
+}
+/** Where a platform thing is now (a goat wanders; everything else stays put). */
+export function thingAt(o: Obstacle, f: number): [number, number] { return o.kind === 'goat' ? [o.x + wave(f / 300 + o.y) * 1.2, o.y] : [o.x, o.y]; }
 
 export type Bag = 'tiffin' | 'backpack' | 'guitar' | 'pot';
 /** The moves (round 4): a shoulder dip forward, a quick side step, and the polite "excuse me" wave that makes people near you part a little. */
@@ -228,6 +239,8 @@ export function step(s: StationDef, st: TrainState, inputs: Input[] = []): Train
     }
     // a puddle slows everyone who walks through it
     if (s.obstacles) for (const o of s.obstacles) if (o.kind === 'puddle') { const dx = b.x - o.x, dy = b.y - o.y; if (dx * dx + dy * dy < o.r * o.r) { vx *= 0.55; vy *= 0.55; } }
+    // on a steep platform everyone drifts downhill a little
+    if (s.slope && !b.inside) vx += s.slope;
     b.x += vx * DT; b.y += vy * DT;
   });
 
@@ -273,8 +286,9 @@ export function step(s: StationDef, st: TrainState, inputs: Input[] = []): Train
       // pillars and tea stalls: go round them
       if (s.obstacles) for (const o of s.obstacles) {
         if (o.kind === 'puddle') continue;
-        const dx = b.x - o.x, dy = b.y - o.y, rr = b.r + o.r;
-        if (dx * dx + dy * dy < rr * rr) { const d = Math.sqrt(dx * dx + dy * dy) || 0.0001; b.x = o.x + (dx / d) * rr; b.y = o.y + (dy / d) * rr; }
+        const [ox, oy] = thingAt(o, st.f);
+        const dx = b.x - ox, dy = b.y - oy, rr = b.r + o.r;
+        if (dx * dx + dy * dy < rr * rr) { const d = Math.sqrt(dx * dx + dy * dy) || 0.0001; b.x = ox + (dx / d) * rr; b.y = oy + (dy / d) * rr; }
       }
       if (b.y > PLATFORM_DEPTH) b.y = PLATFORM_DEPTH;
       if (b.y < -COACH_DEPTH + b.r) b.y = -COACH_DEPTH + b.r;
