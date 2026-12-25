@@ -1119,6 +1119,8 @@ export interface GamesRewardConfig {
   plateDailyPlateCoins: number;
   /** Local Train Rush: the most coins its solo stations pay one player in one India day. Env GAMES_TRAIN_DAILY_COIN_LIMIT, default 2,000. */
   trainDailyCoinLimit: number;
+  /** Local Train Rush: coins for the first checked win of the daily rush (inside the daily limit). Env GAMES_TRAIN_DAILY_RUSH_COINS, default 120. */
+  trainDailyRushCoins: number;
   /** coins for the first closed daily case of the day (round 19) */
   unboundDailyCaseCoins: number;
   /** coins for the first closed weekly city challenge of the week (round 19) */
@@ -3247,6 +3249,7 @@ export const config: AppConfig = {
     plateDailyCoinLimit: parsePositiveInt(process.env.GAMES_PLATE_DAILY_COIN_LIMIT, 2_000),
     plateDailyPlateCoins: parsePositiveInt(process.env.GAMES_PLATE_DAILY_PLATE_COINS, 120),
     trainDailyCoinLimit: parsePositiveInt(process.env.GAMES_TRAIN_DAILY_COIN_LIMIT, 2_000),
+    trainDailyRushCoins: parsePositiveInt(process.env.GAMES_TRAIN_DAILY_RUSH_COINS, 120),
     unboundDailyCaseCoins: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_CASE_COINS, 150),
     unboundWeeklyCoins: parsePositiveInt(process.env.GAMES_UNBOUND_WEEKLY_COINS, 400),
     dharmaChakraCoins: parsePositiveInt(process.env.GAMES_DHARMA_CHAKRA_COINS, 100),

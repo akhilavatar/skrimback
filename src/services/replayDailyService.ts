@@ -16,6 +16,9 @@ import { logAudit } from "../logger.js";
 import { WEDDINGS_MADE } from "../data/plate/made.js";
 import { dailyPlate, decode as decodePlate, plateDay } from "../data/plate/daily.js";
 import { replay as replayPlate, result as plateResult } from "../data/plate/sim.js";
+import { LINES_MADE } from "../data/train/made.js";
+import { dailyStation, decode as decodeTrain, trainDay } from "../data/train/daily.js";
+import { replay as replayTrain, result as trainResult } from "../data/train/sim.js";
 
 export class ReplayDailyError extends Error { constructor(public status: number, message: string) { super(message); } }
 /** A run that started before 6 AM may still be sent for a few minutes after the new day begins. */
@@ -47,6 +50,20 @@ export const REPLAY_GAMES: Record<string, ReplayGame> = {
     coins: () => config.gamesReward.plateDailyPlateCoins,
     limit: () => config.gamesReward.plateDailyCoinLimit,
     reason: "game_score_reward_plate",
+  },
+  train: {
+    day: trainDay,
+    check(day, inputs) {
+      const codes = decodeTrain(inputs);
+      if (!codes) return null;
+      const s = dailyStation(day, LINES_MADE);
+      const r = trainResult(s, replayTrain(s, codes));
+      return { won: r.won, score: r.score, stars: r.stars };
+    },
+    scoreType: "train_daily",
+    coins: () => config.gamesReward.trainDailyRushCoins,
+    limit: () => config.gamesReward.trainDailyCoinLimit,
+    reason: "game_score_reward_train",
   },
 };
 
