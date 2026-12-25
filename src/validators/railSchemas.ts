@@ -24,3 +24,28 @@ export const stationParamSchema = z.object({ code: stationCodeSchema });
 
 export const runDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD");
 export const liveQuerySchema = z.object({ date: runDateSchema.optional() });
+
+// round 6: "I'm on this train"
+export const startJourneySchema = z.object({
+  trainNumber: trainNumberSchema,
+  runDate: runDateSchema.optional(),
+  fromCode: stationCodeSchema.optional(),
+  toCode: stationCodeSchema.optional(),
+  source: z.enum(["web", "android", "ios"]).default("web"),
+  consentVersion: z.number().int().positive(),
+});
+
+export const journeyParamSchema = z.object({ id: z.string().uuid("Unknown journey") });
+
+export const pointSchema = z.object({
+  lat: z.number().min(6).max(37.5),
+  lon: z.number().min(68).max(97.5),
+  accuracy: z.number().min(0).max(50_000).nullable().optional(),
+  speed: z.number().min(0).max(150).nullable().optional(),
+  heading: z.number().min(0).max(360).nullable().optional(),
+  at: z.number().int().positive(),
+  kind: z.enum(["gps", "cell"]).default("gps"),
+});
+
+export const pointsBodySchema = z.object({ points: z.array(pointSchema).min(1).max(100) });
+export const endJourneySchema = z.object({ reason: z.enum(["user", "arrived"]).default("user") });
