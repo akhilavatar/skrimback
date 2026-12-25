@@ -1,5 +1,6 @@
 // -----------------------------------------------------------------------------
-// The daily plate (Shaadi Plate Stack) and the daily rush (Local Train Rush),
+// The daily plate (Shaadi Plate Stack), the daily rush (Local Train Rush) and
+// the nine arcade games' daily levels (Bullet Train Sprint's daily line first),
 // checked on the server.
 //
 // Everyone in India gets the same level on the same day (it changes at 6 AM
@@ -19,6 +20,10 @@ import { replay as replayPlate, result as plateResult } from "../data/plate/sim.
 import { LINES_MADE } from "../data/train/made.js";
 import { dailyStation, decode as decodeTrain, trainDay } from "../data/train/daily.js";
 import { replay as replayTrain, result as trainResult } from "../data/train/sim.js";
+import { arcadeDay } from "../data/arcade/days.js";
+import { LINES_MADE as BULLET_MADE } from "../data/bullet/made.js";
+import { dailyLine as bulletDaily, decode as decodeBullet } from "../data/bullet/daily.js";
+import { replay as replayBullet, result as bulletResult } from "../data/bullet/sim.js";
 
 export class ReplayDailyError extends Error { constructor(public status: number, message: string) { super(message); } }
 /** A run that started before 6 AM may still be sent for a few minutes after the new day begins. */
@@ -64,6 +69,21 @@ export const REPLAY_GAMES: Record<string, ReplayGame> = {
     coins: () => config.gamesReward.trainDailyRushCoins,
     limit: () => config.gamesReward.trainDailyCoinLimit,
     reason: "game_score_reward_train",
+  },
+  // the nine games on the arcade kit share the day (6 AM IST) and the recording format
+  bullet: {
+    day: arcadeDay,
+    check(day, inputs) {
+      const codes = decodeBullet(inputs);
+      if (!codes) return null;
+      const l = bulletDaily(day, BULLET_MADE);
+      const r = bulletResult(l, replayBullet(l, codes));
+      return { won: r.won, score: r.score, stars: r.stars };
+    },
+    scoreType: "bullet_daily",
+    coins: () => config.gamesReward.bulletDailyLineCoins,
+    limit: () => config.gamesReward.bulletDailyCoinLimit,
+    reason: "game_score_reward_bullet",
   },
 };
 
