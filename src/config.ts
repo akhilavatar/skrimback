@@ -1196,6 +1196,8 @@ export interface GamesRewardConfig {
    */
   indusNotesChecked: string[];
   indusNotesShowDrafts: boolean;
+  spaceNotesChecked: string[];
+  spaceNotesShowDrafts: boolean;
 }
 
 // -----------------------------------------------------------------------------
@@ -3320,6 +3322,8 @@ export const config: AppConfig = {
     dharmaStoryShowDrafts: process.env.DHARMA_STORY_SHOW_DRAFTS ? process.env.DHARMA_STORY_SHOW_DRAFTS === "true" : nodeEnv !== "production",
     indusNotesChecked: (process.env.INDUS_NOTES_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),
     indusNotesShowDrafts: process.env.INDUS_NOTES_SHOW_DRAFTS ? process.env.INDUS_NOTES_SHOW_DRAFTS === "true" : nodeEnv !== "production",
+    spaceNotesChecked: (process.env.SPACE_NOTES_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),
+    spaceNotesShowDrafts: process.env.SPACE_NOTES_SHOW_DRAFTS ? process.env.SPACE_NOTES_SHOW_DRAFTS === "true" : nodeEnv !== "production",
   },
   gamesSessionTtlSeconds: parsePositiveInt(process.env.GAMES_SESSION_TTL_SECONDS, 600),
   coinsClientEarn: {
