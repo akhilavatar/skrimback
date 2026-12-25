@@ -738,6 +738,26 @@ export interface RailConfig {
    */
   mapPmtilesUrl: string | null;
   mapGlyphsUrl: string | null;
+  /**
+   * Round 6: "I'm on this train". The consent sheet's version (raise it when
+   * its words change, so riders agree again); how long raw places are kept;
+   * the most places in one upload; the oldest place accepted (a phone that
+   * was offline sends late); when a journey with no places, or a very long
+   * one, ends by itself; how often the clean-up job runs.
+   * Env RAIL_CONSENT_VERSION (1), RAIL_POINT_RETENTION_HOURS (24),
+   * RAIL_MAX_POINTS_PER_UPLOAD (20), RAIL_MAX_POINT_AGE_MIN (360),
+   * RAIL_JOURNEY_IDLE_MIN (180), RAIL_JOURNEY_MAX_HOURS (48),
+   * RAIL_RETENTION_INTERVAL_MS (30 min).
+   */
+  consentVersion: number;
+  pointRetentionHours: number;
+  maxPointsPerUpload: number;
+  maxPointAgeMin: number;
+  journeyIdleMin: number;
+  journeyMaxHours: number;
+  retentionIntervalMs: number;
+  writeRateLimit: RateLimitRule;
+  pointsRateLimit: RateLimitRule;
 }
 
 export interface JyotishConfig {
@@ -3160,6 +3180,15 @@ export const config: AppConfig = {
     readRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_RAIL_READ", 120, 60 * 1000),
     mapPmtilesUrl: httpsUrlOrNull(process.env.RAIL_MAP_PMTILES_URL),
     mapGlyphsUrl: httpsUrlOrNull(process.env.RAIL_MAP_GLYPHS_URL),
+    consentVersion: parsePositiveInt(process.env.RAIL_CONSENT_VERSION, 1),
+    pointRetentionHours: parsePositiveInt(process.env.RAIL_POINT_RETENTION_HOURS, 24),
+    maxPointsPerUpload: Math.min(100, parsePositiveInt(process.env.RAIL_MAX_POINTS_PER_UPLOAD, 20)),
+    maxPointAgeMin: parsePositiveInt(process.env.RAIL_MAX_POINT_AGE_MIN, 360),
+    journeyIdleMin: parsePositiveInt(process.env.RAIL_JOURNEY_IDLE_MIN, 180),
+    journeyMaxHours: parsePositiveInt(process.env.RAIL_JOURNEY_MAX_HOURS, 48),
+    retentionIntervalMs: parsePositiveInt(process.env.RAIL_RETENTION_INTERVAL_MS, 30 * 60 * 1000),
+    writeRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_RAIL_WRITE", 30, 60 * 1000),
+    pointsRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_RAIL_POINTS", 20, 60 * 1000),
   },
 
   // Jyotish Mitra round 1 (see JyotishConfig).

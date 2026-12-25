@@ -14,7 +14,12 @@
 //                                    (label "timetable_estimate"), its expected time at every stop.
 //                                    date = the run date (the day it left its first station);
 //                                    without it, the run that matters now.
-// /rail/status also gives the base map settings (round 4).
+//   POST /rail/journeys              round 6: "I'm on this train" (needs the current consent version)
+//   GET  /rail/journeys/active       round 6: the caller's open journey, or null
+//   POST /rail/journeys/:id/points   round 6: a batch of the phone's places (own open journey only)
+//   POST /rail/journeys/:id/end      round 6: stop sharing
+// /rail/status also gives the base map settings (round 4) and the consent version (round 6).
+// PRIVACY: places are never logged; audit entries carry counts only.
 //
 // Timetable data only: nothing here is about users, so reads aren't logged.
 // -----------------------------------------------------------------------------
@@ -24,12 +29,17 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { liveQuerySchema, railSearchQuerySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
+import { endJourneySchema, journeyParamSchema, liveQuerySchema, pointsBodySchema, railSearchQuerySchema, startJourneySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
+import { activeJourney, addPoints, endJourney, startJourney } from "./services/rail/journeyService.js";
+import { pickRunDate } from "./data/rail/estimate.js";
+import { logAudit } from "./logger.js";
 import { timetableView, trainBundle } from "./services/rail/liveService.js";
 import { addDays, istDate, runsOn } from "./data/rail/time.js";
 import { getRoute, getStation, getTrain, listSources, railCounts, searchRail } from "./services/rail/railService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-rail-read");
+const writeLimiter = new TokenBucketRateLimiter("http-rail-write");
+const pointsLimiter = new TokenBucketRateLimiter("http-rail-points");
 
 export const railRouter = Router();
 
@@ -55,6 +65,8 @@ railRouter.get("/rail/status", requireJwtAuth, (req: Request, res: Response, nex
       sources,
       counts,
       map: { pmtilesUrl: config.rail.mapPmtilesUrl, glyphsUrl: config.rail.mapGlyphsUrl },
+      consentVersion: config.rail.consentVersion,
+      pointRetentionHours: config.rail.pointRetentionHours,
     });
   })().catch(next);
 });
@@ -157,5 +169,102 @@ railRouter.get("/rail/trains/:number/live", requireJwtAuth, (req: Request, res: 
       return;
     }
     res.set("Cache-Control", "private, max-age=20").json({ success: true, live });
+  })().catch(next);
+});
+
+// ----------------------------------------------------------------- round 6
+
+railRouter.post("/rail/journeys", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = startJourneySchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid journey");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    const b = parsed.data;
+    if (b.consentVersion !== config.rail.consentVersion) {
+      res.status(409).json({ success: false, error: "Please read and agree to the sharing terms again; they changed.", consentVersion: config.rail.consentVersion });
+      return;
+    }
+    const now = Date.now();
+    const bundle = await trainBundle(b.trainNumber, now);
+    if (!bundle) {
+      res.status(404).json({ success: false, error: "We don't have that train." });
+      return;
+    }
+    const codes = bundle.stops.map((s) => s.code);
+    const fromIdx = b.fromCode ? codes.indexOf(b.fromCode) : 0;
+    const toIdx = b.toCode ? codes.lastIndexOf(b.toCode) : codes.length - 1;
+    if (fromIdx < 0 || toIdx < 0 || toIdx <= fromIdx) {
+      sendValidationError(res, "Pick stations on this train's route, with the destination after the boarding station.");
+      return;
+    }
+    const runDate = b.runDate ?? pickRunDate(bundle.est, bundle.train.runDays, now);
+    if (!runDate) {
+      sendValidationError(res, "This train doesn't run around today.");
+      return;
+    }
+    const today = istDate(now);
+    if (runDate < addDays(today, -3) || runDate > addDays(today, 1) || !runsOn(bundle.train.runDays, runDate)) {
+      sendValidationError(res, "This train doesn't run on that date.");
+      return;
+    }
+    const journey = await startJourney(userId, { trainNumber: b.trainNumber, runDate, fromCode: b.fromCode ?? null, toCode: b.toCode ?? null, source: b.source, consentVersion: b.consentVersion });
+    logAudit("rail_journey_started", { journeyId: journey.id, trainNumber: journey.trainNumber, runDate: journey.runDate, source: journey.source, consentVersion: b.consentVersion, actorUserId: userId }, true);
+    res.status(201).json({ success: true, journey });
+  })().catch(next);
+});
+
+railRouter.get("/rail/journeys/active", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    res.set("Cache-Control", "no-store").json({ success: true, journey: await activeJourney(userId) });
+  })().catch(next);
+});
+
+railRouter.post("/rail/journeys/:id/points", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = journeyParamSchema.safeParse(req.params);
+  const b = pointsBodySchema.safeParse(req.body);
+  if (!p.success || !b.success) {
+    sendValidationError(res, (!p.success ? p.error.issues[0]?.message : !b.success ? b.error.issues[0]?.message : undefined) ?? "Invalid places");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await pointsLimiter.consume(userId, config.rail.pointsRateLimit))) return tooMany(res);
+    if (b.data.points.length > config.rail.maxPointsPerUpload) {
+      sendValidationError(res, `Send at most ${config.rail.maxPointsPerUpload} places at a time.`);
+      return;
+    }
+    const r = await addPoints(userId, p.data.id, b.data.points);
+    if (!r) {
+      res.status(404).json({ success: false, error: "That journey isn't open." });
+      return;
+    }
+    logAudit("rail_points_received", { journeyId: r.journey.id, stored: r.stored.length, dropped: r.dropped, actorUserId: userId }, true);
+    res.json({ success: true, stored: r.stored.length, dropped: r.dropped });
+  })().catch(next);
+});
+
+railRouter.post("/rail/journeys/:id/end", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = journeyParamSchema.safeParse(req.params);
+  const b = endJourneySchema.safeParse(req.body ?? {});
+  if (!p.success || !b.success) {
+    sendValidationError(res, "Invalid request");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    const j = await endJourney(userId, p.data.id, b.data.reason);
+    if (!j) {
+      res.status(404).json({ success: false, error: "That journey isn't open." });
+      return;
+    }
+    logAudit("rail_journey_ended", { journeyId: j.id, reason: b.data.reason, actorUserId: userId }, true);
+    res.json({ success: true, journey: j });
   })().catch(next);
 });
