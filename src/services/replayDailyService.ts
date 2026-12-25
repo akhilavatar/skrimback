@@ -42,6 +42,9 @@ import { replay as replayIndus, result as indusResult } from "../data/indus/sim.
 import { PLACES_MADE as DOCK_MADE } from "../data/dock/made.js";
 import { dailyDocking, decode as decodeDock } from "../data/dock/daily.js";
 import { replay as replayDock, result as dockResult } from "../data/dock/sim.js";
+import { PLACES_MADE as ROVER_MADE } from "../data/rover/made.js";
+import { dailyDrive, decode as decodeRover } from "../data/rover/daily.js";
+import { replay as replayRover, result as roverResult } from "../data/rover/sim.js";
 
 export class ReplayDailyError extends Error { constructor(public status: number, message: string) { super(message); } }
 /** A run that started before 6 AM may still be sent for a few minutes after the new day begins. */
@@ -186,6 +189,20 @@ export const REPLAY_GAMES: Record<string, ReplayGame> = {
     coins: () => config.gamesReward.dockDailyDockingCoins,
     limit: () => config.gamesReward.dockDailyCoinLimit,
     reason: "game_score_reward_dock",
+  },
+  rover: {
+    day: arcadeDay,
+    check(day, inputs) {
+      const codes = decodeRover(inputs);
+      if (!codes) return null;
+      const l = dailyDrive(day, ROVER_MADE);
+      const r = roverResult(l, replayRover(l, codes));
+      return { won: r.won, score: r.score, stars: r.stars };
+    },
+    scoreType: "rover_daily",
+    coins: () => config.gamesReward.roverDailyDriveCoins,
+    limit: () => config.gamesReward.roverDailyCoinLimit,
+    reason: "game_score_reward_rover",
   },
 };
 
