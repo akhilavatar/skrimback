@@ -100,7 +100,14 @@ railRouter.get("/rail/status", requireJwtAuth, (req: Request, res: Response, nex
       enabled: true,
       sources,
       counts,
-      map: { pmtilesUrl: config.rail.mapPmtilesUrl, glyphsUrl: config.rail.mapGlyphsUrl },
+      map: {
+        pmtilesUrl: config.rail.mapPmtilesUrl,
+        glyphsUrl: config.rail.mapGlyphsUrl,
+        // 3D round R5: hills under the 3D map (null = none)
+        terrain: config.rail.mapTerrainUrl
+          ? { url: config.rail.mapTerrainUrl, encoding: config.rail.mapTerrainEncoding, exaggeration: config.rail.mapTerrainExaggeration, attribution: config.rail.mapTerrainAttribution }
+          : null,
+      },
       consentVersion: config.rail.consentVersion,
       pointRetentionHours: config.rail.pointRetentionHours,
       isAdmin: isRailAdmin(userId),

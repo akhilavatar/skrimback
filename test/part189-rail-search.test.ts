@@ -82,6 +82,6 @@ describe("Part 189 — Skrim Rail search and timetable", () => {
     expect(r.j.route.points).toHaveLength(4);
     expect(r.j.route.stopKm[3]).toBeCloseTo(r.j.route.lengthKm, 3);
     expect((await http("/rail/trains/ZZ999/route")).j.route).toBeNull();
-    expect((await http("/rail/status")).j.map).toEqual({ pmtilesUrl: null, glyphsUrl: null });
+    expect((await http("/rail/status")).j.map).toEqual({ pmtilesUrl: null, glyphsUrl: null, terrain: null });
   });
 });
