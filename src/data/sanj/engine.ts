@@ -101,12 +101,14 @@ export const ROLE_EMOJI: Record<Role, string> = { doctor: '🩺', farmer: '🌾'
  * - helmeted: wears a steel pot; only a heavy hit (the third swing, the
  *   kadhai, a special move or a trap) gets through.
  */
-export type KhokhlaKind = 'walker' | 'runner' | 'crawler' | 'screamer' | 'bloated' | 'helmet' | 'bhaari';
+export type KhokhlaKind = 'walker' | 'runner' | 'crawler' | 'screamer' | 'bloated' | 'helmet' | 'raat' | 'jal' | 'bhaari' | 'mahakhokhla';
 export interface KhokhlaDef {
   hp: number; speed: number; wander: number; sight: number; reach: number; windup: number; strike: number; recover: number; dmg: number; turn: number; r: number;
   armour?: boolean; hidden?: boolean; screams?: boolean; bursts?: boolean;
   /** too heavy to be pushed far */
   heavy?: boolean;
+  /** wades through flood water at full speed */
+  swims?: boolean;
 }
 export const KHOKHLE: Record<KhokhlaKind, KhokhlaDef> = {
   walker: { hp: 3, speed: 1.7, wander: 0.5, sight: 5.5, reach: 1.05, windup: 0.7, strike: 0.12, recover: 0.7, dmg: 1, turn: 4, r: 0.38 },
@@ -115,6 +117,12 @@ export const KHOKHLE: Record<KhokhlaKind, KhokhlaDef> = {
   screamer: { hp: 2, speed: 1.5, wander: 0.5, sight: 6.5, reach: 1.0, windup: 0.8, strike: 0.12, recover: 0.8, dmg: 1, turn: 4, r: 0.36, screams: true },
   bloated: { hp: 4, speed: 1.15, wander: 0.35, sight: 5, reach: 1.1, windup: 0.85, strike: 0.12, recover: 0.9, dmg: 1, turn: 3, r: 0.5, bursts: true },
   helmet: { hp: 4, speed: 1.6, wander: 0.45, sight: 5.5, reach: 1.05, windup: 0.75, strike: 0.12, recover: 0.75, dmg: 1, turn: 4, r: 0.4, armour: true },
+  // the night ones: out only on night missions, quick, with eyes that glow in the dark
+  raat: { hp: 2, speed: 2.9, wander: 0.7, sight: 6, reach: 1.0, windup: 0.5, strike: 0.12, recover: 0.85, dmg: 1, turn: 6, r: 0.34 },
+  // the water ones: rise from ponds and floods, hidden until close, and not slowed by flood water
+  jal: { hp: 3, speed: 1.6, wander: 0.35, sight: 3.2, reach: 1.05, windup: 0.6, strike: 0.12, recover: 0.8, dmg: 1, turn: 4, r: 0.38, hidden: true, swims: true },
+  // Mahakhokhla, "the great hollow one": the last boss, in the Himalaya; it calls others when hurt
+  mahakhokhla: { hp: 30, speed: 1.15, wander: 0.3, sight: 9, reach: 1.7, windup: 1.1, strike: 0.15, recover: 1.2, dmg: 2, turn: 2.2, r: 0.9, heavy: true, screams: true },
   // Bhaari, "the heavy one": a district boss, huge and slow, with a long, easy-to-see wind-up
   bhaari: { hp: 14, speed: 1.25, wander: 0.4, sight: 7.5, reach: 1.5, windup: 1.0, strike: 0.15, recover: 1.1, dmg: 2, turn: 2.5, r: 0.75, heavy: true },
 };
@@ -122,6 +130,7 @@ export const KHOKHLE: Record<KhokhlaKind, KhokhlaDef> = {
 export const CRAWLER_SEEN = 2.6;
 export const SCREAM_R = 9;
 export const CLOUD_R = 1.8, CLOUD_T = 3.5, CLOUD_SLOW = 0.55;
+export const MIST_R = 2.6;
 export const LURE_R = 7, LURE_T = 3, POP_R = 1.9, POP_STUN = 1.6;
 export const TRAP_R = 0.65, TRAP_HOLD = 3;
 
@@ -140,7 +149,7 @@ export interface MapDef {
 }
 export interface KhokhlaGroup { kind: KhokhlaKind; count: number }
 export type VehicleKind = 'auto' | 'tractor' | 'boat' | 'cart';
-export const RIDE_T = 7, RIDE_SPEED = 1.6, RAIN_SLOW = 0.92, PUDDLE_SLOW = 0.6, FOG_SIGHT = 0.75, NIGHT_SIGHT = 1.25;
+export const RIDE_T = 7, RIDE_SPEED = 1.6, RAIN_SLOW = 0.92, PUDDLE_SLOW = 0.6, FOG_SIGHT = 0.75, NIGHT_SIGHT = 1.25, SAND_SIGHT = 0.7, SAND_SLOW = 0.9, SNOW_SLOW = 0.85;
 export interface LevelDef {
   id: number;
   region: number;
@@ -160,9 +169,9 @@ export interface LevelDef {
   /** the leader's weapon (the checker always plays with the lathi; a player may pick another) */
   weapon: WeaponId;
   /** things to use: firecrackers (anyone throws them) and bamboo traps (the engineer sets them) */
-  items?: { crackers?: number; traps?: number };
+  items?: { crackers?: number; traps?: number; mist?: number };
   /** weather: rain slows the team a little; fog makes Khokhle notice you later */
-  weather?: 'rain' | 'fog';
+  weather?: 'rain' | 'fog' | 'sand' | 'snow';
   /** at night Khokhle see farther, and the street is dark around the team's lamp */
   night?: boolean;
   /** shallow flood water (monsoon): everyone wades through it slowly */
@@ -178,11 +187,11 @@ export interface LevelDef {
   title?: string;
 }
 
-export interface Input { mx: number; mz: number; attack: boolean; dodge: boolean; special: boolean; swap?: boolean; cracker?: boolean; trap?: boolean }
-export const NO_INPUT: Input = { mx: 0, mz: 0, attack: false, dodge: false, special: false, swap: false, cracker: false, trap: false };
+export interface Input { mx: number; mz: number; attack: boolean; dodge: boolean; special: boolean; swap?: boolean; cracker?: boolean; trap?: boolean; mist?: boolean }
+export const NO_INPUT: Input = { mx: 0, mz: 0, attack: false, dodge: false, special: false, swap: false, cracker: false, trap: false, mist: false };
 
 export type KhokhlaState = 'wander' | 'chase' | 'windup' | 'strike' | 'recover' | 'stun' | 'crumble';
-export interface Khokhla { id: number; kind: KhokhlaKind; x: number; z: number; face: number; hp: number; state: KhokhlaState; t: number; vx: number; vz: number; wx: number; wz: number; wt: number; alert: number; screamed: boolean }
+export interface Khokhla { id: number; kind: KhokhlaKind; x: number; z: number; face: number; hp: number; state: KhokhlaState; t: number; vx: number; vz: number; wx: number; wz: number; wt: number; alert: number; screamed: boolean; restored?: boolean }
 export interface Survivor {
   role: Role; x: number; z: number; face: number; hp: number; invuln: number;
   swing: number; swingId: number; combo: number; comboT: number; cd: number;
@@ -195,7 +204,7 @@ export interface Lure { x: number; z: number; t: number }
 export interface Trap { id: number; x: number; z: number }
 export interface Person { id: number; x: number; z: number; state: 'waiting' | 'following' | 'safe'; scared: number }
 export interface Crate { id: number; x: number; z: number; taken: boolean }
-export type EventKind = 'swing' | 'shoot' | 'hit' | 'block' | 'crumble' | 'burst' | 'scream' | 'hurt' | 'smash' | 'dodge' | 'heal' | 'spin' | 'flare' | 'down' | 'up' | 'swap' | 'join' | 'safe' | 'crate' | 'scared' | 'horde' | 'throw' | 'pop' | 'trap' | 'snare' | 'ride' | 'unride' | 'bump' | 'win' | 'lose';
+export type EventKind = 'swing' | 'shoot' | 'hit' | 'block' | 'crumble' | 'burst' | 'scream' | 'hurt' | 'smash' | 'dodge' | 'heal' | 'spin' | 'flare' | 'down' | 'up' | 'swap' | 'join' | 'safe' | 'crate' | 'scared' | 'horde' | 'throw' | 'pop' | 'trap' | 'snare' | 'ride' | 'unride' | 'bump' | 'mist' | 'restore' | 'win' | 'lose';
 export interface GameEvent { kind: EventKind; x: number; z: number }
 export interface State {
   t: number; team: Survivor[]; active: number; khokhle: Khokhla[]; people: Person[]; crates: Crate[];
@@ -209,7 +218,9 @@ export interface State {
   /** seconds of riding left, and which vehicle (index in the mission's list); used vehicles stay parked */
   ride: number; rideOn: number; usedVehicles: number[];
   specialRate: Partial<Record<Role, number>>;
-  items: { crackers: number; traps: number };
+  items: { crackers: number; traps: number; mist: number };
+  /** Khokhle brought back to themselves by the Sanjeevani mist */
+  restored: number;
   prev: Input; events: GameEvent[]; nextId: number; rnd: () => number;
 }
 
@@ -241,7 +252,7 @@ export function collide(m: MapDef, p: { x: number; z: number }, r: number) {
 export const inPuddle = (l: LevelDef, p: { x: number; z: number }) => !!l.puddles && l.puddles.some((b) => inBox(b, p.x, p.z));
 /** How much the ground slows a survivor: dust clouds, flood water and rain. */
 export function groundSlow(s: State, l: LevelDef, p: { x: number; z: number }): number {
-  return (inCloud(s, p) ? CLOUD_SLOW : 1) * (inPuddle(l, p) ? PUDDLE_SLOW : 1) * (l.weather === 'rain' ? RAIN_SLOW : 1);
+  return (inCloud(s, p) ? CLOUD_SLOW : 1) * (inPuddle(l, p) ? PUDDLE_SLOW : 1) * (l.weather === 'rain' ? RAIN_SLOW : l.weather === 'sand' ? SAND_SLOW : l.weather === 'snow' ? SNOW_SLOW : 1);
 }
 /** True when a survivor stands in a dust cloud (and moves slower). */
 export const inCloud = (s: State, p: { x: number; z: number }) => s.clouds.some((c) => hypot(c.x - p.x, c.z - p.z) < CLOUD_R);
@@ -268,7 +279,7 @@ export function newState(l: LevelDef): State {
   const s: State = {
     t: 0, team: [], active: 0, khokhle: [], people: [], crates: [], status: 'playing',
     crumbled: 0, hurt: 0, supplies: 0, rescued: 0, hordeAt: l.waves ? l.waves.every : Infinity, hordeIdx: 0, trail: [],
-    shots: [], clouds: [], lures: [], traps: [], ride: 0, rideOn: -1, usedVehicles: [], seeCrawlers: l.boost?.crawlerSeen, specialRate: l.boost?.specialRate ?? {}, items: { crackers: l.items?.crackers ?? 0, traps: l.items?.traps ?? 0 },
+    shots: [], clouds: [], lures: [], traps: [], ride: 0, rideOn: -1, usedVehicles: [], seeCrawlers: l.boost?.crawlerSeen, specialRate: l.boost?.specialRate ?? {}, items: { crackers: l.items?.crackers ?? 0, traps: l.items?.traps ?? 0, mist: l.items?.mist ?? 0 }, restored: 0,
     prev: NO_INPUT, events: [], nextId: 1, rnd: rng(l.seed * 7919 + 101),
   };
   l.team.forEach((role, i) => {
@@ -370,6 +381,17 @@ export function step(s: State, l: LevelDef, inp: Input): void {
     collide(m, p, 0.2);
     s.lures.push({ x: p.x, z: p.z, t: LURE_T });
     s.events.push({ kind: 'throw', x: p.x, z: p.z });
+  }
+  if (inp.mist && !s.prev.mist && s.items.mist > 0) {
+    // the Sanjeevani mist: every Khokhla close by becomes a person again and walks to safety; it only weakens the great ones
+    s.items.mist--;
+    s.events.push({ kind: 'mist', x: h.x, z: h.z });
+    for (const k of s.khokhle) {
+      if (!upright(k) || hypot(k.x - h.x, k.z - h.z) > MIST_R) continue;
+      if (KHOKHLE[k.kind].heavy) { hitKhokhla(s, k, 6, 0, 0, true); continue; }
+      k.state = 'crumble'; k.t = 0; k.restored = true; s.restored++;
+      s.events.push({ kind: 'restore', x: k.x, z: k.z });
+    }
   }
   if (inp.trap && !s.prev.trap && s.items.traps > 0 && h.role === 'engineer') {
     s.items.traps--;
@@ -493,7 +515,7 @@ function stepRest(s: State, l: LevelDef, inp: Input) {
       if (hypot(lure.x - k.x, lure.z - k.z) > 0.6) { k.x += cos(k.face) * def.speed * DT; k.z += sin(k.face) * def.speed * DT; }
       k.state = 'chase'; collide(m, k, def.r); continue;
     }
-    const sight = (k.state === 'wander' ? def.sight : def.sight * 1.8) * (k.alert > 0 ? 3 : 1) * (l.weather === 'fog' ? FOG_SIGHT : 1) * (l.night ? NIGHT_SIGHT : 1);
+    const sight = (k.state === 'wander' ? def.sight : def.sight * 1.8) * (k.alert > 0 ? 3 : 1) * (l.weather === 'fog' ? FOG_SIGHT : l.weather === 'sand' ? SAND_SIGHT : 1) * (l.night ? NIGHT_SIGHT : 1);
     const tg = targetOf(s, k, sight);
     if (k.state === 'wander') {
       if (tg) {
@@ -520,7 +542,7 @@ function stepRest(s: State, l: LevelDef, inp: Input) {
         const want = atan2(dz, dx);
         if (k.state === 'chase' || k.state === 'windup') k.face += clamp(angDiff(want, k.face), -def.turn * DT, def.turn * DT);
         if (k.state === 'chase') {
-          if (d > def.reach * 0.85) { const sp = def.speed * (inPuddle(l, k) ? PUDDLE_SLOW : 1); k.x += cos(k.face) * sp * DT; k.z += sin(k.face) * sp * DT; }
+          if (d > def.reach * 0.85) { const sp = def.speed * (inPuddle(l, k) && !def.swims ? PUDDLE_SLOW : 1); k.x += cos(k.face) * sp * DT; k.z += sin(k.face) * sp * DT; }
           k.t += DT;
           if (d <= def.reach + 0.15 && k.t > 0.35) { k.state = 'windup'; k.t = 0; }
         } else if (k.state === 'windup') {
@@ -712,7 +734,8 @@ export function starsFor(s: State, l: LevelDef): 0 | 1 | 2 | 3 {
  * left, 200 when nobody got hurt. Never points for Khokhle beaten. At most 3,000.
  */
 export function scoreFor(s: State, l: LevelDef): number {
-  const base = s.rescued * 60 + s.supplies * 25;
+  // people brought home, and Khokhle the mist brought back to themselves, count the same
+  const base = (s.rescued + s.restored) * 60 + s.supplies * 25;
   if (s.status !== 'won') return Math.min(3000, base);
   const timeBonus = l.goal === 'survive' ? 150 : Math.round(300 * Math.max(0, (l.time - s.t) / l.time));
   return Math.min(3000, base + heartsLeft(s) * 40 + timeBonus + (s.hurt === 0 ? 200 : 0) + 100);
