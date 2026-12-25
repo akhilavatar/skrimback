@@ -1151,6 +1151,8 @@ export interface GamesRewardConfig {
   chaiDailyRushCoins: number;
   /** coins for the first solved Indus Seal Decoder daily puzzle of the day, inside its daily limit. Env GAMES_INDUS_DAILY_PUZZLE_COINS, default 120. */
   indusDailyPuzzleCoins: number;
+  /** coins for the first Gaganyaan Docking daily docking of the day, inside its daily limit. Env GAMES_DOCK_DAILY_DOCKING_COINS, default 120. */
+  dockDailyDockingCoins: number;
   /** coins for the first closed daily case of the day (round 19) */
   unboundDailyCaseCoins: number;
   /** coins for the first closed weekly city challenge of the week (round 19) */
@@ -3305,6 +3307,7 @@ export const config: AppConfig = {
     parkDailySpotCoins: parsePositiveInt(process.env.GAMES_PARK_DAILY_SPOT_COINS, 120),
     chaiDailyRushCoins: parsePositiveInt(process.env.GAMES_CHAI_DAILY_RUSH_COINS, 120),
     indusDailyPuzzleCoins: parsePositiveInt(process.env.GAMES_INDUS_DAILY_PUZZLE_COINS, 120),
+    dockDailyDockingCoins: parsePositiveInt(process.env.GAMES_DOCK_DAILY_DOCKING_COINS, 120),
     unboundDailyCaseCoins: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_CASE_COINS, 150),
     unboundWeeklyCoins: parsePositiveInt(process.env.GAMES_UNBOUND_WEEKLY_COINS, 400),
     dharmaChakraCoins: parsePositiveInt(process.env.GAMES_DHARMA_CHAKRA_COINS, 100),
