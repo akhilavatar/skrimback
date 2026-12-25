@@ -1,13 +1,18 @@
 // -----------------------------------------------------------------------------
 // src/services/rail/liveService.ts — Skrim Rail: where is the train now.
 //
-// Round 5: the timetable estimate only (label "timetable_estimate"). Round 7
-// puts riders' places on top of it. The train, its stops and its route line
+// Round 5: the timetable estimate (label "timetable_estimate").
+// Round 7: riders' places on top: "live_riders" while riders sent places in
+// the last 3 minutes, "last_known" for RAIL_LAST_KNOWN_MIN after that (with
+// its age), then back to the timetable estimate shifted by the last delay. The train, its stops and its route line
 // are kept in memory for a few minutes, since every live view needs them.
 // -----------------------------------------------------------------------------
 import { cumulativeKm, pointAtKm, type LonLat } from "../../data/rail/geo.js";
-import { estimateAt, pickRunDate, type Estimate, type EstStop, type RunState } from "../../data/rail/estimate.js";
+import { estimateAt, fillKm, pickRunDate, type Estimate, type EstStop, type RunState } from "../../data/rail/estimate.js";
 import { getRoute, getTrain, type RouteRow, type StopRow, type TrainSummary } from "./railService.js";
+import { crowdPlace } from "./crowdService.js";
+import { delayAt, stopsAroundKm } from "../../data/rail/crowd.js";
+import { config } from "../../config.js";
 
 export type LiveLabel = "timetable_estimate" | "live_riders" | "last_known" | "cell_based";
 
@@ -54,13 +59,24 @@ export async function trainBundle(number: string, nowMs = Date.now()): Promise<T
   let bundle: TrainBundle | null = null;
   if (t) {
     const route = await getRoute(number);
-    const line = route && route.points.length > 1 ? (route.points as LonLat[]) : null;
-    const routeKm = route && route.stopKm.length === t.stops.length ? route.stopKm : null;
+    let line = route && route.points.length > 1 ? (route.points as LonLat[]) : null;
+    let stopKm: Array<number | null> = route && route.stopKm.length === t.stops.length ? route.stopKm : t.stops.map((s) => s.km);
+    if (!line) {
+      // round 7: no route built yet, so join the stations that have a place with straight lines
+      const placed = t.stops.map((s, i) => ({ s, i })).filter((x) => x.s.lat !== null && x.s.lon !== null);
+      if (placed.length >= 2) {
+        line = placed.map((x) => [x.s.lon!, x.s.lat!] as LonLat);
+        const c = cumulativeKm(line);
+        stopKm = t.stops.map(() => null);
+        placed.forEach((x, j) => { stopKm[x.i] = c[j]; });
+        stopKm = fillKm(t.stops.map((s) => ({ code: s.code, arr: s.arr, dep: s.dep })), stopKm);
+      }
+    }
     bundle = {
       train: t.train,
       stops: t.stops,
       route,
-      stopKm: routeKm ?? t.stops.map((s) => s.km),
+      stopKm,
       line,
       cum: line ? cumulativeKm(line) : null,
       est: t.stops.map((s) => ({ code: s.code, arr: s.arr, dep: s.dep })),
@@ -127,4 +143,36 @@ export async function timetableView(number: string, nowMs = Date.now(), runDate?
   if (!date) return "no_run";
   const e = estimateAt(b.est, b.stopKm, date, nowMs, 0);
   return viewFromEstimate(b, e, "timetable_estimate", nowMs);
+}
+
+/**
+ * Round 7: the live view. Riders' combined place when fresh; the last one,
+ * labelled "last_known", for a while after; otherwise the timetable estimate
+ * (shifted by the last known delay, if any). Expected times always use the
+ * best known delay.
+ */
+export async function liveView(number: string, nowMs = Date.now(), runDate?: string): Promise<LiveView | null | "no_run"> {
+  const b = await trainBundle(number, nowMs);
+  if (!b) return null;
+  const date = runDate ?? pickRunDate(b.est, b.train.runDays, nowMs);
+  if (!date) return "no_run";
+  const { fresh, last } = await crowdPlace(b.train.number, date, nowMs);
+  const crowd = fresh ?? (last && nowMs - last.at <= config.rail.lastKnownMin * 60_000 ? last : null);
+  if (!crowd) {
+    const lastDelay = last ? delayAt(b.est, b.stopKm, date, last.km, last.at) : null;
+    const e = estimateAt(b.est, b.stopKm, date, nowMs, lastDelay ?? 0);
+    return viewFromEstimate(b, e, "timetable_estimate", nowMs);
+  }
+  const delay = delayAt(b.est, b.stopKm, date, crowd.km, crowd.at) ?? 0;
+  const e = estimateAt(b.est, b.stopKm, date, nowMs, delay);
+  const around = stopsAroundKm(b.stopKm, crowd.km);
+  const lastKm = b.stopKm[b.stopKm.length - 1];
+  const atEnd = lastKm !== null && around.atStation && around.lastIdx === b.stops.length - 1;
+  const label: LiveLabel = fresh ? (fresh.cellOnly ? "cell_based" : "live_riders") : "last_known";
+  const view = viewFromEstimate(b, { ...e, state: atEnd ? "arrived" : "running", lastIdx: around.lastIdx, nextIdx: atEnd ? null : around.nextIdx, atStation: around.atStation }, label, nowMs, {
+    riders: crowd.riders,
+    ageSec: Math.max(0, Math.round((nowMs - crowd.at) / 1000)),
+    km: crowd.km,
+  });
+  return view;
 }
