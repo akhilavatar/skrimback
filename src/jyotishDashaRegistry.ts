@@ -11,6 +11,9 @@
 //       (3D round J5) each planet's sidereal longitude and retrograde flag,
 //       one sample a day at noon India time, for the moving transits view;
 //       with the birth planets' longitudes to draw under them.
+//   GET /jyotish/profiles/:id/sky                               (3D round J4)
+//       where each planet and the Lagna stood in the sky over the birth
+//       place at birth (height above the horizon and compass direction).
 //   GET /jyotish/profiles/:id/varshaphal?year=[&lat=&lon=]
 //       the solar return chart for a year and its Muntha (birth place unless
 //       a place is given). Round 37 adds `tajaka`: day or night year, Muntha
@@ -37,6 +40,7 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { atDateQuerySchema, profileIdParamSchema, transitPathQuerySchema, varshaphalQuerySchema } from "./validators/jyotishSchemas.js";
 import { transitPath } from "./services/jyotish/transitPath.js";
+import { birthSky } from "./services/jyotish/birthSky.js";
 import { chartForProfile, getProfile, type BirthProfile } from "./services/jyotish/profileService.js";
 import { charDasha, currentVimshottari, vimshottari, yogini } from "./services/jyotish/dasha.js";
 import { gocharAt, saturnSpells, slowTransits, varshaphal } from "./services/jyotish/gochar.js";
@@ -143,6 +147,22 @@ jyotishDashaRouter.get("/jyotish/profiles/:id/transits/path", requireJwtAuth, (r
       natal: Object.fromEntries(chart.grahas.map((g) => [g.id, g.longitude])),
       lagna: chart.lagna?.longitude ?? null,
       moonRashi: chart.summary.moonRashi,
+    });
+  })().catch(next);
+});
+
+jyotishDashaRouter.get("/jyotish/profiles/:id/sky", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  (async () => {
+    const loaded = await loadChart(req, res);
+    if (!loaded) return;
+    const { chart } = loaded;
+    const node = (id: string) => chart.grahas.find((g) => g.id === id)!.longitude;
+    res.set("Cache-Control", "private, max-age=3600").json({
+      success: true,
+      timeAccuracy: chart.birth.timeAccuracy,
+      // Without a birth time the sky at noon is a guess: the app says so and shows no dome.
+      needsTime: chart.birth.timeAccuracy === "unknown",
+      sky: birthSky(new Date(chart.birth.utc), chart.birth.latitude, chart.birth.longitude, { rahu: node("rahu"), ketu: node("ketu"), lagna: chart.lagna?.longitude ?? null }),
     });
   })().catch(next);
 });
