@@ -46,6 +46,7 @@ import { pool } from "../db/pool.js";
 import { pushToUser } from "../redis/userNotify.js";
 import { getPresence } from "../redis/presence.js";
 import { deliverWebPush } from "./pushSubscriptionsService.js";
+import { deliverNativePush } from "./nativePushService.js";
 import { logError } from "../logger.js";
 import { areBlockedEitherDirection } from "./privacyService.js";
 
@@ -404,6 +405,8 @@ async function maybeSendWebPush(notification: Notification): Promise<void> {
   if (presence.status !== "offline") return;
 
   await deliverWebPush(notification);
+  // Skrim Rail round 16: the phone apps too (off unless FCM_* are set)
+  await deliverNativePush(notification);
 }
 
 // -----------------------------------------------------------------------------

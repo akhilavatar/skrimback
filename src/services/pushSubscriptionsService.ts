@@ -137,7 +137,7 @@ export async function listSubscriptions(userId: string): Promise<PushSubscriptio
  * skipped push — every real notification should still produce SOME
  * banner, even a generic one, rather than none at all.
  */
-function buildPushContent(notification: Notification, actorName: string | null): { title: string; body: string } {
+export function buildPushContent(notification: Notification, actorName: string | null): { title: string; body: string } {
   const who = actorName ?? "Someone";
   const metadata = notification.metadata ?? {};
   const worldName = typeof metadata.worldName === "string" ? metadata.worldName : "a world you're in";
