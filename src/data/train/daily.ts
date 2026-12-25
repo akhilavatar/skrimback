@@ -8,7 +8,7 @@
 import { hash } from './rng.js';
 import { makeStation } from './maker.js';
 import { check } from './checker.js';
-import type { Input, StationDef } from './sim.js';
+import { carefulInputs, result, type Input, type StationDef } from './sim.js';
 
 const IST_MS = 5.5 * 3_600_000, SIX_MS = 6 * 3_600_000;
 export function trainDay(nowMs: number): string { return new Date(nowMs + IST_MS - SIX_MS).toISOString().slice(0, 10); }
@@ -26,7 +26,8 @@ export function dailyStation(day: string, made: number): StationDef {
   if (local % 10 === 0) local++;
   for (let off = 100; off < 140; off++) {
     const s = { ...makeStation(l, local, off), id: 0 };
-    if (check(s).ok) return s;
+    // the checker can finish it, and so can the careful commuter who lets others go first (the server's test plays it that way)
+    if (check(s).ok && result(s, carefulInputs(s).state).won) return s;
   }
   return { ...makeStation(1, 13, 0), id: 0 };
 }
