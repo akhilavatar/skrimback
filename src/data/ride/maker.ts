@@ -11,7 +11,7 @@
  * The server keeps a copy of these rules (skrimback src/data/ride/).
  */
 import { hash, int, pick, rng, type Rand } from '../arcade/rng.js';
-import { carefulInputs, FPS, leftPct, type Ahead, type Bump, type Goal, type RoadLevel, type Standing } from '../road/sim.js';
+import { carefulInputs, FPS, goalMet, leftPct, type Ahead, type Bump, type Goal, type RoadLevel, type Standing } from '../road/sim.js';
 import { timed, type TimedPlan } from '../road/place.js';
 import type { Seg } from '../road/track.js';
 import { routeOf } from './routes.js';
@@ -144,12 +144,13 @@ export function makeRide(route: number, local: number, seedOff = 0): RoadLevel {
  * Checks a ride and sets its time to beat: the careful rider must get
  * through keeping left at least 90% of the time, with no jolts, no sliding,
  * never on the right at a blind bend, in under 3 minutes and 40 seconds
- * (4 minutes 40 for a finale). null if not.
+ * (4 minutes 40 for a finale), meeting the ride's goal. null if not.
  */
 export function checked(l: RoadLevel): RoadLevel | null {
   const { state } = carefulInputs(l);
   if (state.outcome !== 'won' || state.blind || state.jolts || state.slideF || leftPct(state) < 90 || state.f > (l.kind === 'finale' ? 280 : 220) * FPS) return null;
-  return { ...l, par: Math.ceil((state.f / FPS) * 1.1) + 2 };
+  const out = { ...l, par: Math.ceil((state.f / FPS) * 1.1) + 2 };
+  return goalMet(out, state) ? out : null;
 }
 
 /** A ride that passes the check: the first seed that works (or a plainer ride if none do). */
