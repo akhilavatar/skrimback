@@ -65,14 +65,22 @@ export interface StationDef {
   goal: Goal;
   kind: 'normal' | 'challenge' | 'boss' | 'finale';
   obstacles?: Obstacle[];
+  /** your bag (round 4): a backpack or guitar can snag on the door post; a big pot makes you heavier but slower */
+  youBag?: Bag;
 }
+
+export type Bag = 'tiffin' | 'backpack' | 'guitar' | 'pot';
+/** The moves (round 4): a shoulder dip forward, a quick side step, and the polite "excuse me" wave that makes people near you part a little. */
+export type Move = 1 | 2 | 3;
+export const MOVE_TIME: Record<Move, number> = { 1: 0.3, 2: 0.25, 3: 1 };
+export const MOVE_COOL = 1.5;
 
 export interface Body { kind: Kind; x: number; y: number; r: number; mass: number; speed: number; side: number; wait: number; inside: boolean; insideAt: number; lastPush: number; bag?: boolean; /** frame until which a snagged bag holds them */ snagUntil?: number; snagged?: boolean }
 
 export type Phase = 'arrive' | 'open' | 'closing' | 'done';
 export type Outcome = 'in' | 'door' | 'missed';
 
-export interface TrainEvent { f: number; what: 'open' | 'closing' | 'in' | 'door' | 'missed' | 'push' | 'squeeze' | 'kind' | 'bump' | 'snag'; who?: number }
+export interface TrainEvent { f: number; what: 'open' | 'closing' | 'in' | 'door' | 'missed' | 'push' | 'squeeze' | 'kind' | 'bump' | 'snag' | 'move'; who?: number }
 
 export interface TrainState {
   f: number;
@@ -95,11 +103,17 @@ export interface TrainState {
   atDoor: boolean;
   /** squeezes used (a tiffin breaks if you squeeze) */
   squeezes: number;
+  /** the move under way and until when, and when the next can start */
+  move: Move | 0;
+  moveUntil: number;
+  moveReady: number;
+  moveSide: number;
+  moves: number;
   log: TrainEvent[];
 }
 
 /** Moves: m = move direction (0 = stand, 1 … 8 = the eight directions), s = squeeze. */
-export type Input = { f: number; a: 'm'; d: number } | { f: number; a: 's' };
+export type Input = { f: number; a: 'm'; d: number } | { f: number; a: 's' } | { f: number; a: 'k'; k: Move };
 export const DIRS: [number, number][] = [[0, 0], [0, -1], [0.7071, -0.7071], [1, 0], [0.7071, 0.7071], [0, 1], [-0.7071, 0.7071], [-1, 0], [-0.7071, -0.7071]];
 /** The direction code nearest to (dx, dy); dy < 0 is towards the train. */
 export function dirOf(dx: number, dy: number, dead = 0.3): number {
@@ -115,9 +129,13 @@ export const doorClosesAt = (s: StationDef) => Math.round((ARRIVE + s.door) * FP
 export const endAt = (s: StationDef) => doorClosesAt(s) + Math.round(CLOSING * FPS);
 
 export function initState(s: StationDef): TrainState {
-  const you: Body = { kind: 'you', x: s.you.x, y: s.you.y, r: YOU_R, mass: 1, speed: SPEED, side: 0, wait: 0, inside: false, insideAt: -1, lastPush: -99 };
+  const bag = s.youBag ?? 'tiffin';
+  const you: Body = {
+    kind: 'you', x: s.you.x, y: s.you.y, r: YOU_R, mass: bag === 'pot' ? 1.3 : 1, speed: bag === 'pot' ? SPEED * 0.85 : SPEED, side: 0, wait: 0, inside: false, insideAt: -1, lastPush: -99,
+    ...(bag === 'backpack' || bag === 'guitar' ? { bag: true } : {}),
+  };
   const bodies = [you, ...s.people.map((p): Body => ({ ...p, inside: p.y < 0, insideAt: -1, lastPush: -99 }))];
-  return { f: 0, phase: 'arrive', bodies, moveX: 0, moveY: 0, squeezeUntil: -1, squeezeReady: 0, pushes: 0, kindDone: 0, doorOpen: 0, done: false, inAt: -1, atDoor: false, squeezes: 0, log: [] };
+  return { f: 0, phase: 'arrive', bodies, moveX: 0, moveY: 0, squeezeUntil: -1, squeezeReady: 0, pushes: 0, kindDone: 0, doorOpen: 0, done: false, inAt: -1, atDoor: false, squeezes: 0, move: 0, moveUntil: -1, moveReady: 0, moveSide: 1, moves: 0, log: [] };
 }
 
 const emit = (st: TrainState, e: TrainEvent) => { st.log.push(e); };
@@ -155,6 +173,11 @@ export function step(s: StationDef, st: TrainState, inputs: Input[] = []): Train
   const you = st.bodies[0];
   for (const inp of inputs) {
     if (inp.a === 'm') { const d = DIRS[inp.d] ?? DIRS[0]; st.moveX = d[0]; st.moveY = d[1]; }
+    else if (inp.a === 'k' && st.f >= st.moveReady && (inp.k === 1 || inp.k === 2 || inp.k === 3)) {
+      st.move = inp.k; st.moveUntil = st.f + Math.round(MOVE_TIME[inp.k] * FPS); st.moveReady = st.f + Math.round(MOVE_COOL * FPS);
+      st.moveSide = st.moveX < 0 ? -1 : 1; st.moves++;
+      emit(st, { f: st.f, what: 'move', who: inp.k });
+    }
     else if (inp.a === 's' && st.f >= st.squeezeReady) {
       st.squeezeUntil = st.f + Math.round(SQUEEZE_TIME * FPS);
       st.squeezeReady = st.f + Math.round(SQUEEZE_COOL * FPS);
@@ -173,7 +196,8 @@ export function step(s: StationDef, st: TrainState, inputs: Input[] = []): Train
     : st.phase === 'open' ? Math.min(1, (st.f - doorOpensAt()) / 20)
     : Math.max(0, 1 - (st.f - doorClosesAt(s)) / (CLOSING * FPS));
   const squeezing = st.f < st.squeezeUntil;
-  you.r = squeezing ? 0.18 : YOU_R;
+  const moving = st.f < st.moveUntil ? st.move : 0;
+  you.r = squeezing ? 0.18 : moving === 1 ? 0.2 : YOU_R;
 
   // everyone moves towards where they want to be
   st.bodies.forEach((b, i) => {
@@ -185,13 +209,22 @@ export function step(s: StationDef, st: TrainState, inputs: Input[] = []): Train
       emit(st, { f: st.f, what: 'snag', who: i });
       return;
     }
-    if (i === 0) { vx = st.moveX * b.speed; vy = st.moveY * b.speed; }
-    else {
+    if (i === 0) {
+      vx = st.moveX * b.speed; vy = st.moveY * b.speed;
+      // a shoulder dip drives you forward towards the train; a side step slips you sideways
+      if (moving === 1) { vx = vx * 0.5; vy = -b.speed * 1.9; }
+      else if (moving === 2) { vx = st.moveSide * b.speed * 1.6; vy *= 0.3; }
+    } else {
       const tg = target(s, st, b, i);
       if (tg) {
         const dx = tg[0] - b.x, dy = tg[1] - b.y, d = Math.sqrt(dx * dx + dy * dy);
         if (d > 0.05) { const sp = Math.min(b.speed, d * 3); vx = (dx / d) * sp; vy = (dy / d) * sp; }
       }
+    }
+    // "excuse me": people near you step a little out of your way
+    if (i > 0 && moving === 3) {
+      const dx = b.x - you.x, dy = b.y - you.y, d2 = dx * dx + dy * dy;
+      if (d2 < 1.44 && d2 > 0.0001) { const d = Math.sqrt(d2); vx += (dx / d) * 0.6; vy += (dy / d) * 0.3; }
     }
     // a puddle slows everyone who walks through it
     if (s.obstacles) for (const o of s.obstacles) if (o.kind === 'puddle') { const dx = b.x - o.x, dy = b.y - o.y; if (dx * dx + dy * dy < o.r * o.r) { vx *= 0.55; vy *= 0.55; } }

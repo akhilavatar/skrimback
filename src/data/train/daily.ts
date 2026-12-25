@@ -32,9 +32,9 @@ export function dailyStation(day: string, made: number): StationDef {
   return { ...makeStation(1, 13, 0), id: 0 };
 }
 
-/** The recorded moves as text: "frame.mD" for a direction (D = 0 … 8), "frame.s" for a squeeze. */
+/** The recorded moves as text: "frame.mD" for a direction (D = 0 … 8), "frame.s" for a squeeze, "frame.kN" for a move (N = 1 … 3). */
 export function encode(inputs: Input[]): string {
-  return inputs.map((i) => `${i.f.toString(36)}.${i.a === 's' ? 's' : `m${i.d}`}`).join(',');
+  return inputs.map((i) => `${i.f.toString(36)}.${i.a === 's' ? 's' : i.a === 'k' ? `k${i.k}` : `m${i.d}`}`).join(',');
 }
 export const MAX_FRAMES = 40 * 60;
 export function decode(s: string): Input[] | null {
@@ -43,12 +43,12 @@ export function decode(s: string): Input[] | null {
   const out: Input[] = [];
   let last = -1;
   for (const part of s.split(',')) {
-    const m = /^([0-9a-z]{1,4})\.(s|m([0-8]))$/.exec(part);
+    const m = /^([0-9a-z]{1,4})\.(s|m([0-8])|k([1-3]))$/.exec(part);
     if (!m) return null;
     const f = parseInt(m[1], 36);
     if (!(f >= 0) || f > MAX_FRAMES || f < last) return null;
     last = f;
-    out.push(m[2] === 's' ? { f, a: 's' } : { f, a: 'm', d: Number(m[3]) });
+    out.push(m[2] === 's' ? { f, a: 's' } : m[2][0] === 'k' ? { f, a: 'k', k: Number(m[4]) as 1 | 2 | 3 } : { f, a: 'm', d: Number(m[3]) });
   }
   return out;
 }
