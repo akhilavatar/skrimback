@@ -35,6 +35,13 @@
 //   GET    /rail/trains/:number/reports?date=  round 11: the run's reports summed up per station
 //                                    (never who reported), plus the caller's own reports
 // round 11: the station board rows carry the platform riders reported.
+//   GET    /rail/me                  round 12: what Skrim Rail keeps about the caller (counts, dates)
+//   DELETE /rail/me                  round 12: delete all of the caller's Skrim Rail data ({confirm:"DELETE"})
+//   GET    /rail/admin/quality       round 12: data quality counts (Skrim Rail admins only)
+//   GET    /rail/admin/trains/:number/corrections   round 12: a train's stop-time corrections
+//   PUT    /rail/admin/trains/:number/stops/:seq    round 12: correct one stop's times
+//   DELETE /rail/admin/trains/:number/stops/:seq    round 12: drop a correction
+// /rail/status also says whether the caller is a Skrim Rail admin (round 12).
 // /rail/status also gives the base map settings (round 4) and the consent version (round 6).
 // PRIVACY: places are never logged; audit entries carry counts only.
 //
@@ -46,7 +53,9 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { addReportSchema, createShareSchema, shareTokenParamSchema } from "./validators/railSchemas.js";
+import { addReportSchema, correctionSchema, createShareSchema, deleteMineSchema, shareTokenParamSchema, stopParamSchema } from "./validators/railSchemas.js";
+import { deleteMine, mySummary } from "./services/rail/privacyService.js";
+import { isRailAdmin, listCorrections, railQuality, removeCorrection, setCorrection } from "./services/rail/adminService.js";
 import { addReport, myReports, runReports } from "./services/rail/reportService.js";
 import { addWatchSchema, boardQuerySchema, endJourneySchema, updateWatchSchema, watchParamSchema, journeyParamSchema, liveQuerySchema, pointsBodySchema, railSearchQuerySchema, startJourneySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
 import { activeJourney, addPoints, endJourney, startJourney } from "./services/rail/journeyService.js";
@@ -91,6 +100,7 @@ railRouter.get("/rail/status", requireJwtAuth, (req: Request, res: Response, nex
       map: { pmtilesUrl: config.rail.mapPmtilesUrl, glyphsUrl: config.rail.mapGlyphsUrl },
       consentVersion: config.rail.consentVersion,
       pointRetentionHours: config.rail.pointRetentionHours,
+      isAdmin: isRailAdmin(userId),
     });
   })().catch(next);
 });
@@ -560,5 +570,96 @@ railRouter.get("/rail/trains/:number/reports", requireJwtAuth, (req: Request, re
     }
     const [reports, mine] = await Promise.all([runReports(bundle.train.number, runDate, now), myReports(userId, bundle.train.number, runDate)]);
     res.set("Cache-Control", "private, max-age=30").json({ success: true, runDate, reports, mine });
+  })().catch(next);
+});
+
+// ----------------------------------------------------------------- round 12
+
+railRouter.get("/rail/me", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    res.set("Cache-Control", "no-store").json({ success: true, data: await mySummary(userId) });
+  })().catch(next);
+});
+
+railRouter.delete("/rail/me", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = deleteMineSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    sendValidationError(res, "Confirm with DELETE");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    const deleted = await deleteMine(userId);
+    logAudit("rail_data_deleted", { ...deleted, actorUserId: userId }, true);
+    res.json({ success: true, deleted });
+  })().catch(next);
+});
+
+const adminOnly = (req: Request, res: Response): boolean => {
+  if (isRailAdmin(req.authUser!.userId)) return true;
+  res.status(403).json({ success: false, error: "Only Skrim Rail admins can do this." });
+  return false;
+};
+
+railRouter.get("/rail/admin/quality", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  if (!adminOnly(req, res)) return;
+  (async () => {
+    res.set("Cache-Control", "no-store").json({ success: true, quality: await railQuality() });
+  })().catch(next);
+});
+
+railRouter.get("/rail/admin/trains/:number/corrections", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  if (!adminOnly(req, res)) return;
+  const p = trainParamSchema.safeParse(req.params);
+  if (!p.success) {
+    sendValidationError(res, "Invalid train number");
+    return;
+  }
+  (async () => {
+    res.set("Cache-Control", "no-store").json({ success: true, corrections: await listCorrections(p.data.number) });
+  })().catch(next);
+});
+
+railRouter.put("/rail/admin/trains/:number/stops/:seq", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  if (!adminOnly(req, res)) return;
+  const p = stopParamSchema.safeParse(req.params);
+  const b = correctionSchema.safeParse(req.body);
+  if (!p.success || !b.success) {
+    sendValidationError(res, (!p.success ? p.error.issues[0]?.message : !b.success ? b.error.issues[0]?.message : undefined) ?? "Invalid correction");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    const r = await setCorrection(userId, p.data.number, p.data.seq, b.data);
+    if (r.ok === false) {
+      if (r.reason === "no_stop") res.status(404).json({ success: false, error: "That train has no such stop." });
+      else sendValidationError(res, "Times must run in order with the stops before and after.");
+      return;
+    }
+    logAudit("rail_stop_corrected", { trainNumber: p.data.number, seq: p.data.seq, arr: b.data.arr, dep: b.data.dep, actorUserId: userId }, true);
+    res.json({ success: true, corrections: await listCorrections(p.data.number) });
+  })().catch(next);
+});
+
+railRouter.delete("/rail/admin/trains/:number/stops/:seq", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  if (!adminOnly(req, res)) return;
+  const p = stopParamSchema.safeParse(req.params);
+  if (!p.success) {
+    sendValidationError(res, "Invalid request");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    if (!(await removeCorrection(p.data.number, p.data.seq))) {
+      res.status(404).json({ success: false, error: "There's no correction there." });
+      return;
+    }
+    logAudit("rail_stop_correction_removed", { trainNumber: p.data.number, seq: p.data.seq, actorUserId: userId }, true);
+    res.json({ success: true, corrections: await listCorrections(p.data.number) });
   })().catch(next);
 });

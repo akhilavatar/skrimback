@@ -775,6 +775,8 @@ export interface RailConfig {
   /** Round 11: how long riders' reports are kept (days); how many reports an account may send a minute. Env RAIL_REPORT_RETENTION_DAYS (7), RATE_LIMIT_RAIL_REPORTS (12 per minute). */
   reportRetentionDays: number;
   reportsRateLimit: RateLimitRule;
+  /** Round 12: who can see the data-quality page and correct stop times. Empty → ADMIN_USER_IDS. Env RAIL_ADMIN_USER_IDS (comma-separated account ids). */
+  adminUserIds: string[];
 }
 
 export interface JyotishConfig {
@@ -3214,6 +3216,7 @@ export const config: AppConfig = {
     maxShares: parsePositiveInt(process.env.RAIL_MAX_SHARES, 10),
     reportRetentionDays: parsePositiveInt(process.env.RAIL_REPORT_RETENTION_DAYS, 7),
     reportsRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_RAIL_REPORTS", 12, 60 * 1000),
+    adminUserIds: csv(process.env.RAIL_ADMIN_USER_IDS),
   },
 
   // Jyotish Mitra round 1 (see JyotishConfig).
