@@ -35,6 +35,8 @@ x-backend-env: &backend-env
   COGNITO_REGION: local
   COGNITO_USER_POOL_ID: local_test
   COGNITO_APP_CLIENT_ID: local-test-client
+  # Skrim Rail (train tracker): off unless you start with RAIL_ENABLED=true docker compose ...
+  RAIL_ENABLED: ${RAIL_ENABLED:-false}
   # Required settings. Dummy values by default (payments don't work). To try
   # payments with Razorpay TEST MODE (no real money), start with
   #   RAZORPAY_TEST_KEY_ID=rzp_test_... RAZORPAY_TEST_KEY_SECRET=... docker compose ...
@@ -163,6 +165,7 @@ services:
       context: ${FRONTEND_DIR:-../srkskrimv15-main-merged}
       args:
         VITE_SIGNALING_URL: ${SIGNALING_URL:-http://localhost:4000}
+        VITE_RAIL_ENABLED: ${RAIL_ENABLED:-false}
     restart: unless-stopped
     environment:
       LOCAL_TEST_LOGIN: "true"
