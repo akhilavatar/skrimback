@@ -63,6 +63,8 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`dock_m${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`rover_r${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`city_r${i + 1}`, { maxLevel: 1_000 }])),
+  // Bharat 2047 City Builder round 4: your free city, kept as a save (level 1) so it follows you to a new phone. No score, no coins.
+  city_free: { maxLevel: 1 },
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
