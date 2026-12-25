@@ -52,3 +52,17 @@ export const endJourneySchema = z.object({ reason: z.enum(["user", "arrived"]).d
 
 // round 8
 export const boardQuerySchema = z.object({ hours: z.coerce.number().int().min(1).max(8).default(2) });
+
+// round 9
+export const addWatchSchema = z.object({
+  trainNumber: trainNumberSchema,
+  runDate: runDateSchema.optional(),
+  boardCode: stationCodeSchema.optional(),
+  destCode: stationCodeSchema.optional(),
+  lateAlertMin: z.number().int().min(0).max(600).default(15),
+  nearStops: z.number().int().min(0).max(10).default(2),
+});
+export const watchParamSchema = z.object({ id: z.string().uuid("Unknown follow") });
+export const updateWatchSchema = z
+  .object({ lateAlertMin: z.number().int().min(0).max(600).optional(), nearStops: z.number().int().min(0).max(10).optional() })
+  .refine((b) => b.lateAlertMin !== undefined || b.nearStops !== undefined, { message: "Nothing to change" });

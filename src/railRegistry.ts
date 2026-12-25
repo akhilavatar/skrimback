@@ -21,6 +21,10 @@
 //   POST /rail/journeys/:id/points   round 6: a batch of the phone's places (own open journey only)
 //   POST /rail/journeys/:id/end      round 6: stop sharing
 //   GET  /rail/stations/:code/board?hours=2  round 8: trains due there soon, with live delays
+//   GET    /rail/watches             round 9: trains the caller follows
+//   POST   /rail/watches             round 9: follow a train run (late and close-to-station alerts)
+//   PATCH  /rail/watches/:id         round 9: change the alerts
+//   DELETE /rail/watches/:id         round 9: stop following
 // /rail/status also gives the base map settings (round 4) and the consent version (round 6).
 // PRIVACY: places are never logged; audit entries carry counts only.
 //
@@ -32,13 +36,14 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { boardQuerySchema, endJourneySchema, journeyParamSchema, liveQuerySchema, pointsBodySchema, railSearchQuerySchema, startJourneySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
+import { addWatchSchema, boardQuerySchema, endJourneySchema, updateWatchSchema, watchParamSchema, journeyParamSchema, liveQuerySchema, pointsBodySchema, railSearchQuerySchema, startJourneySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
 import { activeJourney, addPoints, endJourney, startJourney } from "./services/rail/journeyService.js";
 import { pickRunDate } from "./data/rail/estimate.js";
 import { logAudit } from "./logger.js";
 import { liveView, trainBundle } from "./services/rail/liveService.js";
 import { dropRider, processFixes } from "./services/rail/crowdService.js";
 import { stationBoard } from "./services/rail/boardService.js";
+import { addWatch, deleteWatch, listWatches, updateWatch } from "./services/rail/watchService.js";
 import { addDays, istDate, runsOn } from "./data/rail/time.js";
 import { getRoute, getStation, getTrain, listSources, railCounts, searchRail } from "./services/rail/railService.js";
 
@@ -295,5 +300,97 @@ railRouter.get("/rail/stations/:code/board", requireJwtAuth, (req: Request, res:
       return;
     }
     res.set("Cache-Control", "private, max-age=30").json({ success: true, ...board });
+  })().catch(next);
+});
+
+// ----------------------------------------------------------------- round 9
+
+railRouter.get("/rail/watches", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    res.set("Cache-Control", "no-store").json({ success: true, watches: await listWatches(userId) });
+  })().catch(next);
+});
+
+railRouter.post("/rail/watches", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = addWatchSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid follow");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    const b = parsed.data;
+    const now = Date.now();
+    const bundle = await trainBundle(b.trainNumber, now);
+    if (!bundle) {
+      res.status(404).json({ success: false, error: "We don't have that train." });
+      return;
+    }
+    const codes = bundle.stops.map((s) => s.code);
+    for (const c of [b.boardCode, b.destCode]) {
+      if (c && !codes.includes(c)) {
+        sendValidationError(res, "Pick stations on this train's route.");
+        return;
+      }
+    }
+    if (b.boardCode && b.destCode && codes.indexOf(b.destCode) <= codes.indexOf(b.boardCode)) {
+      sendValidationError(res, "The destination should come after the boarding station.");
+      return;
+    }
+    const runDate = b.runDate ?? pickRunDate(bundle.est, bundle.train.runDays, now);
+    const today = istDate(now);
+    if (!runDate || runDate < addDays(today, -3) || runDate > addDays(today, 7) || !runsOn(bundle.train.runDays, runDate)) {
+      sendValidationError(res, "This train doesn't run on that date.");
+      return;
+    }
+    const last = bundle.stops[bundle.stops.length - 1];
+    const r = await addWatch(userId, { trainNumber: b.trainNumber, runDate, boardCode: b.boardCode ?? null, destCode: b.destCode ?? null, lateAlertMin: b.lateAlertMin, nearStops: b.nearStops, lastArrivalMin: last.arr ?? last.dep ?? 0 });
+    if (r.ok === false) {
+      res.status(409).json({ success: false, error: `You can follow up to ${config.rail.maxWatches} trains at once. Stop following one first.` });
+      return;
+    }
+    logAudit("rail_watch_added", { watchId: r.watch.id, trainNumber: r.watch.trainNumber, runDate: r.watch.runDate, actorUserId: userId }, true);
+    res.status(201).json({ success: true, watch: r.watch });
+  })().catch(next);
+});
+
+railRouter.patch("/rail/watches/:id", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = watchParamSchema.safeParse(req.params);
+  const b = updateWatchSchema.safeParse(req.body);
+  if (!p.success || !b.success) {
+    sendValidationError(res, (!p.success ? p.error.issues[0]?.message : !b.success ? b.error.issues[0]?.message : undefined) ?? "Invalid request");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    const w = await updateWatch(userId, p.data.id, b.data);
+    if (!w) {
+      res.status(404).json({ success: false, error: "We couldn't find that." });
+      return;
+    }
+    logAudit("rail_watch_updated", { watchId: w.id, actorUserId: userId }, true);
+    res.json({ success: true, watch: w });
+  })().catch(next);
+});
+
+railRouter.delete("/rail/watches/:id", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = watchParamSchema.safeParse(req.params);
+  if (!p.success) {
+    sendValidationError(res, "Invalid request");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    if (!(await deleteWatch(userId, p.data.id))) {
+      res.status(404).json({ success: false, error: "We couldn't find that." });
+      return;
+    }
+    logAudit("rail_watch_removed", { watchId: p.data.id, actorUserId: userId }, true);
+    res.json({ success: true });
   })().catch(next);
 });
