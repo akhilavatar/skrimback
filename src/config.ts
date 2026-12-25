@@ -1155,6 +1155,8 @@ export interface GamesRewardConfig {
   dockDailyDockingCoins: number;
   /** coins for the first Chandrayaan Rover Run daily drive of the day, inside its daily limit. Env GAMES_ROVER_DAILY_DRIVE_COINS, default 120. */
   roverDailyDriveCoins: number;
+  /** coins for the first Bharat 2047 City Builder daily city of the day, inside its daily limit. Env GAMES_CITY_DAILY_CITY_COINS, default 120. */
+  cityDailyCityCoins: number;
   /** coins for the first closed daily case of the day (round 19) */
   unboundDailyCaseCoins: number;
   /** coins for the first closed weekly city challenge of the week (round 19) */
@@ -3313,6 +3315,7 @@ export const config: AppConfig = {
     indusDailyPuzzleCoins: parsePositiveInt(process.env.GAMES_INDUS_DAILY_PUZZLE_COINS, 120),
     dockDailyDockingCoins: parsePositiveInt(process.env.GAMES_DOCK_DAILY_DOCKING_COINS, 120),
     roverDailyDriveCoins: parsePositiveInt(process.env.GAMES_ROVER_DAILY_DRIVE_COINS, 120),
+    cityDailyCityCoins: parsePositiveInt(process.env.GAMES_CITY_DAILY_CITY_COINS, 120),
     unboundDailyCaseCoins: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_CASE_COINS, 150),
     unboundWeeklyCoins: parsePositiveInt(process.env.GAMES_UNBOUND_WEEKLY_COINS, 400),
     dharmaChakraCoins: parsePositiveInt(process.env.GAMES_DHARMA_CHAKRA_COINS, 100),
