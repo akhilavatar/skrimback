@@ -1,4 +1,4 @@
-// Copy of skrimfront src/lib/road (the shared road engine), kept the same so the server can replay daily rides. Re-copy when the app changes it.
+// Copy of skrimfront src/lib/road (the shared road engine), kept the same so the server can replay daily rides and shifts. Re-copy when the app changes it.
 /**
  * The shared road engine — the rules. You ride (or drive) along a made-up
  * road: GAS, BRAKE, and steer LEFT and RIGHT across the lanes. Safe riding
@@ -29,7 +29,9 @@ export interface Ahead { p0: number; v: number; end: number; kind: 'tractor' | '
 /** an animal standing on the road at (x, d) */
 export interface Standing { x: number; d: number; kind: 'cow' | 'buffalo' | 'yak' }
 /** animals crossing the whole road at x between frames f0 and f1 (they wait at the side before) */
-export interface Crossing { x: number; f0: number; f1: number; kind: 'goats' | 'monkeys' | 'sheep' | 'elephant' }
+export interface Crossing { x: number; f0: number; f1: number; kind: 'goats' | 'monkeys' | 'sheep' | 'elephant' | 'people' }
+/** a traffic signal at x: in each cycle of `period` frames it is green for `green` frames, then red; `off` shifts the cycle */
+export interface Signal { at: number; period: number; green: number; off: number }
 /** a pothole, a puddle or a patch of ice at (x, d): riding over it at speed is a jolt */
 export interface Bump { x: number; d: number; kind: 'pothole' | 'puddle' | 'ice' }
 
@@ -58,10 +60,13 @@ export interface RoadLevel {
   par: number;
   goal: Goal;
   kind: LevelKind;
+  /** marks to stop at, in order (a passenger to pick up, a drop); with stops, the level ends at the last stop */
+  stops?: number[];
+  signals?: Signal[];
 }
 
-export type Outcome = 'run' | 'won' | 'edge' | 'oncoming' | 'behind' | 'animal' | 'late';
-export interface LogEvent { f: number; what: 'gas' | 'brake' | 'coast' | 'slide' | 'blind' | 'jolt' | 'pass' | 'bend' | 'top' | 'edge' | 'oncoming' | 'behind' | 'animal' | 'late' | 'won'; n?: number }
+export type Outcome = 'run' | 'won' | 'edge' | 'oncoming' | 'behind' | 'animal' | 'late' | 'red' | 'over';
+export interface LogEvent { f: number; what: 'gas' | 'brake' | 'coast' | 'slide' | 'blind' | 'jolt' | 'pass' | 'bend' | 'top' | 'edge' | 'oncoming' | 'behind' | 'animal' | 'late' | 'won' | 'red' | 'over' | 'stop' | 'go'; n?: number }
 export interface RoadState {
   f: number;
   s: number;
@@ -83,6 +88,11 @@ export interface RoadState {
   passed: number;
   /** which piece of road the rider was last on */
   seg: number;
+  /** the next stop, frames standing still near it, frames left standing at it, metres off at each stop */
+  stop: number;
+  still: number;
+  dwell: number;
+  errors: number[];
   done: boolean;
   outcome: Outcome;
   log: LogEvent[];
@@ -101,13 +111,19 @@ export function trackOf(l: RoadLevel): Track {
 export const lengthOf = (l: RoadLevel) => trackOf(l).length;
 
 export function initState(_l: RoadLevel): RoadState {
-  return { f: 0, s: 0, v: 0, d: LEFT_LANE, pedal: 'n', steer: 'c', moveF: 0, leftF: 0, blind: 0, inBlind: false, slideF: 0, sliding: false, jolts: 0, passed: 0, seg: 0, done: false, outcome: 'run', log: [] };
+  return { f: 0, s: 0, v: 0, d: LEFT_LANE, pedal: 'n', steer: 'c', moveF: 0, leftF: 0, blind: 0, inBlind: false, slideF: 0, sliding: false, jolts: 0, passed: 0, seg: 0, stop: 0, still: 0, dwell: 0, errors: [], done: false, outcome: 'run', log: [] };
 }
 
 export const oncomingAt = (o: Oncoming, f: number) => o.p0 - (o.v * f) / FPS;
 export function aheadAt(a: Ahead, f: number): number { const p = a.p0 + (a.v * f) / FPS; return p > a.end ? a.end : p; }
 export const aheadGone = (a: Ahead, f: number) => a.p0 + (a.v * f) / FPS >= a.end;
 export const crossingOn = (c: Crossing, f: number) => f >= c.f0 && f <= c.f1;
+/** whether a signal is red at frame f */
+export function isRed(g: Signal, f: number): boolean { return (f + g.off) % g.period >= g.green; }
+/** a stop counts within this many metres of the mark; this far past it the level is over */
+export const STOP_M = 3, OVER_M = 10;
+/** seconds standing at a stop (the passenger gets in or out) */
+export const DWELL = 90;
 
 /** One frame: the moves made this frame (the last of each kind wins), then the bike moves. */
 export function step(l: RoadLevel, s: RoadState, codes: string[]) {
@@ -117,6 +133,12 @@ export function step(l: RoadLevel, s: RoadState, codes: string[]) {
     else if (c === 'l' || c === 'c' || c === 'r') s.steer = c;
   }
   const t = trackOf(l);
+  // standing at a stop: the passenger gets in or out; the auto can't move yet
+  if (s.dwell > 0) {
+    s.dwell--; s.f++;
+    if (s.dwell === 0) s.log.push({ f: s.f, what: 'go' });
+    return;
+  }
   const si = segIndex(t, s.s), sg = t.segs[si];
   if (si !== s.seg) { s.seg = si; if (sg.k !== 0) s.log.push({ f: s.f, what: 'bend', n: si }); }
 
@@ -170,7 +192,27 @@ export function step(l: RoadLevel, s: RoadState, codes: string[]) {
       s.jolts++; s.v = s.v * 0.85; s.log.push({ f: s.f, what: 'jolt' });
     }
   }
-  if (s.s >= t.length) return end(s, 'won');
+  if (l.signals) for (const g of l.signals) if (s0 < g.at && s.s >= g.at && isRed(g, s.f)) return end(s, 'red');
+  if (l.stops) {
+    const mark = l.stops[s.stop];
+    if (mark !== undefined) {
+      if (s.s > mark + OVER_M) return end(s, 'over');
+      if (s.v === 0 && s.s > mark - OVER_M) {
+        s.still++;
+        if (s.still === 20) {
+          const err = s.s - mark;
+          if (err > STOP_M) return end(s, 'over');
+          if (err >= -STOP_M) {
+            s.errors.push(Math.round(err * 100) / 100);
+            s.log.push({ f: s.f, what: 'stop', n: s.stop });
+            s.stop++;
+            if (s.stop >= l.stops.length) return end(s, 'won');
+            s.dwell = DWELL;
+          }
+        }
+      } else s.still = 0;
+    }
+  } else if (s.s >= t.length) return end(s, 'won');
   if (s.f >= MAX_FRAMES) end(s, 'late');
 }
 
@@ -238,6 +280,15 @@ export function carefulInputs(l: RoadLevel): { inputs: { f: number; c: string }[
       const eta = s.f + ((c.x - s.s) / (s.v > 3 ? s.v : 3)) * FPS;
       if (eta >= c.f0 - 90 && c.x - s.s < 220) target = Math.min(target, c.x - s.s < 8 ? 0 : safeSpeed(c.x - s.s - 8, 0, b));
     }
+    if (l.stops) {
+      const mark = l.stops[s.stop];
+      if (mark !== undefined) target = Math.min(target, mark - s.s < 0.4 ? 0 : safeSpeed(mark - s.s - 0.3, 0, b));
+    }
+    if (l.signals) for (const g of l.signals) {
+      if (g.at < s.s + 0.5) continue;
+      const eta = s.f + ((g.at - s.s) / (s.v > 2 ? s.v : 2)) * FPS;
+      if (g.at - s.s < 160 && (isRed(g, Math.floor(eta)) || isRed(g, Math.floor(eta) + 30) || isRed(g, s.f))) target = Math.min(target, g.at - s.s < 6 ? 0 : safeSpeed(g.at - s.s - 6, 0, b));
+    }
     for (const v of l.ahead) {
       if (aheadGone(v, s.f)) continue;
       const gap = aheadAt(v, s.f) - s.s;
@@ -255,6 +306,9 @@ export function carefulInputs(l: RoadLevel): { inputs: { f: number; c: string }[
     else if (s.v < target - 0.8) pedal = 'g';
     else if (s.pedal === 'b') pedal = 'n';
     if (target < 0.3 && s.v < 0.3) pedal = 'b';
+    // creeping the last bit to a stop mark
+    if (l.stops && s.dwell === 0) { const mark = l.stops[s.stop]; if (mark !== undefined && s.v === 0 && mark - s.s > 0.6 && target > 0) pedal = 'g'; }
+    if (s.dwell > 0) pedal = 'b';
     const e = want - s.d;
     const steer: Steer = e > 0.08 ? 'r' : e < -0.08 ? 'l' : 'c';
     const codes: string[] = [];

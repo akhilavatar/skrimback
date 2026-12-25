@@ -1143,6 +1143,8 @@ export interface GamesRewardConfig {
   bulletDailyLineCoins: number;
   /** coins for the first won Ghat Road Rider daily ride of the day, inside its daily limit. Env GAMES_RIDE_DAILY_RIDE_COINS, default 120. */
   rideDailyRideCoins: number;
+  /** coins for the first won Auto Wala daily shift of the day, inside its daily limit. Env GAMES_AUTO_DAILY_SHIFT_COINS, default 120. */
+  autoDailyShiftCoins: number;
   /** coins for the first closed daily case of the day (round 19) */
   unboundDailyCaseCoins: number;
   /** coins for the first closed weekly city challenge of the week (round 19) */
@@ -3283,6 +3285,7 @@ export const config: AppConfig = {
     trainDailyRushCoins: parsePositiveInt(process.env.GAMES_TRAIN_DAILY_RUSH_COINS, 120),
     bulletDailyLineCoins: parsePositiveInt(process.env.GAMES_BULLET_DAILY_LINE_COINS, 120),
     rideDailyRideCoins: parsePositiveInt(process.env.GAMES_RIDE_DAILY_RIDE_COINS, 120),
+    autoDailyShiftCoins: parsePositiveInt(process.env.GAMES_AUTO_DAILY_SHIFT_COINS, 120),
     unboundDailyCaseCoins: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_CASE_COINS, 150),
     unboundWeeklyCoins: parsePositiveInt(process.env.GAMES_UNBOUND_WEEKLY_COINS, 400),
     dharmaChakraCoins: parsePositiveInt(process.env.GAMES_DHARMA_CHAKRA_COINS, 100),

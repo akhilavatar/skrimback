@@ -1,4 +1,4 @@
-// Copy of skrimfront src/lib/road (the shared road engine), kept the same so the server can replay daily rides. Re-copy when the app changes it.
+// Copy of skrimfront src/lib/road (the shared road engine), kept the same so the server can replay daily rides and shifts. Re-copy when the app changes it.
 /**
  * The shared road engine (Ghat Road Rider first; Auto Wala and Gaadi Park
  * Karo reuse it): a road is a list of pieces, each with a length, a bend

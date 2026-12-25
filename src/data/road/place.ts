@@ -1,4 +1,4 @@
-// Copy of skrimfront src/lib/road (the shared road engine), kept the same so the server can replay daily rides. Re-copy when the app changes it.
+// Copy of skrimfront src/lib/road (the shared road engine), kept the same so the server can replay daily rides and shifts. Re-copy when the app changes it.
 /**
  * The shared road engine — timing things to meet the rider. A bus coming the
  * other way is placed so that it meets a careful rider at a chosen spot (a
