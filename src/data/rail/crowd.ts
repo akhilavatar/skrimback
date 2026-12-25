@@ -60,7 +60,9 @@ export function checkFix(line: LonLat[] | null, cum: number[] | null, prev: Good
     const dt = (f.at - prev.at) / 1000;
     if (dt <= 0) return { ok: false, reason: 'duplicate', km: p.km, offM: p.offM };
     const dkm = p.km - prev.km;
-    if (dkm < -MAX_BACKWARDS_KM) return { ok: false, reason: 'backwards', km: p.km, offM: p.offM };
+    // a tower place can sit a little behind the train: allow up to its accuracy (round 14)
+    const backKm = kind === 'cell' ? Math.max(MAX_BACKWARDS_KM, (acc ?? 0) / 1000) : MAX_BACKWARDS_KM;
+    if (dkm < -backKm) return { ok: false, reason: 'backwards', km: p.km, offM: p.offM };
     const kmh = (Math.abs(dkm) / dt) * 3600;
     // phone towers jump about; only GPS is held to the speed limit
     if (kind === 'gps' && kmh > MAX_SPEED_KMH && Math.abs(dkm) > 1) return { ok: false, reason: 'too_fast', km: p.km, offM: p.offM };

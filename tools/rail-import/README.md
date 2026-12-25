@@ -80,3 +80,24 @@ answers range requests and sends CORS headers for the app's origin), then set
 (github.com/protomaps/basemaps-assets, `fonts/`) and set `RAIL_MAP_GLYPHS_URL`
 to `https://<host>/fonts/{fontstack}/{range}.pbf`. Credits shown in the app:
 "© OpenStreetMap contributors" and "Protomaps".
+
+## 4. Phone towers (round 14, optional)
+
+Android phones in the SkrimChat app can send the phone tower they're on
+when GPS isn't available (in a tunnel, inside a closed coach). The server
+turns it into a rough place, shown as "rough place from phone towers".
+
+1. Make a free account at opencellid.org and download `cell_towers.csv.gz`
+   (the whole world; the tool keeps only Indian towers, MCC 404 and 405).
+2. Load it:
+
+```
+npx tsx tools/rail-import/cells.ts --file ./rail-data/cell_towers.csv.gz --version 2026-12 --dry-run
+npx tsx tools/rail-import/cells.ts --file ./rail-data/cell_towers.csv.gz --version 2026-12 --sql-out ./rail-data/cells.sql
+docker compose -f docker-compose.local.yml exec -T postgres psql -U skrimchat -d skrimchat_signaling < ./rail-data/cells.sql
+```
+
+The licence is CC BY-SA 4.0: the About data page credits it automatically.
+If you ever publish the tower table itself, it has to be shared under the
+same licence; using it inside the app to place riders is fine.
+Without this step, tower places are simply dropped and only GPS is used.
