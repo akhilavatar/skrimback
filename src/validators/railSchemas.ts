@@ -75,3 +75,12 @@ export const createShareSchema = z.object({
   toCode: stationCodeSchema.optional(),
 });
 export const shareTokenParamSchema = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{20,64}$/, "Unknown link") });
+
+// round 11
+export const addReportSchema = z.object({
+  trainNumber: trainNumberSchema,
+  runDate: runDateSchema.optional(),
+  stationCode: stationCodeSchema,
+  kind: z.enum(["platform", "arrived", "departed", "crowd"]),
+  value: z.string().max(8).nullable().optional(),
+});

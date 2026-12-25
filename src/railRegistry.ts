@@ -30,6 +30,11 @@
 //   DELETE /rail/shares/:token       round 10: turn a link off
 //   GET    /rail/share/:token        round 10: open a link: the run, the sharer's two stations and
 //                                    the train's live view. Never the sharer's own location or id.
+//   POST   /rail/reports             round 11: a rider's report at a station (platform, arrived,
+//                                    departed, crowd); one of each per account, run and station
+//   GET    /rail/trains/:number/reports?date=  round 11: the run's reports summed up per station
+//                                    (never who reported), plus the caller's own reports
+// round 11: the station board rows carry the platform riders reported.
 // /rail/status also gives the base map settings (round 4) and the consent version (round 6).
 // PRIVACY: places are never logged; audit entries carry counts only.
 //
@@ -41,7 +46,8 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { createShareSchema, shareTokenParamSchema } from "./validators/railSchemas.js";
+import { addReportSchema, createShareSchema, shareTokenParamSchema } from "./validators/railSchemas.js";
+import { addReport, myReports, runReports } from "./services/rail/reportService.js";
 import { addWatchSchema, boardQuerySchema, endJourneySchema, updateWatchSchema, watchParamSchema, journeyParamSchema, liveQuerySchema, pointsBodySchema, railSearchQuerySchema, startJourneySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
 import { activeJourney, addPoints, endJourney, startJourney } from "./services/rail/journeyService.js";
 import { pickRunDate } from "./data/rail/estimate.js";
@@ -57,6 +63,7 @@ import { getRoute, getStation, getTrain, listSources, railCounts, searchRail } f
 const readLimiter = new TokenBucketRateLimiter("http-rail-read");
 const writeLimiter = new TokenBucketRateLimiter("http-rail-write");
 const pointsLimiter = new TokenBucketRateLimiter("http-rail-points");
+const reportsLimiter = new TokenBucketRateLimiter("http-rail-reports");
 
 export const railRouter = Router();
 
@@ -490,5 +497,68 @@ railRouter.get("/rail/share/:token", requireJwtAuth, (req: Request, res: Respons
     }
     const live = await liveView(share.trainNumber, Date.now(), share.runDate);
     res.set("Cache-Control", "private, max-age=20").json({ success: true, share, live: live && live !== "no_run" ? live : null });
+  })().catch(next);
+});
+
+// ----------------------------------------------------------------- round 11
+
+railRouter.post("/rail/reports", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = addReportSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid report");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await reportsLimiter.consume(userId, config.rail.reportsRateLimit))) return tooMany(res);
+    const b = parsed.data;
+    const now = Date.now();
+    const bundle = await trainBundle(b.trainNumber, now);
+    if (!bundle) {
+      res.status(404).json({ success: false, error: "We don't have that train." });
+      return;
+    }
+    const runDate = b.runDate ?? pickRunDate(bundle.est, bundle.train.runDays, now);
+    const today = istDate(now);
+    if (!runDate || runDate < addDays(today, -3) || runDate > today || !runsOn(bundle.train.runDays, runDate)) {
+      sendValidationError(res, "This train doesn't run on that date.");
+      return;
+    }
+    const r = await addReport(userId, bundle, { runDate, stationCode: b.stationCode, kind: b.kind, value: b.value }, now);
+    if (r.ok === false) {
+      const msg = r.reason === "bad_value"
+        ? (b.kind === "platform" ? "Give the platform number, like 3 or 3A." : "Pick how crowded it is.")
+        : r.reason === "not_on_route" ? "Pick a station on this train's route." : "The train isn't due at this station around now.";
+      sendValidationError(res, msg);
+      return;
+    }
+    logAudit("rail_report_added", { trainNumber: b.trainNumber, kind: b.kind, actorUserId: userId }, true);
+    res.status(201).json({ success: true, runDate, reports: await runReports(b.trainNumber, runDate, now) });
+  })().catch(next);
+});
+
+railRouter.get("/rail/trains/:number/reports", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = trainParamSchema.safeParse(req.params);
+  const q = liveQuerySchema.safeParse(req.query);
+  if (!p.success || !q.success) {
+    sendValidationError(res, "Invalid request");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    const now = Date.now();
+    const bundle = await trainBundle(p.data.number, now);
+    if (!bundle) {
+      res.status(404).json({ success: false, error: "We don't have that train." });
+      return;
+    }
+    const runDate = q.data.date ?? pickRunDate(bundle.est, bundle.train.runDays, now);
+    if (!runDate) {
+      res.json({ success: true, runDate: null, reports: [], mine: [] });
+      return;
+    }
+    const [reports, mine] = await Promise.all([runReports(bundle.train.number, runDate, now), myReports(userId, bundle.train.number, runDate)]);
+    res.set("Cache-Control", "private, max-age=30").json({ success: true, runDate, reports, mine });
   })().catch(next);
 });

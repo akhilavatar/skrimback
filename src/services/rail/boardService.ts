@@ -4,6 +4,7 @@
 // Trains due at a station from 30 minutes ago to `hours` ahead, by their
 // expected time: the timetable plus the delay worked out from riders (round 7)
 // when there is one, labelled so the app can say which times are live.
+// Round 11: the platform riders reported, with how many agreed.
 // -----------------------------------------------------------------------------
 import { addDays, istDate, runTimeMs, runsOn, DAY_MIN } from "../../data/rail/time.js";
 import { delayAt } from "../../data/rail/crowd.js";
@@ -11,6 +12,7 @@ import { config } from "../../config.js";
 import { getStation, type StationRow } from "./railService.js";
 import { trainBundle } from "./liveService.js";
 import { crowdPlace } from "./crowdService.js";
+import { stationPlatforms } from "./reportService.js";
 
 export interface BoardRow {
   number: string;
@@ -28,6 +30,8 @@ export interface BoardRow {
   expDepMs: number | null;
   starts: boolean;
   ends: boolean;
+  /** Round 11: the platform riders reported here for this run, or null. */
+  platform: { value: string; agree: number; total: number } | null;
 }
 
 const MAX_ROWS = 60;
@@ -38,7 +42,7 @@ export async function stationBoard(code: string, hours: number, nowMs = Date.now
   const from = nowMs - 30 * 60_000;
   const to = nowMs + hours * 3_600_000;
   const today = istDate(nowMs);
-  const candidates: Array<Omit<BoardRow, "delayMin" | "source" | "expArrMs" | "expDepMs">> = [];
+  const candidates: Array<Omit<BoardRow, "delayMin" | "source" | "expArrMs" | "expDepMs" | "platform">> = [];
   for (const t of st.trains) {
     const at = t.arr ?? t.dep;
     if (at === null) continue;
@@ -64,6 +68,7 @@ export async function stationBoard(code: string, hours: number, nowMs = Date.now
   }
   candidates.sort((a, b) => (a.schedArrMs ?? a.schedDepMs!) - (b.schedArrMs ?? b.schedDepMs!));
 
+  const platforms = await stationPlatforms(st.station.code, nowMs);
   const rows: BoardRow[] = [];
   for (const c of candidates) {
     if (rows.length >= MAX_ROWS) break;
@@ -87,7 +92,7 @@ export async function stationBoard(code: string, hours: number, nowMs = Date.now
     const expDepMs = c.schedDepMs === null ? null : c.schedDepMs + shift;
     const key = expDepMs ?? expArrMs!;
     if (key < from || (expArrMs ?? expDepMs!) > to) continue;
-    rows.push({ ...c, delayMin: delay, source, expArrMs, expDepMs });
+    rows.push({ ...c, delayMin: delay, source, expArrMs, expDepMs, platform: platforms.get(`${c.number}|${c.runDate}`) ?? null });
   }
   rows.sort((a, b) => (a.expArrMs ?? a.expDepMs!) - (b.expArrMs ?? b.expDepMs!));
   return { station: st.station, rows };
