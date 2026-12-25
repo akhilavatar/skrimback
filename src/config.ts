@@ -1139,6 +1139,8 @@ export interface GamesRewardConfig {
   cityDailyCoinLimit: number;
   /** Local Train Rush: coins for the first checked win of the daily rush (inside the daily limit). Env GAMES_TRAIN_DAILY_RUSH_COINS, default 120. */
   trainDailyRushCoins: number;
+  /** coins for the first won Bullet Train Sprint daily line of the day, inside its daily limit. Env GAMES_BULLET_DAILY_LINE_COINS, default 120. */
+  bulletDailyLineCoins: number;
   /** coins for the first closed daily case of the day (round 19) */
   unboundDailyCaseCoins: number;
   /** coins for the first closed weekly city challenge of the week (round 19) */
@@ -3277,6 +3279,7 @@ export const config: AppConfig = {
     roverDailyCoinLimit: parsePositiveInt(process.env.GAMES_ROVER_DAILY_COIN_LIMIT, 2_000),
     cityDailyCoinLimit: parsePositiveInt(process.env.GAMES_CITY_DAILY_COIN_LIMIT, 2_000),
     trainDailyRushCoins: parsePositiveInt(process.env.GAMES_TRAIN_DAILY_RUSH_COINS, 120),
+    bulletDailyLineCoins: parsePositiveInt(process.env.GAMES_BULLET_DAILY_LINE_COINS, 120),
     unboundDailyCaseCoins: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_CASE_COINS, 150),
     unboundWeeklyCoins: parsePositiveInt(process.env.GAMES_UNBOUND_WEEKLY_COINS, 400),
     dharmaChakraCoins: parsePositiveInt(process.env.GAMES_DHARMA_CHAKRA_COINS, 100),
