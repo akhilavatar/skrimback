@@ -39,6 +39,9 @@ import { replay as replayChai, result as chaiResult } from "../data/chai/sim.js"
 import { PLACES_MADE as INDUS_MADE } from "../data/indus/made.js";
 import { dailyPuzzle, decode as decodeIndus } from "../data/indus/daily.js";
 import { replay as replayIndus, result as indusResult } from "../data/indus/sim.js";
+import { PLACES_MADE as DOCK_MADE } from "../data/dock/made.js";
+import { dailyDocking, decode as decodeDock } from "../data/dock/daily.js";
+import { replay as replayDock, result as dockResult } from "../data/dock/sim.js";
 
 export class ReplayDailyError extends Error { constructor(public status: number, message: string) { super(message); } }
 /** A run that started before 6 AM may still be sent for a few minutes after the new day begins. */
@@ -169,6 +172,20 @@ export const REPLAY_GAMES: Record<string, ReplayGame> = {
     coins: () => config.gamesReward.indusDailyPuzzleCoins,
     limit: () => config.gamesReward.indusDailyCoinLimit,
     reason: "game_score_reward_indus",
+  },
+  dock: {
+    day: arcadeDay,
+    check(day, inputs) {
+      const codes = decodeDock(inputs);
+      if (!codes) return null;
+      const l = dailyDocking(day, DOCK_MADE);
+      const r = dockResult(l, replayDock(l, codes));
+      return { won: r.won, score: r.score, stars: r.stars };
+    },
+    scoreType: "dock_daily",
+    coins: () => config.gamesReward.dockDailyDockingCoins,
+    limit: () => config.gamesReward.dockDailyCoinLimit,
+    reason: "game_score_reward_dock",
   },
 };
 
