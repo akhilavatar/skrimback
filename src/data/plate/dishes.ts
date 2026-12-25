@@ -7,7 +7,9 @@
 export type DishKind =
   | 'rice' | 'dal' | 'roti' | 'papad' | 'paneer' | 'gulab' | 'jalebi' | 'samosa'
   | 'laddoo' | 'puri' | 'salad' | 'raita' | 'idli' | 'dosa' | 'naan' | 'biryani'
-  | 'kebab' | 'momo' | 'dhokla' | 'rasgulla' | 'payasam' | 'fish' | 'chaat' | 'barfi';
+  | 'kebab' | 'momo' | 'dhokla' | 'rasgulla' | 'payasam' | 'fish' | 'chaat' | 'barfi'
+  // veg twins for the "veg only" switch: the same size and feel as the dish they replace
+  | 'kathal' | 'harakebab';
 
 export interface Dish {
   kind: DishKind;
@@ -66,16 +68,36 @@ export const DISHES: Record<DishKind, Dish> = {
   fish: d('fish', 'Fish fry', 14, 2.5, 0.7, { veg: false, grip: 0.3, c: ['#c2410c', '#fde68a'], shape: 'long' }),
   chaat: d('chaat', 'Aloo tikki chaat', 10, 3.5, 0.7, { slide: 0.2, c: ['#a16207', '#16a34a'], shape: 'mound' }),
   barfi: d('barfi', 'Kaju barfi', 6, 1.5, 0.3, { grip: 0.6, sweet: true, c: ['#f1f5f9', '#cbd5e1'], shape: 'cube' }),
+  kathal: d('kathal', 'Kathal fry', 14, 2.5, 0.7, { grip: 0.3, c: ['#ca8a04', '#fde68a'], shape: 'long' }),
+  harakebab: d('harakebab', 'Hara bhara kebab', 12, 2.5, 0.6, { roll: 0.45, c: ['#15803d', '#84cc16'], shape: 'long' }),
 };
+
+/** "Veg only": each non-veg dish becomes a veg dish of the same size and feel, so every plate plays the same. */
+export const VEG_TWIN: Partial<Record<DishKind, DishKind>> = { fish: 'kathal', kebab: 'harakebab' };
+export const vegOf = (k: DishKind): DishKind => VEG_TWIN[k] ?? k;
+/** The dish the rules count (a veg twin counts as the dish it stands in for, so goals and replays don't change). */
+export const ruleKind = (k: DishKind): DishKind => (k === 'kathal' ? 'fish' : k === 'harakebab' ? 'kebab' : k);
 
 export const dishOf = (k: DishKind): Dish => DISHES[k];
 
 export type PlateKind = 'steel' | 'paper' | 'leaf' | 'thali' | 'dessert';
-export interface PlateLook { kind: PlateKind; name: string; w: number; rim: number; c: string; grip: number }
+export interface PlateLook {
+  kind: PlateKind; name: string; w: number; rim: number; c: string; grip: number;
+  /** a paper plate bends: the tower tips sooner */
+  flex: number;
+  /** a thali's bowls hold runny food: raita, dal and syrup slide half as much */
+  bowls: boolean;
+  /** extra score for each sweet on it (the dessert plate) */
+  sweetBonus: number;
+  /** opens after this many plates finished in all */
+  opensAt: number;
+  /** what it's good and bad at, for the picker */
+  note: string;
+}
 export const PLATES: Record<PlateKind, PlateLook> = {
-  steel: { kind: 'steel', name: 'Steel plate', w: 28, rim: 1.2, c: '#cbd5e1', grip: 0.4 },
-  paper: { kind: 'paper', name: 'Paper plate', w: 24, rim: 0.8, c: '#fafaf9', grip: 0.35 },
-  leaf: { kind: 'leaf', name: 'Banana leaf', w: 34, rim: 0, c: '#16a34a', grip: 0.3 },
-  thali: { kind: 'thali', name: 'Thali', w: 32, rim: 1.6, c: '#d4d4d8', grip: 0.45 },
-  dessert: { kind: 'dessert', name: 'Dessert plate', w: 18, rim: 0.8, c: '#fde68a', grip: 0.4 },
+  steel: { kind: 'steel', name: 'Steel plate', w: 28, rim: 1.2, c: '#cbd5e1', grip: 0.4, flex: 0, bowls: false, sweetBonus: 0, opensAt: 0, note: 'Steady. Every plate can be won with it.' },
+  paper: { kind: 'paper', name: 'Paper plate', w: 24, rim: 0.8, c: '#fafaf9', grip: 0.35, flex: 0.9, bowls: false, sweetBonus: 0, opensAt: 40, note: 'Bends under a tall tower. +100 points for a win with it.' },
+  leaf: { kind: 'leaf', name: 'Banana leaf', w: 34, rim: 0, c: '#16a34a', grip: 0.3, flex: 0, bowls: false, sweetBonus: 0, opensAt: 120, note: 'Wide, but a little slippery.' },
+  thali: { kind: 'thali', name: 'Thali', w: 32, rim: 1.6, c: '#d4d4d8', grip: 0.45, flex: 0, bowls: true, sweetBonus: 0, opensAt: 250, note: 'Little bowls hold dal, raita and syrup.' },
+  dessert: { kind: 'dessert', name: 'Dessert plate', w: 18, rim: 0.8, c: '#fde68a', grip: 0.4, flex: 0, bowls: false, sweetBonus: 40, opensAt: 500, note: 'Tiny, but +40 points for every sweet on it.' },
 };
