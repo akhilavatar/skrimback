@@ -61,3 +61,22 @@ docker compose -f docker-compose.local.yml exec -T postgres psql -U skrimchat -d
 OpenStreetMap data is under the ODbL: the app shows "© OpenStreetMap
 contributors". Share-alike only applies if we hand out a changed copy of the
 map database itself, never to SkrimChat's code.
+
+## 3. Base map (round 4)
+
+The map under the route is a Protomaps PMTiles file of India, built from
+OpenStreetMap, served from our own storage. No map company is paid and the
+app never calls openstreetmap.org's tile servers.
+
+```
+# the pmtiles command line tool: https://github.com/protomaps/go-pmtiles/releases
+# cut India out of a recent Protomaps daily build (see https://maps.protomaps.com/builds/)
+pmtiles extract https://build.protomaps.com/<YYYYMMDD>.pmtiles india.pmtiles --bbox=68,6,97.5,37.5 --maxzoom=14
+```
+
+Upload `india.pmtiles` to S3 behind CloudFront (or any HTTPS host that
+answers range requests and sends CORS headers for the app's origin), then set
+`RAIL_MAP_PMTILES_URL`. For place names, also host the Protomaps fonts
+(github.com/protomaps/basemaps-assets, `fonts/`) and set `RAIL_MAP_GLYPHS_URL`
+to `https://<host>/fonts/{fontstack}/{range}.pbf`. Credits shown in the app:
+"© OpenStreetMap contributors" and "Protomaps".
