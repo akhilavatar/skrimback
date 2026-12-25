@@ -20,6 +20,7 @@
 //   GET  /rail/journeys/active       round 6: the caller's open journey, or null
 //   POST /rail/journeys/:id/points   round 6: a batch of the phone's places (own open journey only)
 //   POST /rail/journeys/:id/end      round 6: stop sharing
+//   GET  /rail/stations/:code/board?hours=2  round 8: trains due there soon, with live delays
 // /rail/status also gives the base map settings (round 4) and the consent version (round 6).
 // PRIVACY: places are never logged; audit entries carry counts only.
 //
@@ -31,12 +32,13 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { endJourneySchema, journeyParamSchema, liveQuerySchema, pointsBodySchema, railSearchQuerySchema, startJourneySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
+import { boardQuerySchema, endJourneySchema, journeyParamSchema, liveQuerySchema, pointsBodySchema, railSearchQuerySchema, startJourneySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
 import { activeJourney, addPoints, endJourney, startJourney } from "./services/rail/journeyService.js";
 import { pickRunDate } from "./data/rail/estimate.js";
 import { logAudit } from "./logger.js";
 import { liveView, trainBundle } from "./services/rail/liveService.js";
 import { dropRider, processFixes } from "./services/rail/crowdService.js";
+import { stationBoard } from "./services/rail/boardService.js";
 import { addDays, istDate, runsOn } from "./data/rail/time.js";
 import { getRoute, getStation, getTrain, listSources, railCounts, searchRail } from "./services/rail/railService.js";
 
@@ -272,5 +274,26 @@ railRouter.post("/rail/journeys/:id/end", requireJwtAuth, (req: Request, res: Re
     await dropRider(j.trainNumber, j.runDate, j.id);
     logAudit("rail_journey_ended", { journeyId: j.id, reason: b.data.reason, actorUserId: userId }, true);
     res.json({ success: true, journey: j });
+  })().catch(next);
+});
+
+// ----------------------------------------------------------------- round 8
+
+railRouter.get("/rail/stations/:code/board", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = stationParamSchema.safeParse(req.params);
+  const q = boardQuerySchema.safeParse(req.query);
+  if (!p.success || !q.success) {
+    sendValidationError(res, (!p.success ? p.error.issues[0]?.message : !q.success ? q.error.issues[0]?.message : undefined) ?? "Invalid request");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    const board = await stationBoard(p.data.code, q.data.hours);
+    if (!board) {
+      res.status(404).json({ success: false, error: "We don't have that station." });
+      return;
+    }
+    res.set("Cache-Control", "private, max-age=30").json({ success: true, ...board });
   })().catch(next);
 });

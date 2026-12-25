@@ -49,3 +49,6 @@ export const pointSchema = z.object({
 
 export const pointsBodySchema = z.object({ points: z.array(pointSchema).min(1).max(100) });
 export const endJourneySchema = z.object({ reason: z.enum(["user", "arrived"]).default("user") });
+
+// round 8
+export const boardQuerySchema = z.object({ hours: z.coerce.number().int().min(1).max(8).default(2) });
