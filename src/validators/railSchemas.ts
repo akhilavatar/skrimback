@@ -66,3 +66,12 @@ export const watchParamSchema = z.object({ id: z.string().uuid("Unknown follow")
 export const updateWatchSchema = z
   .object({ lateAlertMin: z.number().int().min(0).max(600).optional(), nearStops: z.number().int().min(0).max(10).optional() })
   .refine((b) => b.lateAlertMin !== undefined || b.nearStops !== undefined, { message: "Nothing to change" });
+
+// round 10
+export const createShareSchema = z.object({
+  trainNumber: trainNumberSchema,
+  runDate: runDateSchema.optional(),
+  fromCode: stationCodeSchema.optional(),
+  toCode: stationCodeSchema.optional(),
+});
+export const shareTokenParamSchema = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{20,64}$/, "Unknown link") });

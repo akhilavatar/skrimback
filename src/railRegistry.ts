@@ -25,6 +25,11 @@
 //   POST   /rail/watches             round 9: follow a train run (late and close-to-station alerts)
 //   PATCH  /rail/watches/:id         round 9: change the alerts
 //   DELETE /rail/watches/:id         round 9: stop following
+//   POST   /rail/shares              round 10: a "share my journey" link for a run (train-level only)
+//   GET    /rail/shares              round 10: the caller's open links
+//   DELETE /rail/shares/:token       round 10: turn a link off
+//   GET    /rail/share/:token        round 10: open a link: the run, the sharer's two stations and
+//                                    the train's live view. Never the sharer's own location or id.
 // /rail/status also gives the base map settings (round 4) and the consent version (round 6).
 // PRIVACY: places are never logged; audit entries carry counts only.
 //
@@ -36,6 +41,7 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
+import { createShareSchema, shareTokenParamSchema } from "./validators/railSchemas.js";
 import { addWatchSchema, boardQuerySchema, endJourneySchema, updateWatchSchema, watchParamSchema, journeyParamSchema, liveQuerySchema, pointsBodySchema, railSearchQuerySchema, startJourneySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
 import { activeJourney, addPoints, endJourney, startJourney } from "./services/rail/journeyService.js";
 import { pickRunDate } from "./data/rail/estimate.js";
@@ -44,6 +50,7 @@ import { liveView, trainBundle } from "./services/rail/liveService.js";
 import { dropRider, processFixes } from "./services/rail/crowdService.js";
 import { stationBoard } from "./services/rail/boardService.js";
 import { addWatch, deleteWatch, listWatches, updateWatch } from "./services/rail/watchService.js";
+import { createShare, listShares, openShare, revokeShare } from "./services/rail/shareService.js";
 import { addDays, istDate, runsOn } from "./data/rail/time.js";
 import { getRoute, getStation, getTrain, listSources, railCounts, searchRail } from "./services/rail/railService.js";
 
@@ -392,5 +399,96 @@ railRouter.delete("/rail/watches/:id", requireJwtAuth, (req: Request, res: Respo
     }
     logAudit("rail_watch_removed", { watchId: p.data.id, actorUserId: userId }, true);
     res.json({ success: true });
+  })().catch(next);
+});
+
+// ----------------------------------------------------------------- round 10
+
+railRouter.post("/rail/shares", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = createShareSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid share");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    const b = parsed.data;
+    const now = Date.now();
+    const bundle = await trainBundle(b.trainNumber, now);
+    if (!bundle) {
+      res.status(404).json({ success: false, error: "We don't have that train." });
+      return;
+    }
+    const codes = bundle.stops.map((s) => s.code);
+    for (const c of [b.fromCode, b.toCode]) {
+      if (c && !codes.includes(c)) {
+        sendValidationError(res, "Pick stations on this train's route.");
+        return;
+      }
+    }
+    if (b.fromCode && b.toCode && codes.lastIndexOf(b.toCode) <= codes.indexOf(b.fromCode)) {
+      sendValidationError(res, "The destination should come after the boarding station.");
+      return;
+    }
+    const runDate = b.runDate ?? pickRunDate(bundle.est, bundle.train.runDays, now);
+    const today = istDate(now);
+    if (!runDate || runDate < addDays(today, -3) || runDate > addDays(today, 7) || !runsOn(bundle.train.runDays, runDate)) {
+      sendValidationError(res, "This train doesn't run on that date.");
+      return;
+    }
+    const last = bundle.stops[bundle.stops.length - 1];
+    const r = await createShare(userId, { trainNumber: b.trainNumber, runDate, fromCode: b.fromCode ?? null, toCode: b.toCode ?? null, lastArrivalMin: last.arr ?? last.dep ?? 0 });
+    if (r.ok === false) {
+      res.status(409).json({ success: false, error: `You can have up to ${config.rail.maxShares} share links open. Turn one off first.` });
+      return;
+    }
+    if (!r.reused) logAudit("rail_share_created", { trainNumber: r.share.trainNumber, runDate: r.share.runDate, actorUserId: userId }, true);
+    res.status(r.reused ? 200 : 201).json({ success: true, share: r.share, path: `/rail/share/${r.share.token}` });
+  })().catch(next);
+});
+
+railRouter.get("/rail/shares", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    res.set("Cache-Control", "no-store").json({ success: true, shares: await listShares(userId) });
+  })().catch(next);
+});
+
+railRouter.delete("/rail/shares/:token", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = shareTokenParamSchema.safeParse(req.params);
+  if (!p.success) {
+    sendValidationError(res, "Invalid request");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    if (!(await revokeShare(userId, p.data.token))) {
+      res.status(404).json({ success: false, error: "We couldn't find that link." });
+      return;
+    }
+    logAudit("rail_share_revoked", { actorUserId: userId }, true);
+    res.json({ success: true });
+  })().catch(next);
+});
+
+railRouter.get("/rail/share/:token", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = shareTokenParamSchema.safeParse(req.params);
+  if (!p.success) {
+    res.status(404).json({ success: false, error: "This link doesn't work any more." });
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    const share = await openShare(p.data.token);
+    if (!share) {
+      res.status(404).json({ success: false, error: "This link doesn't work any more." });
+      return;
+    }
+    const live = await liveView(share.trainNumber, Date.now(), share.runDate);
+    res.set("Cache-Control", "private, max-age=20").json({ success: true, share, live: live && live !== "no_run" ? live : null });
   })().catch(next);
 });

@@ -770,6 +770,8 @@ export interface RailConfig {
   /** Round 9: most trains one account can follow at once; how often the alert job runs. Env RAIL_MAX_WATCHES (10), RAIL_ALERT_INTERVAL_MS (60 s). */
   maxWatches: number;
   alertIntervalMs: number;
+  /** Round 10: most live share links one account can have open at once. Env RAIL_MAX_SHARES (10). */
+  maxShares: number;
 }
 
 export interface JyotishConfig {
@@ -3206,6 +3208,7 @@ export const config: AppConfig = {
     lastKnownMin: parsePositiveInt(process.env.RAIL_LAST_KNOWN_MIN, 30),
     maxWatches: parsePositiveInt(process.env.RAIL_MAX_WATCHES, 10),
     alertIntervalMs: parsePositiveInt(process.env.RAIL_ALERT_INTERVAL_MS, 60 * 1000),
+    maxShares: parsePositiveInt(process.env.RAIL_MAX_SHARES, 10),
   },
 
   // Jyotish Mitra round 1 (see JyotishConfig).
