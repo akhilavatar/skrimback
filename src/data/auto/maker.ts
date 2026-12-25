@@ -49,7 +49,8 @@ function plan(r: Rand, city: number, has: (t: Thing) => boolean, corners: number
   let at = 0;
   for (let i = 0; i <= corners; i++) {
     const len = Math.round((70 + r() * 130) * stretch) + (i === 0 ? 60 : 0) + (i === corners ? 40 : 0);
-    segs.push(st(len)); straights.push([at, at + len]); at += len;
+    const g = city === 7 && i > 0 ? Math.round((r() < 0.5 ? -1 : 1) * (0.3 + r() * 0.3) * 100) / 100 : 0;
+    segs.push(st(len, g)); straights.push([at, at + len]); at += len;
     if (i < corners) { const cs = corner(r() < 0.5 ? 1 : -1, int(r, 12, 18)); segs.push(cs); at += cs.len; }
   }
   const total = at;
