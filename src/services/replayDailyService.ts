@@ -33,6 +33,9 @@ import { replay as replayAuto, result as autoResult } from "../data/auto/sim.js"
 import { PLACES_MADE as PARK_MADE } from "../data/park/made.js";
 import { dailySpot, decode as decodePark } from "../data/park/daily.js";
 import { replay as replayPark, result as parkResult } from "../data/park/sim.js";
+import { PLACES_MADE as CHAI_MADE } from "../data/chai/made.js";
+import { dailyRush, decode as decodeChai } from "../data/chai/daily.js";
+import { replay as replayChai, result as chaiResult } from "../data/chai/sim.js";
 
 export class ReplayDailyError extends Error { constructor(public status: number, message: string) { super(message); } }
 /** A run that started before 6 AM may still be sent for a few minutes after the new day begins. */
@@ -135,6 +138,20 @@ export const REPLAY_GAMES: Record<string, ReplayGame> = {
     coins: () => config.gamesReward.parkDailySpotCoins,
     limit: () => config.gamesReward.parkDailyCoinLimit,
     reason: "game_score_reward_park",
+  },
+  chai: {
+    day: arcadeDay,
+    check(day, inputs) {
+      const codes = decodeChai(inputs);
+      if (!codes) return null;
+      const l = dailyRush(day, CHAI_MADE);
+      const r = chaiResult(l, replayChai(l, codes));
+      return { won: r.won, score: r.score, stars: r.stars };
+    },
+    scoreType: "chai_daily",
+    coins: () => config.gamesReward.chaiDailyRushCoins,
+    limit: () => config.gamesReward.chaiDailyCoinLimit,
+    reason: "game_score_reward_chai",
   },
 };
 
