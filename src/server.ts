@@ -46,6 +46,7 @@ import { calendarRouter } from "./calendarRegistry.js";
 import { startCalendarReminderScheduler } from "./jobs/calendarReminderJob.js";
 import { startJyotishDailyPushScheduler } from "./jobs/jyotishDailyPushJob.js";
 import { startRailRetentionScheduler } from "./jobs/railRetentionJob.js";
+import { startRailAlertScheduler } from "./jobs/railAlertJob.js";
 import { startBlazeReminderScheduler } from "./jobs/blazeReminderJob.js";
 import { startStaleDevicesScheduler, touchDevice } from "./jobs/staleDevicesJob.js";
 import { coinsRouter } from "./coinsRegistry.js";
@@ -4599,6 +4600,7 @@ heartbeatInterval.unref();
 const calendarReminderScheduler = startCalendarReminderScheduler();
 const jyotishDailyPushScheduler = startJyotishDailyPushScheduler();
 const railRetentionScheduler = startRailRetentionScheduler();
+const railAlertScheduler = startRailAlertScheduler();
 const blazeReminderScheduler = startBlazeReminderScheduler();
 const staleDevicesScheduler = startStaleDevicesScheduler();
 
@@ -4643,6 +4645,7 @@ function shutdown(signal: string): void {
   calendarReminderScheduler.stop();
   jyotishDailyPushScheduler.stop();
   railRetentionScheduler.stop();
+  railAlertScheduler.stop();
   blazeReminderScheduler.stop();
   staleDevicesScheduler.stop();
   dataRetentionScheduler.stop();

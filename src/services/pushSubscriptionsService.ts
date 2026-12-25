@@ -190,6 +190,19 @@ function buildPushContent(notification: Notification, actorName: string | null):
       const score = typeof metadata.score === "number" ? ` (${metadata.score}/100)` : "";
       return { title: "Your day", body: `${label}${score}. Open Jyotish Mitra for your Panchang.` };
     }
+    case "rail_late": {
+      // Skrim Rail round 9: from riders on board, never from the timetable alone.
+      const n = typeof metadata.trainNumber === "string" ? metadata.trainNumber : "Your train";
+      const d = typeof metadata.delayMin === "number" ? metadata.delayMin : null;
+      return { title: "Skrim Rail", body: d !== null ? `Train ${n} is running about ${d} min late.` : `Train ${n} is running late.` };
+    }
+    case "rail_near": {
+      const n = typeof metadata.trainNumber === "string" ? metadata.trainNumber : "Your train";
+      const st = typeof metadata.stationName === "string" ? metadata.stationName : "your station";
+      const away = typeof metadata.stopsAway === "number" ? metadata.stopsAway : null;
+      const est = metadata.label === "timetable_estimate" ? " (by the timetable)" : "";
+      return { title: "Skrim Rail", body: away === 0 ? `Train ${n} is at ${st}${est}.` : `Train ${n} is ${away ?? "a few"} stop${away === 1 ? "" : "s"} from ${st}${est}.` };
+    }
     case "calendar_reminder": {
       const personName = typeof metadata.personName === "string" ? metadata.personName : "An event";
       return { title: "Reminder", body: `${personName} is coming up soon.` };
