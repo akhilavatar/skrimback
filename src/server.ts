@@ -83,6 +83,7 @@ import { pulseExtrasRouter } from "./pulseExtrasRegistry.js";
 import { gameLevelsRouter } from "./gameLevelsRegistry.js";
 import { betaalRouter } from "./betaalRegistry.js";
 import { dharmaChakraRouter } from "./dharmaChakraRegistry.js";
+import { sanjOutbreakRouter } from "./sanjOutbreakRegistry.js";
 import { creatorGamesRouter } from "./creatorGamesRegistry.js";
 import { mountCreatorGameFiles } from "./creatorGameFilesServe.js";
 import { createAdminSystemRouter } from "./adminSystemRegistry.js";
@@ -4257,6 +4258,7 @@ app.use(gameLevelsRouter);
 // Vikram aur Betaal: the daily riddle, checked on the server.
 app.use(betaalRouter);
 app.use(dharmaChakraRouter);
+app.use(sanjOutbreakRouter);
 // Creator round 4: creator-made games (upload; review comes in round 6).
 app.use(creatorGamesRouter);
 // Creator round 5: serves locally stored game files (Docker on your computer only).
