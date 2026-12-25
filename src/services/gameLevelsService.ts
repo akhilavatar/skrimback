@@ -53,6 +53,16 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   // Shaadi Plate Stack: 10 weddings of 1,000 plates; Local Train Rush: 10 lines of 1,000 stations.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`plate_w${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`train_l${i + 1}`, { maxLevel: 1_000 }])),
+  // The nine games: 10 parts of 1,000 levels each, one progress row per part.
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`bullet_l${i + 1}`, { maxLevel: 1_000 }])),
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`ride_r${i + 1}`, { maxLevel: 1_000 }])),
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`auto_c${i + 1}`, { maxLevel: 1_000 }])),
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`park_p${i + 1}`, { maxLevel: 1_000 }])),
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`chai_c${i + 1}`, { maxLevel: 1_000 }])),
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`indus_w${i + 1}`, { maxLevel: 1_000 }])),
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`dock_m${i + 1}`, { maxLevel: 1_000 }])),
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`rover_r${i + 1}`, { maxLevel: 1_000 }])),
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`city_r${i + 1}`, { maxLevel: 1_000 }])),
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
@@ -220,6 +230,31 @@ export function trainLineOf(level: number): { progressId: string; line: number; 
   const line = Math.min(10, Math.max(1, Math.ceil(level / TRAIN_SIZE)));
   return { progressId: `train_l${line}`, line, localLevel: level - (line - 1) * TRAIN_SIZE };
 }
+/**
+ * The nine games: each has 10 parts (lines, routes, cities, places, worlds,
+ * missions, regions) of 1,000 levels, and a part opens after level 100 of the
+ * one before. key is the score type's start (bullet_play), part the progress
+ * row's start (bullet_l1 … bullet_l10).
+ */
+export const NINE_GAMES = [
+  { key: "bullet", part: "bullet_l", name: "Bullet Train Sprint", word: "station" },
+  { key: "ride", part: "ride_r", name: "Ghat Road Rider", word: "ride" },
+  { key: "auto", part: "auto_c", name: "Auto Wala", word: "trip" },
+  { key: "park", part: "park_p", name: "Gaadi Park Karo", word: "parking spot" },
+  { key: "chai", part: "chai_c", name: "Chai Tapri Tycoon", word: "rush hour" },
+  { key: "indus", part: "indus_w", name: "Indus Seal Decoder", word: "puzzle" },
+  { key: "dock", part: "dock_m", name: "Gaganyaan Docking", word: "docking" },
+  { key: "rover", part: "rover_r", name: "Chandrayaan Rover Run", word: "drive" },
+  { key: "city", part: "city_r", name: "Bharat 2047 City Builder", word: "city puzzle" },
+] as const;
+export const NINE_SIZE = 1_000;
+export const NINE_UNLOCK_AFTER = 100;
+export function ninePartOf(key: string, level: number): { progressId: string; part: number; localLevel: number } | null {
+  const g = NINE_GAMES.find((x) => x.key === key);
+  if (!g) return null;
+  const part = Math.min(10, Math.max(1, Math.ceil(level / NINE_SIZE)));
+  return { progressId: `${g.part}${part}`, part, localLevel: level - (part - 1) * NINE_SIZE };
+}
 function partNumber(gameType: string, prefix: string): number {
   const m = new RegExp(`^${prefix}(\\d+)$`).exec(gameType);
   return m ? Number(m[1]) : 0;
@@ -321,7 +356,7 @@ export async function completeLevel(userId: string, gameType: string, level: num
     if (before.highestLevel < UNBOUND_UNLOCK_AFTER) throw new LevelError(409, `Close case ${UNBOUND_UNLOCK_AFTER} of the district before to open this one.`);
   }
   // Shaadi Plate Stack and Local Train Rush: wedding / line 2 and later open after level 100 of the one before.
-  for (const [prefix, after, word] of [["plate_w", PLATE_UNLOCK_AFTER, "plate"], ["train_l", TRAIN_UNLOCK_AFTER, "station"]] as const) {
+  for (const [prefix, after, word] of [["plate_w", PLATE_UNLOCK_AFTER, "plate"], ["train_l", TRAIN_UNLOCK_AFTER, "station"], ...NINE_GAMES.map((g) => [g.part, NINE_UNLOCK_AFTER, g.word] as const)] as const) {
     const n = partNumber(gameType, prefix);
     if (n > 1) {
       const before = await getProgress(userId, `${prefix}${n - 1}`);

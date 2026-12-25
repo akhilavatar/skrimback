@@ -1119,6 +1119,24 @@ export interface GamesRewardConfig {
   plateDailyPlateCoins: number;
   /** Local Train Rush: the most coins its solo stations pay one player in one India day. Env GAMES_TRAIN_DAILY_COIN_LIMIT, default 2,000. */
   trainDailyCoinLimit: number;
+  /** Bullet Train Sprint: the most coins its solo levels pay one player in one India day. Env GAMES_BULLET_DAILY_COIN_LIMIT, default 2,000. */
+  bulletDailyCoinLimit: number;
+  /** Ghat Road Rider: the most coins its solo levels pay one player in one India day. Env GAMES_RIDE_DAILY_COIN_LIMIT, default 2,000. */
+  rideDailyCoinLimit: number;
+  /** Auto Wala: the most coins its solo levels pay one player in one India day. Env GAMES_AUTO_DAILY_COIN_LIMIT, default 2,000. */
+  autoDailyCoinLimit: number;
+  /** Gaadi Park Karo: the most coins its solo levels pay one player in one India day. Env GAMES_PARK_DAILY_COIN_LIMIT, default 2,000. */
+  parkDailyCoinLimit: number;
+  /** Chai Tapri Tycoon: the most coins its solo levels pay one player in one India day. Env GAMES_CHAI_DAILY_COIN_LIMIT, default 2,000. */
+  chaiDailyCoinLimit: number;
+  /** Indus Seal Decoder: the most coins its solo levels pay one player in one India day. Env GAMES_INDUS_DAILY_COIN_LIMIT, default 2,000. */
+  indusDailyCoinLimit: number;
+  /** Gaganyaan Docking: the most coins its solo levels pay one player in one India day. Env GAMES_DOCK_DAILY_COIN_LIMIT, default 2,000. */
+  dockDailyCoinLimit: number;
+  /** Chandrayaan Rover Run: the most coins its solo levels pay one player in one India day. Env GAMES_ROVER_DAILY_COIN_LIMIT, default 2,000. */
+  roverDailyCoinLimit: number;
+  /** Bharat 2047 City Builder: the most coins its solo levels pay one player in one India day. Env GAMES_CITY_DAILY_COIN_LIMIT, default 2,000. */
+  cityDailyCoinLimit: number;
   /** Local Train Rush: coins for the first checked win of the daily rush (inside the daily limit). Env GAMES_TRAIN_DAILY_RUSH_COINS, default 120. */
   trainDailyRushCoins: number;
   /** coins for the first closed daily case of the day (round 19) */
@@ -3249,6 +3267,15 @@ export const config: AppConfig = {
     plateDailyCoinLimit: parsePositiveInt(process.env.GAMES_PLATE_DAILY_COIN_LIMIT, 2_000),
     plateDailyPlateCoins: parsePositiveInt(process.env.GAMES_PLATE_DAILY_PLATE_COINS, 120),
     trainDailyCoinLimit: parsePositiveInt(process.env.GAMES_TRAIN_DAILY_COIN_LIMIT, 2_000),
+    bulletDailyCoinLimit: parsePositiveInt(process.env.GAMES_BULLET_DAILY_COIN_LIMIT, 2_000),
+    rideDailyCoinLimit: parsePositiveInt(process.env.GAMES_RIDE_DAILY_COIN_LIMIT, 2_000),
+    autoDailyCoinLimit: parsePositiveInt(process.env.GAMES_AUTO_DAILY_COIN_LIMIT, 2_000),
+    parkDailyCoinLimit: parsePositiveInt(process.env.GAMES_PARK_DAILY_COIN_LIMIT, 2_000),
+    chaiDailyCoinLimit: parsePositiveInt(process.env.GAMES_CHAI_DAILY_COIN_LIMIT, 2_000),
+    indusDailyCoinLimit: parsePositiveInt(process.env.GAMES_INDUS_DAILY_COIN_LIMIT, 2_000),
+    dockDailyCoinLimit: parsePositiveInt(process.env.GAMES_DOCK_DAILY_COIN_LIMIT, 2_000),
+    roverDailyCoinLimit: parsePositiveInt(process.env.GAMES_ROVER_DAILY_COIN_LIMIT, 2_000),
+    cityDailyCoinLimit: parsePositiveInt(process.env.GAMES_CITY_DAILY_COIN_LIMIT, 2_000),
     trainDailyRushCoins: parsePositiveInt(process.env.GAMES_TRAIN_DAILY_RUSH_COINS, 120),
     unboundDailyCaseCoins: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_CASE_COINS, 150),
     unboundWeeklyCoins: parsePositiveInt(process.env.GAMES_UNBOUND_WEEKLY_COINS, 400),

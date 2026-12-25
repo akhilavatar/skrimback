@@ -35,7 +35,7 @@ import { getBalance, creditCoins } from "./coinsService.js";
 import type { CoinBalance } from "./coinsService.js";
 import { awardPulseScore } from "./userStatsService.js";
 import { SCORE_SANITY_CEILING } from "../validators/gamesSchemas.js";
-import { awaazWorldOf, betaalTreeOf, dharmaPartOf, gullyOf, mittiRegionOf, sanjRegionOf, unboundDistrictOf, plateWeddingOf, trainLineOf, scamWorldOf, teerArenaOf, vanaraKingdomOf, vanikRegionOf } from "./gameLevelsService.js";
+import { awaazWorldOf, betaalTreeOf, dharmaPartOf, gullyOf, mittiRegionOf, sanjRegionOf, unboundDistrictOf, plateWeddingOf, trainLineOf, ninePartOf, NINE_GAMES, scamWorldOf, teerArenaOf, vanaraKingdomOf, vanikRegionOf } from "./gameLevelsService.js";
 import type { GameType } from "../validators/gamesSchemas.js";
 
 // -----------------------------------------------------------------------------
@@ -232,7 +232,9 @@ export function isBetaalType(gameType: string): boolean {
 }
 /** Score types the server scores itself when a riddle is answered: the app can't start or submit them. */
 export function isServerScoredType(gameType: string): boolean {
-  return gameType === "betaal_daily" || gameType === "betaal_weekly" || gameType === "dharma_chakra" || gameType === "sanj_daily" || gameType === "unbound_daily" || gameType === "unbound_weekly" || gameType === "plate_daily" || gameType === "train_daily";
+  return gameType === "betaal_daily" || gameType === "betaal_weekly" || gameType === "dharma_chakra" || gameType === "sanj_daily" || gameType === "unbound_daily" || gameType === "unbound_weekly" || gameType === "plate_daily" || gameType === "train_daily"
+    // the nine games' daily levels are replayed and written by the server
+    || (nineKeyOf(gameType) !== null && gameType.endsWith("_daily"));
 }
 
 /** The Vanik score types (a scenario, the daily scenario, the weekly region challenge). */
@@ -262,6 +264,12 @@ export function isPlateType(gameType: string): boolean {
 /** The Local Train Rush score types (a station, the daily rush, the weekly group challenge). */
 export function isTrainType(gameType: string): boolean {
   return gameType === "train_play" || gameType === "train_daily" || gameType === "train_weekly";
+}
+
+/** The nine games: the game's key (bullet, ride, …) when gameType is one of its score types, else null. */
+export function nineKeyOf(gameType: string): string | null {
+  const m = /^([a-z]+)_(play|daily|weekly)$/.exec(gameType);
+  return m && NINE_GAMES.some((g) => g.key === m[1]) ? m[1] : null;
 }
 
 /** The India Unbound score types (a case, the daily case, the weekly city challenge). */
@@ -332,7 +340,8 @@ export async function submitScore(
     : gameType === "sanj_play" && levelInfo.level !== undefined ? sanjRegionOf(levelInfo.level)
     : gameType === "unbound_play" && levelInfo.level !== undefined ? unboundDistrictOf(levelInfo.level)
     : gameType === "plate_play" && levelInfo.level !== undefined ? plateWeddingOf(levelInfo.level)
-    : gameType === "train_play" && levelInfo.level !== undefined ? trainLineOf(levelInfo.level) : null;
+    : gameType === "train_play" && levelInfo.level !== undefined ? trainLineOf(levelInfo.level)
+    : nineKeyOf(gameType) && gameType.endsWith("_play") && levelInfo.level !== undefined ? ninePartOf(nineKeyOf(gameType)!, levelInfo.level) : null;
   const progressId = awaaz ? awaaz.progressId : LEVEL_PROGRESS_ID[gameType];
   const rewardLevel = awaaz ? awaaz.localLevel : levelInfo.level;
   if (levelInfo.level !== undefined && rewardLevel !== undefined && progressId) {
@@ -368,7 +377,8 @@ export async function submitScore(
     : isSanjType(gameType) ? { prefix: "game_score_reward_sanj%", limit: config.gamesReward.sanjDailyCoinLimit, name: "Sanjeevani" }
     : isUnboundType(gameType) ? { prefix: "game_score_reward_unbound%", limit: config.gamesReward.unboundDailyCoinLimit, name: "India Unbound" }
     : isPlateType(gameType) ? { prefix: "game_score_reward_plate%", limit: config.gamesReward.plateDailyCoinLimit, name: "Shaadi Plate Stack" }
-    : isTrainType(gameType) ? { prefix: "game_score_reward_train%", limit: config.gamesReward.trainDailyCoinLimit, name: "Local Train Rush" } : null;
+    : isTrainType(gameType) ? { prefix: "game_score_reward_train%", limit: config.gamesReward.trainDailyCoinLimit, name: "Local Train Rush" }
+    : nineKeyOf(gameType) ? { prefix: `game_score_reward_${nineKeyOf(gameType)}_%`, limit: (config.gamesReward as unknown as Record<string, number>)[`${nineKeyOf(gameType)}DailyCoinLimit`] ?? 2_000, name: NINE_GAMES.find((g) => g.key === nineKeyOf(gameType))!.name } : null;
   if (daily && coinsAwarded > 0) {
     const today = await pool.query<{ total: string | null }>(
       `SELECT COALESCE(SUM(amount), 0) AS total FROM coin_transactions
