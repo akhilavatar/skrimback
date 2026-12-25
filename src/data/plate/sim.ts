@@ -58,6 +58,12 @@ export interface PlateDef {
   kind: 'normal' | 'challenge' | 'boss' | 'finale';
   /** the wedding's thali bowls hold runny food (wedding 3) */
   bowls?: boolean;
+  /** a sadya leaf: nothing may hang over the edge of the leaf (wedding 6) */
+  edge?: boolean;
+  /** a sea breeze that sways the tower on the walk (wedding 8) */
+  wind?: number;
+  /** a cold, slippery floor: your tilt does less (wedding 9) */
+  slippery?: number;
 }
 
 /** One dish on the plate, from the bottom up. */
@@ -165,7 +171,9 @@ function land(p: PlateDef, st: PlateState, i: number, o: number) {
   off += dish.roll * st.lean * 12;
   const hang = Math.abs(off - baseO) - baseW / 2;
   const hold = dish.w * (0.2 + 0.25 * (below ? below.grip : plate.grip));
-  if (hang > hold) {
+  // on a sadya leaf, food put straight on the leaf may not reach past its edge
+  const overEdge = !!p.edge && !below && Math.abs(off) + dish.w / 2 > plate.w / 2;
+  if (hang > hold || overEdge) {
     st.dishes[i] = { s: 'spilt', o: off, f: st.f };
     st.spilled++;
     emit(st, { f: st.f, what: 'spill', dish: i, n: 1 });
@@ -226,7 +234,7 @@ export function step(p: PlateDef, st: PlateState, inputs: Input[] = []): PlateSt
     const tip = tipOf(p, h);
     const com = towerCom(st);
     const walking = st.phase === 'walk' ? 1 : 0.35;
-    const acc = tip * st.lean + (com / (h + 6)) * 2.5 - 2.6 * st.leanV - 3.2 * st.tilt * walking;
+    const acc = tip * st.lean + (com / (h + 6)) * 2.5 - 2.6 * st.leanV - 3.2 * st.tilt * walking * control(p) + windAt(p, st);
     st.leanV += acc * DT;
     st.lean += st.leanV * DT;
     // round food on top keeps rolling the way the tower leans (gulab jamun, laddoo)
@@ -375,5 +383,13 @@ export function balanceTilt(p: PlateDef, st: PlateState): number {
   const walking = st.phase === 'walk' ? 1 : 0.35;
   const tip = tipOf(p, h);
   const com = towerCom(st);
-  return ((tip + 4) * st.lean + 1.6 * st.leanV + (com / (h + 6)) * 2.5) / (3.2 * walking);
+  return ((tip + 4) * st.lean + 1.6 * st.leanV + (com / (h + 6)) * 2.5 + windAt(p, st)) / (3.2 * walking * control(p));
+}
+
+/** How much your tilt does: less on a slippery floor. */
+export const control = (p: PlateDef) => 1 - (p.slippery ?? 0) * 0.35;
+/** The sea breeze on the walk: it rises and falls (wedding 8). */
+export function windAt(p: PlateDef, st: PlateState): number {
+  if (!p.wind || st.phase !== 'walk' || !st.stack.length) return 0;
+  return p.wind * Math.sin(st.f * 0.035) * 1.5;
 }
