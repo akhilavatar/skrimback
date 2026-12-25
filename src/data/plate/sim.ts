@@ -388,8 +388,18 @@ export function balanceTilt(p: PlateDef, st: PlateState): number {
 
 /** How much your tilt does: less on a slippery floor. */
 export const control = (p: PlateDef) => 1 - (p.slippery ?? 0) * 0.35;
-/** The sea breeze on the walk: it rises and falls (wedding 8). */
+/**
+ * The sea breeze on the walk: it rises and falls (wedding 8). Made from plain
+ * sums, not Math.sin, because phones' browsers can round Math.sin differently
+ * and the server must replay the daily plate exactly.
+ */
 export function windAt(p: PlateDef, st: PlateState): number {
   if (!p.wind || st.phase !== 'walk' || !st.stack.length) return 0;
-  return p.wind * Math.sin(st.f * 0.035) * 1.5;
+  return p.wind * wave(st.f / 180) * 1.5;
+}
+/** A smooth wave between -1 and 1 that repeats every 1 (a stand-in for sine). */
+export function wave(x: number): number {
+  const u = x - Math.floor(x);
+  const tri = u < 0.25 ? 4 * u : u < 0.75 ? 2 - 4 * u : 4 * u - 4;
+  return tri * (1.5 - 0.5 * tri * tri);
 }

@@ -54,3 +54,15 @@ export function decode(s: string): Input[] | null {
   return out;
 }
 export { WEDDING_SIZE };
+
+/** This week's group challenge plate (from Monday 6 AM IST): a long challenge plate, the same for everyone. */
+export function weeklyPlate(week: string, made: number): PlateDef {
+  const h = hash(`plate-weekly:${week}`);
+  const w = 1 + (h % Math.max(1, made));
+  const local = 200 + (Math.floor(h / 11) % 70) * 10; // always a challenge plate (every 10th)
+  for (let off = 200; off < 240; off++) {
+    const p = { ...makePlate(w, local, off), id: 0 };
+    if (result(p, carefulInputs(p).state).won) return p;
+  }
+  return { ...makePlate(1, 20, 0), id: 0 };
+}
