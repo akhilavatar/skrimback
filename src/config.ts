@@ -713,6 +713,14 @@ export interface CreatorGamesConfig {
   playRateLimit: RateLimitRule;
 }
 
+// -----------------------------------------------------------------------------
+// Skrim Rail — the train tracker (src/railRegistry.ts and src/services/rail/).
+// Off by default: every /rail route answers 404 until RAIL_ENABLED=true.
+export interface RailConfig {
+  /** Round 1: the switch. Env RAIL_ENABLED, default false. */
+  enabled: boolean;
+}
+
 export interface JyotishConfig {
   chartRateLimit: RateLimitRule;
   placesRateLimit: RateLimitRule;
@@ -2636,6 +2644,7 @@ export interface AppConfig {
   calendarRateLimits: CalendarRateLimitConfig;
   jyotish: JyotishConfig;
   creatorGames: CreatorGamesConfig;
+  rail: RailConfig;
 
   /** Coin Wallet: GET /skrimchat-coins/balance, GET /skrimchat-coins/transactions route rate limits (see CoinsRateLimitConfig doc comment). */
   coinsRateLimits: CoinsRateLimitConfig;
@@ -3124,6 +3133,11 @@ export const config: AppConfig = {
     writeRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_WRITE", 30, 60 * 1000),
     uploadRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_UPLOAD", 10, 60 * 60 * 1000),
     playRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_PLAY", 120, 60 * 1000),
+  },
+
+  // Skrim Rail (see RailConfig).
+  rail: {
+    enabled: boolFromEnv(process.env.RAIL_ENABLED, false),
   },
 
   // Jyotish Mitra round 1 (see JyotishConfig).
