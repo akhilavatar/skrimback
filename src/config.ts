@@ -749,6 +749,12 @@ export interface VyaporaSpinConfig {
 export interface RailConfig {
   /** Round 1: the switch. Env RAIL_ENABLED, default true (empty also counts as true). */
   enabled: boolean;
+  /**
+   * Local testing: load the made-up demo train DEMO1 at server start
+   * (src/services/rail/demoData.ts). Env RAIL_DEMO_DATA, default false;
+   * always false when NODE_ENV=production.
+   */
+  demoData: boolean;
   /** Round 3: search, trains, stations, status. */
   readRateLimit: RateLimitRule;
   /**
@@ -3263,6 +3269,7 @@ export const config: AppConfig = {
   // Skrim Rail (see RailConfig).
   rail: {
     enabled: boolFromEnv(process.env.RAIL_ENABLED?.trim() || undefined, true),
+    demoData: nodeEnv !== "production" && boolFromEnv(process.env.RAIL_DEMO_DATA, false),
     readRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_RAIL_READ", 120, 60 * 1000),
     mapPmtilesUrl: httpsUrlOrNull(process.env.RAIL_MAP_PMTILES_URL),
     mapGlyphsUrl: httpsUrlOrNull(process.env.RAIL_MAP_GLYPHS_URL),

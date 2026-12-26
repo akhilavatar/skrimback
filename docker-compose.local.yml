@@ -38,6 +38,10 @@ x-backend-env: &backend-env
   # Skrim Rail (train tracker): on by default. To hide it, start with
   #   RAIL_ENABLED=false docker compose ...   (this also hides it in the app below)
   RAIL_ENABLED: ${RAIL_ENABLED:-true}
+  # Skrim Rail demo train DEMO1 "Skrim Demo Express" (made up, six DEMO stations),
+  # loaded at start so you can try Skrim Rail without importing a timetable.
+  # Search "DEMO1" or "demo". Start with RAIL_DEMO_DATA=false to leave it out.
+  RAIL_DEMO_DATA: ${RAIL_DEMO_DATA:-true}
   # Required settings. Dummy values by default (payments don't work). To try
   # payments with Razorpay TEST MODE (no real money), start with
   #   RAZORPAY_TEST_KEY_ID=rzp_test_... RAZORPAY_TEST_KEY_SECRET=... docker compose ...

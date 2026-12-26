@@ -47,6 +47,7 @@ import { startCalendarReminderScheduler } from "./jobs/calendarReminderJob.js";
 import { startJyotishDailyPushScheduler } from "./jobs/jyotishDailyPushJob.js";
 import { startRailRetentionScheduler } from "./jobs/railRetentionJob.js";
 import { startRailAlertScheduler } from "./jobs/railAlertJob.js";
+import { seedRailDemo } from "./services/rail/demoData.js";
 import { startBlazeReminderScheduler } from "./jobs/blazeReminderJob.js";
 import { startStaleDevicesScheduler, touchDevice } from "./jobs/staleDevicesJob.js";
 import { coinsRouter } from "./coinsRegistry.js";
@@ -4603,6 +4604,12 @@ const calendarReminderScheduler = startCalendarReminderScheduler();
 const jyotishDailyPushScheduler = startJyotishDailyPushScheduler();
 const railRetentionScheduler = startRailRetentionScheduler();
 const railAlertScheduler = startRailAlertScheduler();
+// Skrim Rail demo train (local testing only, RAIL_DEMO_DATA=true outside production).
+if (config.rail.demoData) {
+  seedRailDemo(pool)
+    .then((c) => logInfo("Skrim Rail demo train loaded", c))
+    .catch((err: unknown) => logError("Skrim Rail demo train failed to load", { message: err instanceof Error ? err.message : String(err) }));
+}
 const blazeReminderScheduler = startBlazeReminderScheduler();
 const staleDevicesScheduler = startStaleDevicesScheduler();
 
