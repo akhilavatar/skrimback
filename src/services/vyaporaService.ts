@@ -40,6 +40,8 @@ export const MAX_PHOTOS = 8;
 export const LIMITS = { listingsPerDay: 30, enquiriesPerDay: 40, requirementsPerDay: 10, quotesPerDay: 60, groupBuysPerDay: 5 };
 
 export interface VyPhoto { id: string; url: string; status: "pending" | "approved" | "rejected"; reason?: string }
+/** 3D round V1: a 360° spin — frames of the item turning, each checked like a photo. */
+export interface VySpin { status: "pending" | "approved" | "rejected"; frames: VyPhoto[] }
 
 export class VyaporaError extends Error {
   constructor(public status: number, message: string, public code?: string) {
@@ -223,6 +225,8 @@ interface ListingRow {
   id: string; seller_id: string; kind: string; category: string; listing_type: ListingType; subcategory: string | null; attributes: Record<string, string | number>; title: string; description: string; photos: VyPhoto[]; unit: string;
   retail_price_paise: string | null; bulk_price_paise: string | null; bulk_min_qty: string | null; min_order_qty: string; available_qty: string | null;
   state: string; district: string; village: string; pincode: string; status: string; views: number; created_at: string; updated_at: string;
+  /** 3D round V1. */
+  spin?: VySpin | null;
 }
 
 function isOwnMedia(url: string, userId: string): boolean {
@@ -323,8 +327,9 @@ export async function setListingStatus(userId: string, id: string, status: "acti
 
 export async function deleteListing(userId: string, id: string) {
   const row = await ownListing(userId, id);
-  await pool.query(`UPDATE vyapora_listings SET status='removed', photos='[]'::jsonb, updated_at=now() WHERE id=$1`, [id]);
+  await pool.query(`UPDATE vyapora_listings SET status='removed', photos='[]'::jsonb, spin=NULL, updated_at=now() WHERE id=$1`, [id]);
   for (const p of row.photos) await deleteS3ObjectForMediaUrl(p.url).catch(() => {});
+  for (const f of row.spin?.frames ?? []) await deleteS3ObjectForMediaUrl(f.url).catch(() => {});
   audit("listing_deleted", userId, { listingId: id });
 }
 
@@ -341,6 +346,8 @@ function listingView(l: ListingRow, viewerId: string, shop?: ShopCard, saved?: b
     title: l.title,
     description: l.description,
     photos: own ? l.photos : l.photos.filter((p) => p.status === "approved").map((p) => ({ id: p.id, url: p.url, status: p.status })),
+    // 3D round V1: the seller sees their spin's check status; buyers only see a fully approved spin.
+    spin: spinView(l.spin ?? null, own),
     unit: l.unit,
     retailPricePaise: num(l.retail_price_paise),
     bulkPricePaise: num(l.bulk_price_paise),
@@ -480,6 +487,74 @@ export async function retryPendingPhotos(userId: string) {
     const photos = await moderatePhotos(userId, l.photos.filter((p) => p.status !== "rejected").map((p) => p.url), l.photos);
     await pool.query(`UPDATE vyapora_listings SET photos = $2::jsonb WHERE id = $1`, [l.id, JSON.stringify(photos)]);
   }
+  // 3D round V1: spins still waiting on the check.
+  if (config.vyaporaSpin.enabled) {
+    const s = await pool.query<ListingRow>(`SELECT * FROM vyapora_listings WHERE seller_id = $1 AND status <> 'removed' AND spin->>'status' = 'pending'`, [userId]);
+    for (const l of s.rows) {
+      const spin = await checkSpinFrames(userId, (l.spin?.frames ?? []).map((f) => f.url), l.spin?.frames ?? []);
+      await pool.query(`UPDATE vyapora_listings SET spin = $2::jsonb WHERE id = $1`, [l.id, JSON.stringify(spin)]);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- 360° spin (3D round V1)
+
+/** The spin's overall state: approved only when every frame passed; rejected if any frame failed. */
+export function spinStatus(frames: VyPhoto[]): VySpin["status"] {
+  if (frames.some((f) => f.status === "rejected")) return "rejected";
+  if (frames.length > 0 && frames.every((f) => f.status === "approved")) return "approved";
+  return "pending";
+}
+
+function spinView(spin: VySpin | null, own: boolean) {
+  if (!spin) return null;
+  if (own) return { status: spin.status, frames: spin.frames.map((f) => ({ id: f.id, url: f.url, status: f.status, ...(f.reason ? { reason: f.reason } : {}) })) };
+  if (spin.status !== "approved") return null;
+  return { status: "approved" as const, frames: spin.frames.map((f) => ({ id: f.id, url: f.url, status: f.status })) };
+}
+
+/** Checks each frame like a listing photo. If any frame is refused, the whole spin is dropped (frames deleted). */
+async function checkSpinFrames(userId: string, urls: string[], existing: VyPhoto[]): Promise<VySpin> {
+  const frames: VyPhoto[] = [];
+  for (const url of urls.slice(0, config.vyaporaSpin.maxFrames)) {
+    const prev = existing.find((p) => p.url === url);
+    if (prev && prev.status !== "pending") { frames.push(prev); continue; }
+    if (!isOwnMedia(url, userId)) fail(400, "Upload the spin from the app.");
+    const res = await moderateImage(url);
+    const f: VyPhoto = { id: prev?.id || globalThis.crypto.randomUUID(), url, status: res.status };
+    if (res.status !== "approved") f.reason = (res as { reason: string }).reason;
+    frames.push(f);
+    if (res.status === "rejected") break;
+  }
+  const status = spinStatus(frames);
+  if (status === "rejected") {
+    for (const u of urls) await deleteS3ObjectForMediaUrl(u).catch(() => {});
+    return { status, frames: frames.filter((f) => f.status === "rejected").map((f) => ({ ...f, url: "" })) };
+  }
+  return { status, frames };
+}
+
+/** PUT /vyapora/listings/:id/spin — adds or replaces the listing's spin. */
+export async function setListingSpin(userId: string, id: string, frameUrls: string[]) {
+  if (!config.vyaporaSpin.enabled) fail(404, "360° spin isn't available yet.", "SPIN_OFF");
+  const row = await ownListing(userId, id);
+  const urls = Array.from(new Set(frameUrls));
+  const { minFrames, maxFrames } = config.vyaporaSpin;
+  if (urls.length < minFrames || urls.length > maxFrames) fail(400, `A spin needs ${minFrames} to ${maxFrames} frames.`);
+  const spin = await checkSpinFrames(userId, urls, row.spin?.frames ?? []);
+  for (const old of row.spin?.frames ?? []) if (old.url && !urls.includes(old.url)) await deleteS3ObjectForMediaUrl(old.url).catch(() => {});
+  await pool.query(`UPDATE vyapora_listings SET spin = $3::jsonb, updated_at = now() WHERE id = $1 AND seller_id = $2`, [id, userId, JSON.stringify(spin)]);
+  audit("listing_spin_set", userId, { listingId: id, frames: urls.length, status: spin.status });
+  return getListing(userId, id);
+}
+
+/** DELETE /vyapora/listings/:id/spin */
+export async function removeListingSpin(userId: string, id: string) {
+  const row = await ownListing(userId, id);
+  await pool.query(`UPDATE vyapora_listings SET spin = NULL, updated_at = now() WHERE id = $1 AND seller_id = $2`, [id, userId]);
+  for (const f of row.spin?.frames ?? []) if (f.url) await deleteS3ObjectForMediaUrl(f.url).catch(() => {});
+  audit("listing_spin_removed", userId, { listingId: id });
+  return getListing(userId, id);
 }
 
 // ---------------------------------------------------------------- enquiries (leads)
