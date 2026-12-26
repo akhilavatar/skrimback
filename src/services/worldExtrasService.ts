@@ -42,6 +42,8 @@ export interface WorldSummary {
   createdAt: string;
   myRole: WorldRole | null;
   pending: boolean;
+  /** 3D round W3: the 3D lobby's look, or null for the default plaza. */
+  lobbyTheme: string | null;
 }
 
 /**
@@ -85,6 +87,7 @@ export async function getWorldSummary(worldId: string, userId: string): Promise<
     createdAt: world.createdAt,
     myRole: member?.role ?? null,
     pending: (pending.rowCount ?? 0) > 0,
+    lobbyTheme: world.lobbyTheme,
   };
 }
 

@@ -714,6 +714,7 @@ worldsRouter.post(
       const result = await updateBranding(worldId, requesterId, {
         atmosphereId: bodyParsed.data.atmosphere,
         coverUrl: bodyParsed.data.cover,
+        lobbyTheme: bodyParsed.data.lobbyTheme,
       });
       switch (result.outcome) {
         case "not_found":

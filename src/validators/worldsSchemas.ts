@@ -66,13 +66,18 @@ export const requesterIdBodySchema = z.object({
 });
 
 /** At least one of atmosphere/cover must be present — matches main-app's updateWorldAtmosphere call shape (`{ atmosphere: atmosphereId }`); `cover` is this task's own addition (worlds schema also has cover_url) using the same field-naming convention CommunityCreateFlow.tsx's formData.cover already uses. */
+/** 3D round W3: looks for a World's 3D lobby. */
+export const WORLD_LOBBY_THEMES = ["plaza", "garden", "night"] as const;
+
 export const updateBrandingSchema = z
   .object({
     atmosphere: z.string().max(64).optional(),
     cover: z.string().max(2048).optional(),
+    /** 3D round W3: the 3D lobby's look. */
+    lobbyTheme: z.enum(WORLD_LOBBY_THEMES).optional(),
   })
-  .refine((val) => val.atmosphere !== undefined || val.cover !== undefined, {
-    message: "At least one of atmosphere or cover is required",
+  .refine((val) => val.atmosphere !== undefined || val.cover !== undefined || val.lobbyTheme !== undefined, {
+    message: "At least one of atmosphere, cover or lobbyTheme is required",
   });
 
 export const changeRoleSchema = z.object({
