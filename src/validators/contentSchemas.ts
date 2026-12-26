@@ -260,6 +260,13 @@ export const sparkVisibilitySchema = z.enum(["everyone", "followers", "close_fri
  * string is capped, and the whole thing is capped at 8 KB.
  */
 const percent = z.number().min(0).max(100);
+
+/** 3D round S1: ids of the built-in 3D stickers (the app draws them; keep in step with skrimfront lib/three/stickers.ts). */
+export const SPARK_3D_STICKERS = [
+  "diya", "kite", "chai", "marigold", "rangoli", "cricket", "auto", "firework", "heart", "crown", "coin", "popper",
+] as const;
+/** 3D round S1/S2/S3: frame styles (Sparks and Pulse posts share the list). */
+export const SPARK_3D_FRAMES = ["neon", "gold", "festival", "polaroid"] as const;
 export const sparkDecorationsSchema = z
   .object({
     textOverlay: z.object({ text: z.string().trim().min(1).max(200), x: percent, y: percent, color: z.enum(["white", "black", "purple"]) }).strict().optional(),
@@ -291,6 +298,23 @@ export const sparkDecorationsSchema = z
       })
       .strict()
       .optional(),
+    /** 3D round S1: up to 3 of SkrimChat's own 3D stickers (drawn in code on the phone, nothing uploaded). */
+    sticker3d: z
+      .array(
+        z
+          .object({
+            id: z.enum(SPARK_3D_STICKERS),
+            x: percent,
+            y: percent,
+            size: z.number().min(0.5).max(2),
+            spin: z.boolean().optional(),
+          })
+          .strict(),
+      )
+      .max(3)
+      .optional(),
+    /** 3D round S1/S2: a frame with depth around the Spark. */
+    frame3d: z.enum(SPARK_3D_FRAMES).optional(),
   })
   .strict()
   .refine((d) => JSON.stringify(d).length <= 8000, "decorations are too large");
