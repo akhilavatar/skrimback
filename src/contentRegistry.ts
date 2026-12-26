@@ -587,7 +587,7 @@ contentRouter.patch("/posts/:id", requireJwtAuth, (req: Request, res: Response, 
     const result = await updatePulsePostCaption(paramsParsed.data.id, requesterId, bodyParsed.data.caption, {
       title: bodyParsed.data.title,
       cover: bodyParsed.data.cover,
-    });
+    }, bodyParsed.data.frame3d);
     switch (result.outcome) {
       case "not_found":
         contentRequestsTotal.inc({ contentType: "pulse_post", action: "update", outcome: "not_found" });
