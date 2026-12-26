@@ -60,6 +60,8 @@ export interface WorldRow {
   adminRules: string[];
   channelMode: "open" | "announcement";
   createdAt: string;
+  /** 3D round W3: the 3D lobby's look, or null for the default plaza. */
+  lobbyTheme: string | null;
 }
 
 export interface WorldMemberRow {
@@ -91,6 +93,7 @@ interface WorldDbRow {
   admin_rules: string[];
   channel_mode: "open" | "announcement";
   created_at: string;
+  lobby_theme?: string | null;
 }
 
 function mapWorld(row: WorldDbRow): WorldRow {
@@ -109,6 +112,7 @@ function mapWorld(row: WorldDbRow): WorldRow {
     adminRules: row.admin_rules ?? [],
     channelMode: row.channel_mode,
     createdAt: row.created_at,
+    lobbyTheme: row.lobby_theme ?? null,
   };
 }
 
@@ -141,7 +145,7 @@ function mapMember(row: WorldMemberDbRow): WorldMemberRow {
 export async function getWorld(worldId: string): Promise<WorldRow | undefined> {
   const result = await pool.query<WorldDbRow>(
     `SELECT world_id, name, description, category, atmosphere_id, cover_url, is_private, is_paid,
-            price_paise, owner_user_id, member_rules, admin_rules, channel_mode, created_at
+            price_paise, owner_user_id, member_rules, admin_rules, channel_mode, created_at, lobby_theme
      FROM worlds WHERE world_id = $1`,
     [worldId],
   );
@@ -203,6 +207,8 @@ export interface CommunityListItem {
   owner: WorldOwnerPublic;
   createdAt: string;
   voiceLive: boolean;
+  /** 3D round W3: the 3D lobby's look, or null for the default plaza. */
+  lobbyTheme: string | null;
 }
 
 interface CommunityListDbRow extends WorldDbRow {
@@ -286,6 +292,7 @@ export async function listCommunities(callerUserId: string): Promise<CommunityLi
     createdAt: row.created_at,
     // Improvements round 9 (WLD-I10): lets search show "Voice live" Worlds.
     voiceLive: !!row.voice_live,
+    lobbyTheme: row.lobby_theme ?? null,
   }));
 }
 
@@ -836,6 +843,8 @@ export async function listPendingRequests(worldId: string, requesterId: string):
 export interface UpdateBrandingInput {
   atmosphereId?: string;
   coverUrl?: string;
+  /** 3D round W3. */
+  lobbyTheme?: string;
 }
 
 export type UpdateBrandingOutcome = { outcome: "updated"; world: WorldRow } | { outcome: "not_found" } | { outcome: "forbidden" };
@@ -849,10 +858,11 @@ export async function updateBranding(worldId: string, requesterId: string, input
   const result = await pool.query<WorldDbRow>(
     `UPDATE worlds
      SET atmosphere_id = COALESCE($2, atmosphere_id),
-         cover_url = COALESCE($3, cover_url)
+         cover_url = COALESCE($3, cover_url),
+         lobby_theme = COALESCE($4, lobby_theme)
      WHERE world_id = $1
      RETURNING *`,
-    [worldId, input.atmosphereId ?? null, input.coverUrl ?? null],
+    [worldId, input.atmosphereId ?? null, input.coverUrl ?? null, input.lobbyTheme ?? null],
   );
   return { outcome: "updated", world: mapWorld(result.rows[0]) };
 }
