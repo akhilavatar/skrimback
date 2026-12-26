@@ -196,6 +196,19 @@ export const UI_STRINGS: Array<[string, string]> = [
   ["ui.3d.stars_title", "This Nakshatra's star in the sky"],
   ["ui.3d.stars_hint", "The 27 main stars on the Sun and Moon's path; this Nakshatra's is lit. Some books name other stars."],
   ["ui.3d.stars_label", "The 27 Nakshatra stars"],
+  // 2.5D round 1: flat views with depth in place of most 3D views.
+  ["ui.25d.view_wheel", "Wheel"],
+  ["ui.25d.wheel_hint", "Drag round the wheel to turn it. Tap a planet or a sign to learn more. ℞ = retrograde"],
+  ["ui.25d.varga_title", "Divisional charts"],
+  ["ui.25d.varga_hint", "Swipe the cards or tap a button to bring that chart to the front."],
+  ["ui.25d.sky_hint", "The circle is the sky over the birth place: overhead in the middle, the horizon at the edge. Faded planets were below the horizon. The Lagna rises in the east."],
+  ["ui.25d.sky_3d", "3D dome"],
+  ["ui.25d.stars_hint", "This Nakshatra's main star is lit among the 27 Nakshatra stars. Drag to turn. Some books name other stars."],
+  ["ui.25d.stars_3d", "3D globe"],
+  ["ui.25d.flat", "Flat view"],
+  ["ui.25d.dasha_hint", "Swipe along the road. Each stretch is a Mahadasha; the small stones are its Antardashas. The marker shows today."],
+  ["ui.25d.tarot_hint", "Tap a card to turn it over."],
+  ["ui.25d.reversed", "Reversed"],
 ];
 
 registerCatalogEntries(
