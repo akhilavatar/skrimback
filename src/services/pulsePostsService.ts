@@ -101,6 +101,8 @@ export interface PulsePostView {
   mediaAlt: string | null;
   /** PUL-P-I05: the link card the author kept on the post, or null. */
   linkPreview: PulseLinkPreview | null;
+  /** 3D round S3: frame with depth around a photo post, or null. */
+  frame3d: string | null;
 }
 
 export interface PulseLinkPreview {
@@ -142,6 +144,7 @@ interface PulsePostDbRow {
   tagged_user_ids?: string[] | null;
   edited_at?: string | Date | null;
   media_alt?: string | null;
+  frame3d?: string | null;
   link_preview?: PulseLinkPreview | null;
 }
 
@@ -179,6 +182,7 @@ function mapRow(
     view.taggedUserIds = [];
     view.mediaAlt = null;
     view.linkPreview = null;
+    view.frame3d = null;
   }
   return view;
 }
@@ -216,6 +220,7 @@ function mapRowRaw(
     editedAt: row.edited_at ? new Date(row.edited_at).toISOString() : null,
     mediaAlt: row.media_alt ?? null,
     linkPreview: row.link_preview ?? null,
+    frame3d: row.frame3d ?? null,
   };
 }
 
@@ -267,6 +272,8 @@ export interface CreatePulsePostInput {
   mediaAlt?: string;
   /** PUL-P-I05: link card shown under the post. */
   linkPreview?: PulseLinkPreview;
+  /** 3D round S3: frame around a photo post (kept only for image posts). */
+  frame3d?: string;
 }
 
 export async function createPulsePost(authorUserId: string, input: CreatePulsePostInput): Promise<PulsePostView> {
@@ -276,8 +283,8 @@ export async function createPulsePost(authorUserId: string, input: CreatePulsePo
   const tagged = await sanitizeTaggedUsers(authorUserId, input.taggedUserIds ?? []);
   const result = await pool.query<PulsePostDbRow>(
     `INSERT INTO pulse_posts (author_user_id, caption, media_url, media_kind, audio_context, mood, bg_color, music, mute_original, kind, title, cover,
-                              created_at, unlock_at, poll, tagged_user_ids, media_alt, link_preview)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE($13::timestamptz, now()), $14, $15::jsonb, $16, $17, $18::jsonb)
+                              created_at, unlock_at, poll, tagged_user_ids, media_alt, link_preview, frame3d)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE($13::timestamptz, now()), $14, $15::jsonb, $16, $17, $18::jsonb, $19)
      RETURNING *`,
     [
       authorUserId,
@@ -298,6 +305,7 @@ export async function createPulsePost(authorUserId: string, input: CreatePulsePo
       tagged,
       input.mediaUrl && input.mediaAlt?.trim() ? input.mediaAlt.trim().slice(0, 500) : null,
       input.linkPreview ? JSON.stringify(input.linkPreview) : null,
+      input.mediaUrl && input.mediaKind === "image" && input.kind !== "article" ? (input.frame3d ?? null) : null,
     ],
   );
   const row = result.rows[0];
@@ -669,6 +677,8 @@ export async function updatePulsePostCaption(
   requesterId: string,
   caption: string,
   article: { title?: string; cover?: ArticleCover | null } = {},
+  /** 3D round S3: a new frame, null to remove it, undefined to leave it. */
+  frame3d?: string | null,
 ): Promise<UpdatePulsePostOutcome> {
   const result = await pool.query<PulsePostDbRow>(`SELECT * FROM pulse_posts WHERE id = $1`, [id]);
   const row = result.rows[0];
@@ -690,6 +700,10 @@ export async function updatePulsePostCaption(
       `UPDATE pulse_posts SET caption = $2, edited_at = CASE WHEN caption IS DISTINCT FROM $2 THEN now() ELSE edited_at END WHERE id = $1`,
       [id, caption],
     );
+  }
+  // 3D round S3: only photo posts keep a frame.
+  if (frame3d !== undefined && !isArticle && row.media_url && row.media_kind === "image") {
+    await pool.query(`UPDATE pulse_posts SET frame3d = $2 WHERE id = $1`, [id, frame3d]);
   }
   const fresh = await getPulsePost(id, requesterId);
   if (fresh.outcome !== "found") return { outcome: "not_found" };

@@ -185,6 +185,13 @@ export const pulseLinkPreviewSchema = z
 /** Max length of an article's body (normal posts stay at 4000). */
 export const ARTICLE_MAX_CHARS = 20000;
 
+/** 3D round S1: ids of the built-in 3D stickers (the app draws them; keep in step with skrimfront lib/three/stickerList.ts). */
+export const SPARK_3D_STICKERS = [
+  "diya", "kite", "chai", "marigold", "rangoli", "cricket", "auto", "firework", "heart", "crown", "coin", "popper",
+] as const;
+/** 3D round S1/S2/S3: frame styles (Sparks and Pulse posts share the list). */
+export const SPARK_3D_FRAMES = ["neon", "gold", "festival", "polaroid"] as const;
+
 export const createPulsePostSchema = z
   .object({
     caption: z.string().max(ARTICLE_MAX_CHARS).optional(),
@@ -216,6 +223,8 @@ export const createPulsePostSchema = z
     mediaAlt: z.string().max(500).optional(),
     /** PUL-P-I05: the link card the author kept (they can remove it before posting). */
     linkPreview: pulseLinkPreviewSchema.optional(),
+    /** 3D round S3: a frame with depth around a photo post (ignored for other posts). */
+    frame3d: z.enum(SPARK_3D_FRAMES).optional(),
   })
   .refine((v) => !v.scheduledFor || (Date.parse(v.scheduledFor) > Date.now() + 30_000 && Date.parse(v.scheduledFor) < Date.now() + 366 * 86_400_000), {
     message: "scheduledFor must be in the future (at most a year ahead).",
@@ -240,6 +249,8 @@ export const updatePulsePostSchema = z.object({
   caption: z.string().max(ARTICLE_MAX_CHARS),
   title: z.string().trim().min(1).max(200).optional(),
   cover: articleCoverSchema.nullable().optional(),
+  /** 3D round S3: change or remove (null) a photo post's frame. Left out = unchanged. */
+  frame3d: z.enum(SPARK_3D_FRAMES).nullable().optional(),
 });
 
 // -----------------------------------------------------------------------------
@@ -261,12 +272,6 @@ export const sparkVisibilitySchema = z.enum(["everyone", "followers", "close_fri
  */
 const percent = z.number().min(0).max(100);
 
-/** 3D round S1: ids of the built-in 3D stickers (the app draws them; keep in step with skrimfront lib/three/stickers.ts). */
-export const SPARK_3D_STICKERS = [
-  "diya", "kite", "chai", "marigold", "rangoli", "cricket", "auto", "firework", "heart", "crown", "coin", "popper",
-] as const;
-/** 3D round S1/S2/S3: frame styles (Sparks and Pulse posts share the list). */
-export const SPARK_3D_FRAMES = ["neon", "gold", "festival", "polaroid"] as const;
 export const sparkDecorationsSchema = z
   .object({
     textOverlay: z.object({ text: z.string().trim().min(1).max(200), x: percent, y: percent, color: z.enum(["white", "black", "purple"]) }).strict().optional(),
