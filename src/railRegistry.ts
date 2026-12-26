@@ -1,7 +1,7 @@
 // -----------------------------------------------------------------------------
 // src/railRegistry.ts — Skrim Rail, the train tracker inside SkrimChat.
 //
-// Every route answers 404 until RAIL_ENABLED=true (config.rail.enabled).
+// On by default; every route answers 404 when RAIL_ENABLED=false (config.rail.enabled).
 //
 //   GET /rail/status                 round 3: on/off, data sources and counts (for "About data")
 //   GET /rail/search?q=              round 3: trains by number or name, stations by code or name

@@ -745,9 +745,9 @@ export interface VyaporaSpinConfig {
 
 // -----------------------------------------------------------------------------
 // Skrim Rail — the train tracker (src/railRegistry.ts and src/services/rail/).
-// Off by default: every /rail route answers 404 until RAIL_ENABLED=true.
+// On by default. RAIL_ENABLED=false hides it: every /rail route then answers 404.
 export interface RailConfig {
-  /** Round 1: the switch. Env RAIL_ENABLED, default false. */
+  /** Round 1: the switch. Env RAIL_ENABLED, default true (empty also counts as true). */
   enabled: boolean;
   /** Round 3: search, trains, stations, status. */
   readRateLimit: RateLimitRule;
@@ -3262,7 +3262,7 @@ export const config: AppConfig = {
 
   // Skrim Rail (see RailConfig).
   rail: {
-    enabled: boolFromEnv(process.env.RAIL_ENABLED, false),
+    enabled: boolFromEnv(process.env.RAIL_ENABLED?.trim() || undefined, true),
     readRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_RAIL_READ", 120, 60 * 1000),
     mapPmtilesUrl: httpsUrlOrNull(process.env.RAIL_MAP_PMTILES_URL),
     mapGlyphsUrl: httpsUrlOrNull(process.env.RAIL_MAP_GLYPHS_URL),

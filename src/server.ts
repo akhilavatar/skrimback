@@ -4269,7 +4269,7 @@ app.use(replayDailyRouter);
 app.use(unboundSpecialRouter);
 // Creator round 4: creator-made games (upload; review comes in round 6).
 app.use(creatorGamesRouter);
-// Skrim Rail (train tracker): every /rail route is 404 until RAIL_ENABLED=true.
+// Skrim Rail (train tracker): on by default; every /rail route is 404 when RAIL_ENABLED=false.
 app.use(railRouter);
 app.use(nativePushRouter);
 // Creator round 5: serves locally stored game files (Docker on your computer only).
