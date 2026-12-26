@@ -732,6 +732,18 @@ export interface CreatorGamesConfig {
 }
 
 // -----------------------------------------------------------------------------
+// 3D round V1 — Vyapora 360° spin: a seller adds 12 to 24 frames of the item
+// turning; each frame goes through the same photo check as listing photos.
+// Off by default (no photo-check cost and no spins) until VYAPORA_SPIN_ENABLED=true.
+export interface VyaporaSpinConfig {
+  /** Env VYAPORA_SPIN_ENABLED, default false. */
+  enabled: boolean;
+  /** Env VYAPORA_SPIN_MIN_FRAMES (default 12) and VYAPORA_SPIN_MAX_FRAMES (default 24, at most 36). */
+  minFrames: number;
+  maxFrames: number;
+}
+
+// -----------------------------------------------------------------------------
 // Skrim Rail — the train tracker (src/railRegistry.ts and src/services/rail/).
 // Off by default: every /rail route answers 404 until RAIL_ENABLED=true.
 export interface RailConfig {
@@ -2748,6 +2760,7 @@ export interface AppConfig {
   jyotish: JyotishConfig;
   creatorGames: CreatorGamesConfig;
   rail: RailConfig;
+  vyaporaSpin: VyaporaSpinConfig;
 
   /** Coin Wallet: GET /skrimchat-coins/balance, GET /skrimchat-coins/transactions route rate limits (see CoinsRateLimitConfig doc comment). */
   coinsRateLimits: CoinsRateLimitConfig;
@@ -3238,6 +3251,13 @@ export const config: AppConfig = {
     writeRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_WRITE", 30, 60 * 1000),
     uploadRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_UPLOAD", 10, 60 * 60 * 1000),
     playRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_PLAY", 120, 60 * 1000),
+  },
+
+  // 3D round V1: Vyapora 360° spin (see VyaporaSpinConfig).
+  vyaporaSpin: {
+    enabled: boolFromEnv(process.env.VYAPORA_SPIN_ENABLED, false),
+    minFrames: Math.max(4, Math.min(36, parsePositiveInt(process.env.VYAPORA_SPIN_MIN_FRAMES, 12))),
+    maxFrames: Math.max(4, Math.min(36, parsePositiveInt(process.env.VYAPORA_SPIN_MAX_FRAMES, 24))),
   },
 
   // Skrim Rail (see RailConfig).

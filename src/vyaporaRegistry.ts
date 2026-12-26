@@ -19,6 +19,8 @@
 //   PUT    /vyapora/listings/:id
 //   POST   /vyapora/listings/:id/status        active | paused | sold_out
 //   DELETE /vyapora/listings/:id
+//   PUT    /vyapora/listings/:id/spin          {frameUrls} 3D round V1 (needs VYAPORA_SPIN_ENABLED)
+//   DELETE /vyapora/listings/:id/spin
 //   POST   /vyapora/listings/:id/save          {saved}
 //   POST   /vyapora/listings/:id/enquire       {quantity?, message} → chat
 //   GET    /vyapora/enquiries?role=seller|buyer
@@ -40,6 +42,7 @@
 //   POST   /vyapora/group-buys/:id/join        {quantity} (0 = leave)
 //   POST   /vyapora/group-buys/:id/status      {status: closed|cancelled} (organiser)
 // -----------------------------------------------------------------------------
+import { config } from "./config.js";
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
@@ -179,7 +182,9 @@ vyaporaRouter.get("/vyapora/catalog", auth, route("read", async (req, res, me) =
   const asked = q(req, "lang");
   const lang = asked && LANG_IDS.has(asked) ? asked : (await prefs.getMySettings(me)).language || "en";
   res.json({ success: true, ...(await catalogFor(lang)), units: VYAPORA_UNITS, sellerTypes: SELLER_TYPES, reportReasons: REPORT_REASONS, safetyTips: SAFETY_TIPS,
-    limits: { maxPhotos: vy.MAX_PHOTOS, ...vy.LIMITS, autoHideReports: AUTO_HIDE_REPORTS }, photoChecks: moderationMode() });
+    limits: { maxPhotos: vy.MAX_PHOTOS, ...vy.LIMITS, autoHideReports: AUTO_HIDE_REPORTS }, photoChecks: moderationMode(),
+    // 3D round V1: whether sellers can add a 360° spin, and how many frames.
+    spin: { enabled: config.vyaporaSpin.enabled, minFrames: config.vyaporaSpin.minFrames, maxFrames: config.vyaporaSpin.maxFrames } });
 }));
 
 // ---- shops
@@ -251,6 +256,18 @@ vyaporaRouter.put("/vyapora/listings/:id", auth, route("write", async (req, res,
   const body = id && parse(listingSchema, req.body, res);
   if (!id || !body) return;
   res.json({ success: true, listing: await vy.updateListing(me, id, body) });
+}));
+// 3D round V1: 360° spin. 404 with SPIN_OFF until VYAPORA_SPIN_ENABLED=true.
+vyaporaRouter.put("/vyapora/listings/:id/spin", auth, route("write", async (req, res, me) => {
+  const id = idParam(req, res);
+  const body = id && parse(z.object({ frameUrls: z.array(z.string().url().max(2048)).min(1).max(36) }).strict(), req.body, res);
+  if (!id || !body) return;
+  res.json({ success: true, listing: await vy.setListingSpin(me, id, body.frameUrls) });
+}));
+vyaporaRouter.delete("/vyapora/listings/:id/spin", auth, route("write", async (req, res, me) => {
+  const id = idParam(req, res);
+  if (!id) return;
+  res.json({ success: true, listing: await vy.removeListingSpin(me, id) });
 }));
 vyaporaRouter.post("/vyapora/listings/:id/status", auth, route("write", async (req, res, me) => {
   const id = idParam(req, res);
