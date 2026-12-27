@@ -2843,6 +2843,8 @@ export interface AppConfig {
   coinsClientEarn: { maxPerCall: number; dailyCap: number };
   /** Real solo-game score persistence: how long a POST /games/:gameType/start session token stays valid (seconds) — generous enough for a real play session, tight enough that a client can't stockpile unused tokens (see migration 1736200000000's doc comment). Env-tunable via GAMES_SESSION_TTL_SECONDS, default 600 (10 minutes). */
   gamesSessionTtlSeconds: number;
+  /** Awaaz Uchhal's long levels (3 to 5 minutes, with pauses and rest spots) need a longer session than other games. Env-tunable via GAMES_AWAAZ_SESSION_TTL_SECONDS, default 1800 (30 minutes). */
+  gamesAwaazSessionTtlSeconds: number;
   /** Worlds Voice Rooms REST layer route rate limits (see WorldVoiceRateLimitConfig doc comment). */
   worldVoiceRateLimits: WorldVoiceRateLimitConfig;
 
@@ -3503,6 +3505,7 @@ export const config: AppConfig = {
     spaceNotesShowDrafts: process.env.SPACE_NOTES_SHOW_DRAFTS ? process.env.SPACE_NOTES_SHOW_DRAFTS === "true" : nodeEnv !== "production",
   },
   gamesSessionTtlSeconds: parsePositiveInt(process.env.GAMES_SESSION_TTL_SECONDS, 600),
+  gamesAwaazSessionTtlSeconds: parsePositiveInt(process.env.GAMES_AWAAZ_SESSION_TTL_SECONDS, 1800),
   coinsClientEarn: {
     maxPerCall: parsePositiveInt(process.env.COINS_CLIENT_EARN_MAX_PER_CALL, 5),
     dailyCap: parsePositiveInt(process.env.COINS_CLIENT_EARN_DAILY_CAP, 200),
