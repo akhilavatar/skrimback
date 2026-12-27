@@ -62,7 +62,7 @@ export async function startGameSession(userId: string, gameType: GameType): Prom
     `INSERT INTO game_sessions (user_id, game_type, session_token, expires_at)
      VALUES ($1, $2, $3, now() + ($4 || ' seconds')::interval)
      RETURNING session_token, started_at, expires_at`,
-    [userId, gameType, sessionToken, config.gamesSessionTtlSeconds],
+    [userId, gameType, sessionToken, sessionTtlFor(gameType)],
   );
   const row = result.rows[0];
   return { sessionToken: row.session_token, gameType, startedAt: row.started_at, expiresAt: row.expires_at };
@@ -209,6 +209,11 @@ export function levelCoinReward(level: number): number {
   const { levelRewardBase, levelRewardStep, maxCoinsPerSession } = config.gamesReward;
   const lvl = Math.max(1, Math.floor(level));
   return Math.min(levelRewardBase + levelRewardStep * (lvl - 1), maxCoinsPerSession);
+}
+
+/** How long a session token stays valid: Awaaz Uchhal's long levels get longer than other games. */
+export function sessionTtlFor(gameType: string): number {
+  return isAwaazType(gameType) ? Math.max(config.gamesSessionTtlSeconds, config.gamesAwaazSessionTtlSeconds) : config.gamesSessionTtlSeconds;
 }
 
 /** The Awaaz Uchhal score types (voice, touch, daily run). */
