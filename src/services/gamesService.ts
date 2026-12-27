@@ -216,9 +216,9 @@ export function sessionTtlFor(gameType: string): number {
   return isAwaazType(gameType) ? Math.max(config.gamesSessionTtlSeconds, config.gamesAwaazSessionTtlSeconds) : config.gamesSessionTtlSeconds;
 }
 
-/** The Awaaz Uchhal score types (voice, touch, daily run). */
+/** The Awaaz Uchhal score types (voice, touch, daily run, Lambi Daud endless run). */
 export function isAwaazType(gameType: string): boolean {
-  return gameType === "awaaz_voice" || gameType === "awaaz_touch" || gameType === "awaaz_daily";
+  return gameType === "awaaz_voice" || gameType === "awaaz_touch" || gameType === "awaaz_daily" || gameType === "awaaz_endless";
 }
 
 /** The Vanara Veer score types (a level, the daily challenge level). */

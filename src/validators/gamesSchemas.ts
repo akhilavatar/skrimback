@@ -24,7 +24,7 @@ export const GAME_TYPES = [
   "gilli", "kancha", "lagori", "kabaddi", "ludo", "snakesladders", "tictactoe",
   "quiz", "wordchain", "bluff", "bubble", "mafia", "truthdare",
   // Awaaz Uchhal (voice game): played by voice, by touch, and the daily run.
-  "awaaz_voice", "awaaz_touch", "awaaz_daily",
+  "awaaz_voice", "awaaz_touch", "awaaz_daily", "awaaz_endless",
   // Vanara Veer (monkey platformer): a level, and the daily challenge level.
   "vanara_play", "vanara_daily", "vanara_speed",
   // Mitti (farming game): a season, the daily farm challenge, the weekly region challenge, and the soil-health board.
@@ -92,6 +92,8 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   awaaz_voice: 50_000,
   awaaz_touch: 50_000,
   awaaz_daily: 50_000,
+  // Lambi Daud (endless run): 2 points a unit run, shells, close calls and combos; a very long run stays far under this.
+  awaaz_endless: 200_000,
   // Vanara Veer: one level's score is shells, fruit, freed animals and a time bonus, far under this.
   vanara_play: 100_000,
   vanara_daily: 100_000,
