@@ -14,7 +14,7 @@ export const LEVEL_SCORE_CEILING = 1_000_000;
 /** A new level finished this soon after the last one, with a score, is treated as suspicious (score not counted). */
 export const MIN_SECONDS_BETWEEN_NEW_LEVELS = 3;
 
-export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
+export const LEVEL_GAMES: Record<string, { maxLevel: number; maxSaveChars?: number }> = {
   bubbleshooter: { maxLevel: 10_000 },
   snake: { maxLevel: 10_000 },
   lagori: { maxLevel: 10_000 },
@@ -61,6 +61,8 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`city_r${i + 1}`, { maxLevel: 1_000 }])),
   // Bharat 2047 City Builder round 4: your free city, kept as a save (level 1) so it follows you to a new phone. No score, no coins.
   city_free: { maxLevel: 1 },
+  // Kheti Duniya round 1: the farming world (your plot, diary and learning), kept as one save (level 1). Bigger than a level save.
+  kheti_world: { maxLevel: 1, maxSaveChars: 40_000 },
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
@@ -383,7 +385,7 @@ export async function putSave(userId: string, gameType: string, level: number, s
   if (!Number.isInteger(level) || level < 1 || level > game.maxLevel) throw new LevelError(400, "Invalid level.");
   if (!state || typeof state !== "object" || Array.isArray(state)) throw new LevelError(400, "Invalid state.");
   const text = JSON.stringify(state);
-  if (text.length > MAX_SAVE_CHARS) throw new LevelError(413, "Saved game is too big.");
+  if (text.length > (game.maxSaveChars ?? MAX_SAVE_CHARS)) throw new LevelError(413, "Saved game is too big.");
   const p = await getProgress(userId, gameType);
   if (level > p.highestLevel + 1) throw new LevelError(409, `Finish level ${p.highestLevel + 1} first.`);
   await pool.query(
