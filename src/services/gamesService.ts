@@ -35,7 +35,7 @@ import { getBalance, creditCoins } from "./coinsService.js";
 import type { CoinBalance } from "./coinsService.js";
 import { awardPulseScore } from "./userStatsService.js";
 import { SCORE_SANITY_CEILING } from "../validators/gamesSchemas.js";
-import { awaazWorldOf, betaalTreeOf, dharmaPartOf, gullyOf, mittiRegionOf, sanjRegionOf, unboundDistrictOf, plateWeddingOf, trainLineOf, ninePartOf, NINE_GAMES, scamWorldOf, teerArenaOf, vanaraKingdomOf, vanikRegionOf } from "./gameLevelsService.js";
+import { awaazWorldOf, betaalTreeOf, dharmaPartOf, gullyOf, sanjRegionOf, unboundDistrictOf, plateWeddingOf, trainLineOf, ninePartOf, NINE_GAMES, scamWorldOf, vanaraKingdomOf, vanikRegionOf } from "./gameLevelsService.js";
 import type { GameType } from "../validators/gamesSchemas.js";
 
 // -----------------------------------------------------------------------------
@@ -226,11 +226,6 @@ export function isVanaraType(gameType: string): boolean {
   return gameType === "vanara_play" || gameType === "vanara_daily" || gameType === "vanara_speed";
 }
 
-/** The Mitti score types (a season, the daily farm, the weekly region challenge, the soil-health board). */
-export function isMittiType(gameType: string): boolean {
-  return gameType === "mitti_play" || gameType === "mitti_daily" || gameType === "mitti_weekly" || gameType === "mitti_soil";
-}
-
 /** The Vikram aur Betaal score types (a puzzle, the daily riddle streak, the weekly riddle). */
 export function isBetaalType(gameType: string): boolean {
   return gameType === "betaal_puzzle" || gameType === "betaal_daily" || gameType === "betaal_weekly";
@@ -287,11 +282,6 @@ export function isGullyType(gameType: string): boolean {
   return gameType === "gully_play" || gameType === "gully_daily" || gameType === "gully_weekly";
 }
 
-/** The Swayamvar Teer score types (a level, the daily shot, the weekly arena challenge). */
-export function isTeerType(gameType: string): boolean {
-  return gameType === "teer_play" || gameType === "teer_daily" || gameType === "teer_weekly";
-}
-
 /** Score game type -> the id its level progress is kept under (gameLevelsService.ts's LEVEL_GAMES). */
 const LEVEL_PROGRESS_ID: Partial<Record<GameType, string>> = {
   snake: "snake", emoji_guess: "emoji_guess", gilli: "gilli", kancha: "kancha", lagori: "lagori",
@@ -339,8 +329,6 @@ export async function submitScore(
   // Vanara Veer works the same way with kingdoms of 1,000 (its daily level has no progress row).
   const awaaz = isAwaazType(gameType) && levelInfo.level !== undefined ? awaazWorldOf(levelInfo.level)
     : gameType === "vanara_play" && levelInfo.level !== undefined ? vanaraKingdomOf(levelInfo.level)
-    : gameType === "mitti_play" && levelInfo.level !== undefined ? mittiRegionOf(levelInfo.level)
-    : gameType === "teer_play" && levelInfo.level !== undefined ? teerArenaOf(levelInfo.level)
     : gameType === "betaal_puzzle" && levelInfo.level !== undefined ? betaalTreeOf(levelInfo.level)
     : gameType === "vanik_play" && levelInfo.level !== undefined ? vanikRegionOf(levelInfo.level)
     : gameType === "scam_play" && levelInfo.level !== undefined ? scamWorldOf(levelInfo.level)
@@ -366,18 +354,10 @@ export async function submitScore(
       ? (rewardLevel <= highest + 1 ? "Each level you clear pays coins, more for higher levels." : "Clear the levels before this one to earn coins here.")
       : "Win the level to earn its coins.";
   }
-  // Mitti's soil-health board only ranks farms; seasons pay the coins.
-  if (gameType === "mitti_soil") {
-    coinsAwarded = 0;
-    limitReached = false;
-    rewardRule = "The soil board ranks how healthy your farm's soil is. Seasons pay the coins.";
-  }
   // Awaaz Uchhal has 10,000 levels, so its coins have a daily limit (India day).
   // Vanara Veer has the same kind of daily limit, counted on its own.
   const daily = isAwaazType(gameType) ? { prefix: "game_score_reward_awaaz%", limit: config.gamesReward.awaazDailyCoinLimit, name: "Awaaz Uchhal" }
     : isVanaraType(gameType) ? { prefix: "game_score_reward_vanara%", limit: config.gamesReward.vanaraDailyCoinLimit, name: "Vanara Veer" }
-    : isMittiType(gameType) ? { prefix: "game_score_reward_mitti%", limit: config.gamesReward.mittiDailyCoinLimit, name: "Mitti" }
-    : isTeerType(gameType) ? { prefix: "game_score_reward_teer%", limit: config.gamesReward.teerDailyCoinLimit, name: "Swayamvar Teer" }
     : isBetaalType(gameType) ? { prefix: "game_score_reward_betaal%", limit: config.gamesReward.betaalDailyCoinLimit, name: "Vikram aur Betaal" }
     : isVanikType(gameType) ? { prefix: "game_score_reward_vanik%", limit: config.gamesReward.vanikDailyCoinLimit, name: "Vanik" }
     : isScamType(gameType) ? { prefix: "game_score_reward_scam%", limit: config.gamesReward.scamDailyCoinLimit, name: "UPI Scam Buster" }

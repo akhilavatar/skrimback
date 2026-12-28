@@ -27,10 +27,6 @@ export const GAME_TYPES = [
   "awaaz_voice", "awaaz_touch", "awaaz_daily", "awaaz_endless",
   // Vanara Veer (monkey platformer): a level, and the daily challenge level.
   "vanara_play", "vanara_daily", "vanara_speed",
-  // Mitti (farming game): a season, the daily farm challenge, the weekly region challenge, and the soil-health board.
-  "mitti_play", "mitti_daily", "mitti_weekly", "mitti_soil",
-  // Swayamvar Teer (archery skill shot): a level, the daily shot, the weekly arena challenge.
-  "teer_play", "teer_daily", "teer_weekly",
   // Vikram aur Betaal: a puzzle path level; the daily riddle streak and the weekly riddle are
   // scored by the server when you answer (they can't be started or submitted from the app).
   "betaal_puzzle", "betaal_daily", "betaal_weekly",
@@ -98,15 +94,6 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   vanara_play: 100_000,
   vanara_daily: 100_000,
   vanara_speed: 100_000,
-  // Mitti: a season's score is harvest, soil health, water and village trust; the soil board is soil health 0 to 1,000.
-  mitti_play: 100_000,
-  mitti_daily: 100_000,
-  mitti_weekly: 100_000,
-  mitti_soil: 1_000,
-  // Swayamvar Teer: 3 arrows of up to 100 points each, plus a perfect-eye bonus and a time bonus.
-  teer_play: 1_000,
-  teer_daily: 1_000,
-  teer_weekly: 1_000,
   // Vikram aur Betaal: a puzzle is worth up to 300 points; a streak counts days; the weekly riddle up to 1,000.
   betaal_puzzle: 1_000,
   betaal_daily: 100_000,

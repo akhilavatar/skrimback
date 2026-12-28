@@ -78,7 +78,7 @@ describe("Part 162 — UPI Scam Buster round 1", () => {
 
   it("has its own daily limit, separate from the other games", async () => {
     const d = `part162-d-${stamp}`;
-    await pool.query(`INSERT INTO coin_transactions (user_id, amount, reason) VALUES ($1, $2, 'game_score_reward_mitti_play')`, [d, config.gamesReward.mittiDailyCoinLimit]);
+    await pool.query(`INSERT INTO coin_transactions (user_id, amount, reason) VALUES ($1, $2, 'game_score_reward_awaaz_voice')`, [d, config.gamesReward.awaazDailyCoinLimit]);
     const first = await play("scam_play", { score: 80, level: 1, won: true }, d);
     expect(first.j.coinsAwarded).toBe(levelCoinReward(1));
     await pool.query(`INSERT INTO coin_transactions (user_id, amount, reason) VALUES ($1, $2, 'game_score_reward_scam_play')`, [d, config.gamesReward.scamDailyCoinLimit]);
