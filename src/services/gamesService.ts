@@ -326,6 +326,10 @@ export async function submitScore(
     [userId, gameType, score, sessionToken],
   );
   const scoreRecord = mapScoreRow(scoreResult.rows[0]);
+  // Vanara Veer: keep each player's best on each level they clear ("beat your friend")
+  if (gameType === "vanara_play" && levelInfo.won === true && levelInfo.level !== undefined) {
+    await saveVanaraLevelBest(userId, levelInfo.level, score);
+  }
 
   let coinsAwarded = Math.min(score * config.gamesReward.coinsPerPoint, config.gamesReward.maxCoinsPerSession);
   let limitReached = score * config.gamesReward.coinsPerPoint > config.gamesReward.maxCoinsPerSession;
@@ -570,4 +574,40 @@ export async function getMyBest(userId: string, gameType: GameType): Promise<num
   ]);
   const best = result.rows[0]?.best;
   return best === null || best === undefined ? null : Number(best);
+}
+
+/** Vanara Veer: the highest level number a best can be kept for (10 kingdoms x 1,000). */
+export const VANARA_MAX_LEVEL = 10_000;
+
+/** Keeps a player's best score on a Vanara Veer level (only a higher score replaces it). */
+export async function saveVanaraLevelBest(userId: string, level: number, score: number): Promise<void> {
+  const lvl = Math.floor(level);
+  if (!(lvl >= 1 && lvl <= VANARA_MAX_LEVEL) || !(score >= 0)) return;
+  await pool.query(
+    `INSERT INTO vanara_level_bests (user_id, level, score) VALUES ($1, $2, $3)
+     ON CONFLICT (user_id, level) DO UPDATE SET score = GREATEST(vanara_level_bests.score, EXCLUDED.score),
+       updated_at = CASE WHEN EXCLUDED.score > vanara_level_bests.score THEN now() ELSE vanara_level_bests.updated_at END`,
+    [userId, lvl, Math.floor(score)],
+  );
+}
+
+export interface FriendLevelEntry { rank: number; isMe: boolean; displayName: string | null; username: string | null; avatarUrl: string | null; score: number }
+
+/**
+ * How you and the people you follow did on one Vanara Veer level: each
+ * person's best, highest first (you included even if you follow nobody).
+ * Only people you follow are shown, so nobody else's play is listed.
+ */
+export async function getVanaraLevelFriends(viewerUserId: string, level: number, limit = 20): Promise<FriendLevelEntry[]> {
+  const result = await pool.query<{ user_id: string; score: number; display_name: string | null; username: string | null; avatar_url: string | null }>(
+    `SELECT b.user_id, b.score, u.display_name, u.username, u.avatar_url
+       FROM vanara_level_bests b
+       LEFT JOIN users u ON u.user_id = b.user_id
+      WHERE b.level = $2
+        AND (b.user_id = $1 OR b.user_id IN (SELECT followee_id FROM follows WHERE follower_id = $1))
+      ORDER BY b.score DESC, b.updated_at ASC
+      LIMIT $3`,
+    [viewerUserId, Math.floor(level), Math.min(Math.max(limit, 1), 50)],
+  );
+  return result.rows.map((r, i) => ({ rank: i + 1, isMe: r.user_id === viewerUserId, displayName: r.display_name, username: r.username, avatarUrl: r.avatar_url, score: r.score }));
 }

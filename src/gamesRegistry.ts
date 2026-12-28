@@ -32,7 +32,7 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logInfo, logWarn, logAudit } from "./logger.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { gameTypeParamSchema, submitScoreSchema, leaderboardQuerySchema } from "./validators/gamesSchemas.js";
-import { isServerScoredType, startGameSession, submitScore, getLeaderboard, getOverallLeaderboard, getMyBest, getMyBests } from "./services/gamesService.js";
+import { isServerScoredType, startGameSession, submitScore, getLeaderboard, getOverallLeaderboard, getMyBest, getMyBests, getVanaraLevelFriends } from "./services/gamesService.js";
 import { z } from "zod";
 import { gamesRequestsTotal } from "./metrics/definitions.js";
 
@@ -164,6 +164,20 @@ gamesRouter.get("/games/overall/leaderboard", requireJwtAuth, (req: Request, res
     const leaderboard = await getOverallLeaderboard(q.data, userId);
     gamesRequestsTotal.inc({ action: "leaderboard", outcome: "success" });
     res.status(200).json({ success: true, leaderboard });
+  })().catch(next);
+});
+
+// Vanara Veer round 10: you and the people you follow on one level ("beat your friend").
+const vanaraLevelParamSchema = z.object({ level: z.coerce.number().int().min(1).max(10_000) });
+gamesRouter.get("/games/vanara/levels/:level/friends", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = vanaraLevelParamSchema.safeParse(req.params);
+  if (!p.success) { sendValidationError(res, "Invalid level"); return; }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, READ_RATE_LIMIT))) { rateLimited(res, "leaderboard"); return; }
+    const friends = await getVanaraLevelFriends(userId, p.data.level);
+    gamesRequestsTotal.inc({ action: "leaderboard", outcome: "success" });
+    res.status(200).json({ success: true, friends });
   })().catch(next);
 });
 
