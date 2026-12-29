@@ -35,7 +35,7 @@ import { getBalance, creditCoins } from "./coinsService.js";
 import type { CoinBalance } from "./coinsService.js";
 import { awardPulseScore } from "./userStatsService.js";
 import { SCORE_SANITY_CEILING } from "../validators/gamesSchemas.js";
-import { awaazWorldOf, betaalTreeOf, dharmaPartOf, gullyOf, sanjRegionOf, unboundDistrictOf, plateWeddingOf, trainLineOf, ninePartOf, NINE_GAMES, scamWorldOf, vanaraKingdomOf, vanikRegionOf } from "./gameLevelsService.js";
+import { awaazWorldOf, betaalTreeOf, gullyOf, unboundDistrictOf, trainLineOf, ninePartOf, NINE_GAMES, scamWorldOf, vanaraKingdomOf } from "./gameLevelsService.js";
 import type { GameType } from "../validators/gamesSchemas.js";
 
 // -----------------------------------------------------------------------------
@@ -237,14 +237,9 @@ export function isBetaalType(gameType: string): boolean {
 }
 /** Score types the server scores itself when a riddle is answered: the app can't start or submit them. */
 export function isServerScoredType(gameType: string): boolean {
-  return gameType === "betaal_daily" || gameType === "betaal_weekly" || gameType === "dharma_chakra" || gameType === "sanj_daily" || gameType === "unbound_daily" || gameType === "unbound_weekly" || gameType === "plate_daily" || gameType === "train_daily"
-    // the nine games' daily levels are replayed and written by the server
+  return gameType === "betaal_daily" || gameType === "betaal_weekly" || gameType === "unbound_daily" || gameType === "unbound_weekly" || gameType === "train_daily"
+    // the arcade games' daily levels are replayed and written by the server
     || (nineKeyOf(gameType) !== null && gameType.endsWith("_daily"));
-}
-
-/** The Vanik score types (a scenario, the daily scenario, the weekly region challenge). */
-export function isVanikType(gameType: string): boolean {
-  return gameType === "vanik_play" || gameType === "vanik_daily" || gameType === "vanik_weekly";
 }
 
 /** The UPI Scam Buster score types (a round, the daily round, the weekly family challenge). */
@@ -252,26 +247,12 @@ export function isScamType(gameType: string): boolean {
   return gameType === "scam_play" || gameType === "scam_daily" || gameType === "scam_weekly";
 }
 
-/** The Dharmakshetra score types (a level, the daily trial, the weekly challenge). */
-export function isDharmaType(gameType: string): boolean {
-  return gameType === "dharma_play" || gameType === "dharma_daily" || gameType === "dharma_weekly";
-}
-
-/** The Sanjeevani score types (a mission, the daily outbreak, the weekly horde). */
-export function isSanjType(gameType: string): boolean {
-  return gameType === "sanj_play" || gameType === "sanj_daily" || gameType === "sanj_weekly";
-}
-
-/** The Shaadi Plate Stack score types (a plate, the daily plate, the weekly group challenge). */
-export function isPlateType(gameType: string): boolean {
-  return gameType === "plate_play" || gameType === "plate_daily" || gameType === "plate_weekly";
-}
 /** The Local Train Rush score types (a station, the daily rush, the weekly group challenge). */
 export function isTrainType(gameType: string): boolean {
   return gameType === "train_play" || gameType === "train_daily" || gameType === "train_weekly";
 }
 
-/** The nine games: the game's key (bullet, ride, …) when gameType is one of its score types, else null. */
+/** The arcade games: the game's key (bullet, ride, …) when gameType is one of its score types, else null. */
 export function nineKeyOf(gameType: string): string | null {
   const m = /^([a-z]+)_(play|daily|weekly)$/.exec(gameType);
   return m && NINE_GAMES.some((g) => g.key === m[1]) ? m[1] : null;
@@ -335,13 +316,9 @@ export async function submitScore(
   const awaaz = isAwaazType(gameType) && levelInfo.level !== undefined ? awaazWorldOf(levelInfo.level)
     : gameType === "vanara_play" && levelInfo.level !== undefined ? vanaraKingdomOf(levelInfo.level)
     : gameType === "betaal_puzzle" && levelInfo.level !== undefined ? betaalTreeOf(levelInfo.level)
-    : gameType === "vanik_play" && levelInfo.level !== undefined ? vanikRegionOf(levelInfo.level)
     : gameType === "scam_play" && levelInfo.level !== undefined ? scamWorldOf(levelInfo.level)
     : gameType === "gully_play" && levelInfo.level !== undefined ? gullyOf(levelInfo.level)
-    : gameType === "dharma_play" && levelInfo.level !== undefined ? dharmaPartOf(levelInfo.level)
-    : gameType === "sanj_play" && levelInfo.level !== undefined ? sanjRegionOf(levelInfo.level)
     : gameType === "unbound_play" && levelInfo.level !== undefined ? unboundDistrictOf(levelInfo.level)
-    : gameType === "plate_play" && levelInfo.level !== undefined ? plateWeddingOf(levelInfo.level)
     : gameType === "train_play" && levelInfo.level !== undefined ? trainLineOf(levelInfo.level)
     : nineKeyOf(gameType) && gameType.endsWith("_play") && levelInfo.level !== undefined ? ninePartOf(nineKeyOf(gameType)!, levelInfo.level) : null;
   const progressId = awaaz ? awaaz.progressId : LEVEL_PROGRESS_ID[gameType];
@@ -365,13 +342,9 @@ export async function submitScore(
     : isVanaraType(gameType) ? { prefix: "game_score_reward_vanara%", limit: config.gamesReward.vanaraDailyCoinLimit, name: "Vanara Veer" }
     : isKhetiType(gameType) ? { prefix: "game_score_reward_kheti%", limit: config.gamesReward.khetiDailyCoinLimit, name: "Kheti Duniya" }
     : isBetaalType(gameType) ? { prefix: "game_score_reward_betaal%", limit: config.gamesReward.betaalDailyCoinLimit, name: "Vikram aur Betaal" }
-    : isVanikType(gameType) ? { prefix: "game_score_reward_vanik%", limit: config.gamesReward.vanikDailyCoinLimit, name: "Vanik" }
     : isScamType(gameType) ? { prefix: "game_score_reward_scam%", limit: config.gamesReward.scamDailyCoinLimit, name: "UPI Scam Buster" }
     : isGullyType(gameType) ? { prefix: "game_score_reward_gully%", limit: config.gamesReward.gullyDailyCoinLimit, name: "Gully Cricket Super Over" }
-    : isDharmaType(gameType) ? { prefix: "game_score_reward_dharma%", limit: config.gamesReward.dharmaDailyCoinLimit, name: "Dharmakshetra" }
-    : isSanjType(gameType) ? { prefix: "game_score_reward_sanj%", limit: config.gamesReward.sanjDailyCoinLimit, name: "Sanjeevani" }
     : isUnboundType(gameType) ? { prefix: "game_score_reward_unbound%", limit: config.gamesReward.unboundDailyCoinLimit, name: "India Unbound" }
-    : isPlateType(gameType) ? { prefix: "game_score_reward_plate%", limit: config.gamesReward.plateDailyCoinLimit, name: "Shaadi Plate Stack" }
     : isTrainType(gameType) ? { prefix: "game_score_reward_train%", limit: config.gamesReward.trainDailyCoinLimit, name: "Local Train Rush" }
     : nineKeyOf(gameType) ? { prefix: `game_score_reward_${nineKeyOf(gameType)}_%`, limit: (config.gamesReward as unknown as Record<string, number>)[`${nineKeyOf(gameType)}DailyCoinLimit`] ?? 2_000, name: NINE_GAMES.find((g) => g.key === nineKeyOf(gameType))!.name } : null;
   if (daily && coinsAwarded > 0) {

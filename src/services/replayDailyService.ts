@@ -1,11 +1,10 @@
 // -----------------------------------------------------------------------------
-// The daily plate (Shaadi Plate Stack), the daily rush (Local Train Rush) and
-// the nine arcade games' daily levels (Bullet Train Sprint's daily line first),
-// checked on the server.
+// The daily rush (Local Train Rush) and the arcade games' daily levels
+// (Bullet Train Sprint's daily line first), checked on the server.
 //
 // Everyone in India gets the same level on the same day (it changes at 6 AM
 // IST). The app records every tap while playing; the server replays them
-// with the same rules as the app (src/data/plate/, src/data/train/) and keeps
+// with the same rules as the app (src/data/train/ and each arcade game's folder) and keeps
 // each player's best won run of the day. Only a better run changes the record
 // and the board row. The first win of the day pays coins within the game's
 // daily limit.
@@ -14,9 +13,6 @@ import { pool } from "../db/pool.js";
 import { config } from "../config.js";
 import { creditCoins, getBalance } from "./coinsService.js";
 import { logAudit } from "../logger.js";
-import { WEDDINGS_MADE } from "../data/plate/made.js";
-import { dailyPlate, decode as decodePlate, plateDay } from "../data/plate/daily.js";
-import { replay as replayPlate, result as plateResult } from "../data/plate/sim.js";
 import { LINES_MADE } from "../data/train/made.js";
 import { dailyStation, decode as decodeTrain, trainDay } from "../data/train/daily.js";
 import { replay as replayTrain, result as trainResult } from "../data/train/sim.js";
@@ -33,21 +29,12 @@ import { replay as replayAuto, result as autoResult } from "../data/auto/sim.js"
 import { PLACES_MADE as PARK_MADE } from "../data/park/made.js";
 import { dailySpot, decode as decodePark } from "../data/park/daily.js";
 import { replay as replayPark, result as parkResult } from "../data/park/sim.js";
-import { PLACES_MADE as CHAI_MADE } from "../data/chai/made.js";
-import { dailyRush, decode as decodeChai } from "../data/chai/daily.js";
-import { replay as replayChai, result as chaiResult } from "../data/chai/sim.js";
 import { PLACES_MADE as INDUS_MADE } from "../data/indus/made.js";
 import { dailyPuzzle, decode as decodeIndus } from "../data/indus/daily.js";
 import { replay as replayIndus, result as indusResult } from "../data/indus/sim.js";
-import { PLACES_MADE as DOCK_MADE } from "../data/dock/made.js";
-import { dailyDocking, decode as decodeDock } from "../data/dock/daily.js";
-import { replay as replayDock, result as dockResult } from "../data/dock/sim.js";
 import { PLACES_MADE as ROVER_MADE } from "../data/rover/made.js";
 import { dailyDrive, decode as decodeRover } from "../data/rover/daily.js";
 import { replay as replayRover, result as roverResult } from "../data/rover/sim.js";
-import { PLACES_MADE as CITY_MADE } from "../data/city/made.js";
-import { dailyCity, decode as decodeCity } from "../data/city/daily.js";
-import { replay as replayCity, result as cityResult } from "../data/city/sim.js";
 
 export class ReplayDailyError extends Error { constructor(public status: number, message: string) { super(message); } }
 /** A run that started before 6 AM may still be sent for a few minutes after the new day begins. */
@@ -66,20 +53,6 @@ interface ReplayGame {
 }
 
 export const REPLAY_GAMES: Record<string, ReplayGame> = {
-  plate: {
-    day: plateDay,
-    check(day, inputs) {
-      const codes = decodePlate(inputs);
-      if (!codes) return null;
-      const p = dailyPlate(day, WEDDINGS_MADE);
-      const r = plateResult(p, replayPlate(p, codes));
-      return { won: r.won, score: r.score, stars: r.stars };
-    },
-    scoreType: "plate_daily",
-    coins: () => config.gamesReward.plateDailyPlateCoins,
-    limit: () => config.gamesReward.plateDailyCoinLimit,
-    reason: "game_score_reward_plate",
-  },
   train: {
     day: trainDay,
     check(day, inputs) {
@@ -94,7 +67,7 @@ export const REPLAY_GAMES: Record<string, ReplayGame> = {
     limit: () => config.gamesReward.trainDailyCoinLimit,
     reason: "game_score_reward_train",
   },
-  // the nine games on the arcade kit share the day (6 AM IST) and the recording format
+  // the games on the arcade kit share the day (6 AM IST) and the recording format
   bullet: {
     day: arcadeDay,
     check(day, inputs) {
@@ -151,20 +124,6 @@ export const REPLAY_GAMES: Record<string, ReplayGame> = {
     limit: () => config.gamesReward.parkDailyCoinLimit,
     reason: "game_score_reward_park",
   },
-  chai: {
-    day: arcadeDay,
-    check(day, inputs) {
-      const codes = decodeChai(inputs);
-      if (!codes) return null;
-      const l = dailyRush(day, CHAI_MADE);
-      const r = chaiResult(l, replayChai(l, codes));
-      return { won: r.won, score: r.score, stars: r.stars };
-    },
-    scoreType: "chai_daily",
-    coins: () => config.gamesReward.chaiDailyRushCoins,
-    limit: () => config.gamesReward.chaiDailyCoinLimit,
-    reason: "game_score_reward_chai",
-  },
   indus: {
     day: arcadeDay,
     check(day, inputs) {
@@ -179,20 +138,6 @@ export const REPLAY_GAMES: Record<string, ReplayGame> = {
     limit: () => config.gamesReward.indusDailyCoinLimit,
     reason: "game_score_reward_indus",
   },
-  dock: {
-    day: arcadeDay,
-    check(day, inputs) {
-      const codes = decodeDock(inputs);
-      if (!codes) return null;
-      const l = dailyDocking(day, DOCK_MADE);
-      const r = dockResult(l, replayDock(l, codes));
-      return { won: r.won, score: r.score, stars: r.stars };
-    },
-    scoreType: "dock_daily",
-    coins: () => config.gamesReward.dockDailyDockingCoins,
-    limit: () => config.gamesReward.dockDailyCoinLimit,
-    reason: "game_score_reward_dock",
-  },
   rover: {
     day: arcadeDay,
     check(day, inputs) {
@@ -206,20 +151,6 @@ export const REPLAY_GAMES: Record<string, ReplayGame> = {
     coins: () => config.gamesReward.roverDailyDriveCoins,
     limit: () => config.gamesReward.roverDailyCoinLimit,
     reason: "game_score_reward_rover",
-  },
-  city: {
-    day: arcadeDay,
-    check(day, inputs) {
-      const codes = decodeCity(inputs);
-      if (!codes) return null;
-      const l = dailyCity(day, CITY_MADE);
-      const r = cityResult(l, replayCity(l, codes));
-      return { won: r.won, score: r.score, stars: r.stars };
-    },
-    scoreType: "city_daily",
-    coins: () => config.gamesReward.cityDailyCityCoins,
-    limit: () => config.gamesReward.cityDailyCoinLimit,
-    reason: "game_score_reward_city",
   },
 };
 

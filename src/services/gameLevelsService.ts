@@ -34,33 +34,21 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number; maxSaveChars?: numb
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`vanara_k${i + 1}`, { maxLevel: 1_000 }])),
   // Vikram aur Betaal: 10 trees of 1,000 puzzles, one progress row per tree.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`betaal_t${i + 1}`, { maxLevel: 1_000 }])),
-  // Vanik: 10 regions of 1,000 scenarios, one progress row per region.
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`vanik_r${i + 1}`, { maxLevel: 1_000 }])),
   // UPI Scam Buster: 10 worlds of 1,000 rounds, one progress row per world.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`scam_w${i + 1}`, { maxLevel: 1_000 }])),
   // Gully Cricket Super Over: 10 gullies of 1,000 overs, one progress row per gully.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`gully_g${i + 1}`, { maxLevel: 1_000 }])),
-  // Dharmakshetra (Mahabharata): 10 parts of 1,000 levels, one progress row per part.
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`dharma_p${i + 1}`, { maxLevel: 1_000 }])),
-  // Sanjeevani: Bharat Reborn: 10 regions of 1,000 missions, one progress row per region.
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`sanj_r${i + 1}`, { maxLevel: 1_000 }])),
   // India Unbound: 10 districts of 1,000 cases, one progress row (and one mid-case save) per district.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`unbound_d${i + 1}`, { maxLevel: 1_000 }])),
-  // Shaadi Plate Stack: 10 weddings of 1,000 plates; Local Train Rush: 10 lines of 1,000 stations.
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`plate_w${i + 1}`, { maxLevel: 1_000 }])),
+  // Local Train Rush: 10 lines of 1,000 stations.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`train_l${i + 1}`, { maxLevel: 1_000 }])),
-  // The nine games: 10 parts of 1,000 levels each, one progress row per part.
+  // The arcade games: 10 parts of 1,000 levels each, one progress row per part.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`bullet_l${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`ride_r${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`auto_c${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`park_p${i + 1}`, { maxLevel: 1_000 }])),
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`chai_c${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`indus_w${i + 1}`, { maxLevel: 1_000 }])),
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`dock_m${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`rover_r${i + 1}`, { maxLevel: 1_000 }])),
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`city_r${i + 1}`, { maxLevel: 1_000 }])),
-  // Bharat 2047 City Builder round 4: your free city, kept as a save (level 1) so it follows you to a new phone. No score, no coins.
-  city_free: { maxLevel: 1 },
   // Kheti Duniya round 1: the farming world (your plot, diary and learning), kept as one save (level 1). Bigger than a level save.
   kheti_world: { maxLevel: 1, maxSaveChars: 40_000 },
 };
@@ -109,20 +97,6 @@ function betaalTreeNumber(gameType: string): number {
   return m ? Number(m[1]) : 0;
 }
 
-/** Vanik: scenarios 1 to 10,000 in regions of 1,000; a region opens after scenario 100 of the one before. */
-export const VANIK_REGION_SIZE = 1_000;
-export const VANIK_REGIONS = 10;
-export const VANIK_UNLOCK_AFTER = 100;
-/** Overall scenario (1 to 10,000) -> its region's progress id and the scenario inside that region. */
-export function vanikRegionOf(level: number): { progressId: string; region: number; localLevel: number } {
-  const region = Math.min(VANIK_REGIONS, Math.max(1, Math.ceil(level / VANIK_REGION_SIZE)));
-  return { progressId: `vanik_r${region}`, region, localLevel: level - (region - 1) * VANIK_REGION_SIZE };
-}
-function vanikRegionNumber(gameType: string): number {
-  const m = /^vanik_r(\d+)$/.exec(gameType);
-  return m ? Number(m[1]) : 0;
-}
-
 /** UPI Scam Buster: rounds 1 to 10,000 in worlds of 1,000; a world opens after round 100 of the one before. */
 export const SCAM_WORLD_SIZE = 1_000;
 export const SCAM_WORLDS = 10;
@@ -151,34 +125,6 @@ function gullyNumber(gameType: string): number {
   return m ? Number(m[1]) : 0;
 }
 
-/** Dharmakshetra: levels 1 to 10,000 in parts of 1,000; a part opens after level 100 of the one before. */
-export const DHARMA_PART_SIZE = 1_000;
-export const DHARMA_PARTS = 10;
-export const DHARMA_UNLOCK_AFTER = 100;
-/** Overall level (1 to 10,000) -> its part's progress id and the level inside that part. */
-export function dharmaPartOf(level: number): { progressId: string; part: number; localLevel: number } {
-  const part = Math.min(DHARMA_PARTS, Math.max(1, Math.ceil(level / DHARMA_PART_SIZE)));
-  return { progressId: `dharma_p${part}`, part, localLevel: level - (part - 1) * DHARMA_PART_SIZE };
-}
-function dharmaPartNumber(gameType: string): number {
-  const m = /^dharma_p(\d+)$/.exec(gameType);
-  return m ? Number(m[1]) : 0;
-}
-
-/** Sanjeevani: missions 1 to 10,000 in regions of 1,000; a region opens after mission 100 of the one before. */
-export const SANJ_REGION_SIZE = 1_000;
-export const SANJ_REGIONS = 10;
-export const SANJ_UNLOCK_AFTER = 100;
-/** Overall mission (1 to 10,000) -> its region's progress id and the mission inside that region. */
-export function sanjRegionOf(level: number): { progressId: string; region: number; localLevel: number } {
-  const region = Math.min(SANJ_REGIONS, Math.max(1, Math.ceil(level / SANJ_REGION_SIZE)));
-  return { progressId: `sanj_r${region}`, region, localLevel: level - (region - 1) * SANJ_REGION_SIZE };
-}
-function sanjRegionNumber(gameType: string): number {
-  const m = /^sanj_r(\d+)$/.exec(gameType);
-  return m ? Number(m[1]) : 0;
-}
-
 /** India Unbound: cases 1 to 10,000 in districts of 1,000; a district opens after case 20 of the one before (cases take 15 to 30 minutes). */
 export const UNBOUND_DISTRICT_SIZE = 1_000;
 export const UNBOUND_DISTRICTS = 10;
@@ -193,13 +139,6 @@ function unboundDistrictNumber(gameType: string): number {
   return m ? Number(m[1]) : 0;
 }
 
-/** Shaadi Plate Stack: plates 1 to 10,000 in weddings of 1,000; a wedding opens after plate 100 of the one before. */
-export const PLATE_SIZE = 1_000;
-export const PLATE_UNLOCK_AFTER = 100;
-export function plateWeddingOf(level: number): { progressId: string; wedding: number; localLevel: number } {
-  const wedding = Math.min(10, Math.max(1, Math.ceil(level / PLATE_SIZE)));
-  return { progressId: `plate_w${wedding}`, wedding, localLevel: level - (wedding - 1) * PLATE_SIZE };
-}
 /** Local Train Rush: stations 1 to 10,000 in lines of 1,000; a line opens after station 100 of the one before. */
 export const TRAIN_SIZE = 1_000;
 export const TRAIN_UNLOCK_AFTER = 100;
@@ -208,8 +147,8 @@ export function trainLineOf(level: number): { progressId: string; line: number; 
   return { progressId: `train_l${line}`, line, localLevel: level - (line - 1) * TRAIN_SIZE };
 }
 /**
- * The nine games: each has 10 parts (lines, routes, cities, places, worlds,
- * missions, regions) of 1,000 levels, and a part opens after level 100 of the
+ * The arcade games (the name NINE_GAMES is from when there were nine): each has
+ * 10 parts (lines, routes, cities, places, worlds, regions) of 1,000 levels, and a part opens after level 100 of the
  * one before. key is the score type's start (bullet_play), part the progress
  * row's start (bullet_l1 … bullet_l10).
  */
@@ -218,11 +157,8 @@ export const NINE_GAMES = [
   { key: "ride", part: "ride_r", name: "Ghat Road Rider", word: "ride" },
   { key: "auto", part: "auto_c", name: "Auto Wala", word: "trip" },
   { key: "park", part: "park_p", name: "Gaadi Park Karo", word: "parking spot" },
-  { key: "chai", part: "chai_c", name: "Chai Tapri Tycoon", word: "rush hour" },
   { key: "indus", part: "indus_w", name: "Indus Seal Decoder", word: "puzzle" },
-  { key: "dock", part: "dock_m", name: "Gaganyaan Docking", word: "docking" },
   { key: "rover", part: "rover_r", name: "Chandrayaan Rover Run", word: "drive" },
-  { key: "city", part: "city_r", name: "Bharat 2047 City Builder", word: "city puzzle" },
 ] as const;
 export const NINE_SIZE = 1_000;
 export const NINE_UNLOCK_AFTER = 100;
@@ -279,12 +215,6 @@ export async function completeLevel(userId: string, gameType: string, level: num
     const before = await getProgress(userId, `betaal_t${tree - 1}`);
     if (before.highestLevel < BETAAL_UNLOCK_AFTER) throw new LevelError(409, `Solve puzzle ${BETAAL_UNLOCK_AFTER} of the tree before to open this one.`);
   }
-  // Vanik: region 2 and later open only after scenario 100 of the region before.
-  const vregion = vanikRegionNumber(gameType);
-  if (vregion > 1) {
-    const before = await getProgress(userId, `vanik_r${vregion - 1}`);
-    if (before.highestLevel < VANIK_UNLOCK_AFTER) throw new LevelError(409, `Finish scenario ${VANIK_UNLOCK_AFTER} of the region before to open this one.`);
-  }
   // UPI Scam Buster: world 2 and later open only after round 100 of the world before.
   const sworld = scamWorldNumber(gameType);
   if (sworld > 1) {
@@ -297,26 +227,14 @@ export async function completeLevel(userId: string, gameType: string, level: num
     const before = await getProgress(userId, `gully_g${gnum - 1}`);
     if (before.highestLevel < GULLY_UNLOCK_AFTER) throw new LevelError(409, `Win over ${GULLY_UNLOCK_AFTER} of the gully before to open this one.`);
   }
-  // Dharmakshetra: part 2 and later open only after level 100 of the part before.
-  const dnum = dharmaPartNumber(gameType);
-  if (dnum > 1) {
-    const before = await getProgress(userId, `dharma_p${dnum - 1}`);
-    if (before.highestLevel < DHARMA_UNLOCK_AFTER) throw new LevelError(409, `Clear level ${DHARMA_UNLOCK_AFTER} of the part before to open this one.`);
-  }
-  // Sanjeevani: region 2 and later open only after mission 100 of the region before.
-  const snum = sanjRegionNumber(gameType);
-  if (snum > 1) {
-    const before = await getProgress(userId, `sanj_r${snum - 1}`);
-    if (before.highestLevel < SANJ_UNLOCK_AFTER) throw new LevelError(409, `Finish mission ${SANJ_UNLOCK_AFTER} of the region before to open this one.`);
-  }
   // India Unbound: district 2 and later open only after case 20 of the district before.
   const unum = unboundDistrictNumber(gameType);
   if (unum > 1) {
     const before = await getProgress(userId, `unbound_d${unum - 1}`);
     if (before.highestLevel < UNBOUND_UNLOCK_AFTER) throw new LevelError(409, `Close case ${UNBOUND_UNLOCK_AFTER} of the district before to open this one.`);
   }
-  // Shaadi Plate Stack and Local Train Rush: wedding / line 2 and later open after level 100 of the one before.
-  for (const [prefix, after, word] of [["plate_w", PLATE_UNLOCK_AFTER, "plate"], ["train_l", TRAIN_UNLOCK_AFTER, "station"], ...NINE_GAMES.map((g) => [g.part, NINE_UNLOCK_AFTER, g.word] as const)] as const) {
+  // Local Train Rush and the arcade games: line / part 2 and later open after level 100 of the one before.
+  for (const [prefix, after, word] of [["train_l", TRAIN_UNLOCK_AFTER, "station"], ...NINE_GAMES.map((g) => [g.part, NINE_UNLOCK_AFTER, g.word] as const)] as const) {
     const n = partNumber(gameType, prefix);
     if (n > 1) {
       const before = await getProgress(userId, `${prefix}${n - 1}`);

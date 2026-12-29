@@ -1,7 +1,7 @@
 // -----------------------------------------------------------------------------
-// PART 181 — Gaganyaan Docking round 4: the app asks which city notes it may
+// PART 183 — Chandrayaan Rover Run: the app asks which Moon notes it may
 // show. Notes are drafts, so each note stays hidden on the live site
-// until an archaeologist has checked it (SPACE_NOTES_CHECKED); test
+// until someone who knows spaceflight has checked it (SPACE_NOTES_CHECKED); test
 // servers show the drafts too (SPACE_NOTES_SHOW_DRAFTS, default outside
 // production).
 // -----------------------------------------------------------------------------
@@ -10,7 +10,7 @@ import { getTestServer, type TestServerHandle } from "./helpers/testServer.js";
 import { signAccessToken } from "./helpers/testAuth.js";
 import { config } from "../src/config.js";
 
-describe("Part 181 — Gaganyaan Docking notes setting", () => {
+describe("Part 183 — space notes setting (Chandrayaan Rover Run)", () => {
   let server: TestServerHandle;
   beforeAll(async () => { server = await getTestServer(); });
 
