@@ -1203,10 +1203,6 @@ export interface GamesRewardConfig {
   awaazDailyCoinLimit: number;
   /** Vanara Veer (10,000 levels): the most coins its levels pay one player in one India day. Env GAMES_VANARA_DAILY_COIN_LIMIT, default 2,000. */
   vanaraDailyCoinLimit: number;
-  /** Mitti (10,000 seasons): the most coins its seasons pay one player in one India day. Env GAMES_MITTI_DAILY_COIN_LIMIT, default 2,000. */
-  mittiDailyCoinLimit: number;
-  /** Swayamvar Teer (10,000 levels): the most coins its levels pay one player in one India day. Env GAMES_TEER_DAILY_COIN_LIMIT, default 2,000. */
-  teerDailyCoinLimit: number;
   /** Vikram aur Betaal: the most coins the daily riddle, the weekly riddle and the puzzle path pay one player in one India day. Env GAMES_BETAAL_DAILY_COIN_LIMIT, default 1,000. */
   betaalDailyCoinLimit: number;
   /** Vanik (trading game, 10,000 scenarios): the most coins its solo scenarios pay one player in one India day. Games with friends pay no coins. Env GAMES_VANIK_DAILY_COIN_LIMIT, default 2,000. */
@@ -1277,16 +1273,6 @@ export interface GamesRewardConfig {
   betaalRiddleCoins: number;
   /** Vikram aur Betaal: the India date (YYYY-MM-DD) of riddle number 1. The bank runs in order from that day. Env BETAAL_START_DATE, default 2027-01-01. */
   betaalStartDate: string;
-  /**
-   * Mitti's Kheti Pathshala lessons are farming advice, so each one stays
-   * hidden until an agriculture expert has checked it. Env
-   * MITTI_LESSONS_CHECKED: lesson ids the expert has checked, comma-separated
-   * ("all" = every lesson). Env MITTI_LESSONS_SHOW_DRAFTS: show unchecked
-   * lessons too, marked "draft" (default true outside production, false in
-   * production).
-   */
-  mittiLessonsChecked: string[];
-  mittiLessonsShowDrafts: boolean;
   /**
    * Dharmakshetra's story text (still scenes, the Gita scene and the Kaurava
    * roster) is a draft until a Mahabharata scholar checks it, so it stays
@@ -3458,8 +3444,6 @@ export const config: AppConfig = {
     levelRewardStep: parsePositiveInt(process.env.GAMES_LEVEL_REWARD_STEP, 2),
     awaazDailyCoinLimit: parsePositiveInt(process.env.GAMES_AWAAZ_DAILY_COIN_LIMIT, 2_000),
     vanaraDailyCoinLimit: parsePositiveInt(process.env.GAMES_VANARA_DAILY_COIN_LIMIT, 2_000),
-    mittiDailyCoinLimit: parsePositiveInt(process.env.GAMES_MITTI_DAILY_COIN_LIMIT, 2_000),
-    teerDailyCoinLimit: parsePositiveInt(process.env.GAMES_TEER_DAILY_COIN_LIMIT, 2_000),
     betaalDailyCoinLimit: parsePositiveInt(process.env.GAMES_BETAAL_DAILY_COIN_LIMIT, 1_000),
     vanikDailyCoinLimit: parsePositiveInt(process.env.GAMES_VANIK_DAILY_COIN_LIMIT, 2_000),
     scamDailyCoinLimit: parsePositiveInt(process.env.GAMES_SCAM_DAILY_COIN_LIMIT, 2_000),
@@ -3495,8 +3479,6 @@ export const config: AppConfig = {
     sanjOutbreakCoins: parsePositiveInt(process.env.GAMES_SANJ_OUTBREAK_COINS, 100),
     betaalRiddleCoins: parsePositiveInt(process.env.GAMES_BETAAL_RIDDLE_COINS, 50),
     betaalStartDate: /^\d{4}-\d{2}-\d{2}$/.test(process.env.BETAAL_START_DATE ?? "") ? process.env.BETAAL_START_DATE! : "2027-01-01",
-    mittiLessonsChecked: (process.env.MITTI_LESSONS_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 500),
-    mittiLessonsShowDrafts: process.env.MITTI_LESSONS_SHOW_DRAFTS ? process.env.MITTI_LESSONS_SHOW_DRAFTS === "true" : nodeEnv !== "production",
     dharmaStoryChecked: (process.env.DHARMA_STORY_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),
     dharmaStoryShowDrafts: process.env.DHARMA_STORY_SHOW_DRAFTS ? process.env.DHARMA_STORY_SHOW_DRAFTS === "true" : nodeEnv !== "production",
     indusNotesChecked: (process.env.INDUS_NOTES_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),

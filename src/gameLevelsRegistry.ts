@@ -49,18 +49,6 @@ gameLevelsRouter.put("/games/classic-bests", requireJwtAuth, async (req: Request
   }
 });
 
-// Mitti round 8: which Kheti Pathshala lessons the app may show (checked by an agriculture expert, or drafts on a test server).
-gameLevelsRouter.get("/games/mitti/lessons", requireJwtAuth, async (req: Request, res: Response) => {
-  const me = req.authUser!.userId;
-  try {
-    if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
-    res.json({ success: true, checked: config.gamesReward.mittiLessonsChecked, showDrafts: config.gamesReward.mittiLessonsShowDrafts });
-  } catch (e) {
-    logWarn("mitti lessons config failed", { error: (e as Error).name });
-    res.status(500).json({ success: false, error: "Something went wrong." });
-  }
-});
-
 // Dharmakshetra round 7: which story scenes the app may show (checked by a Mahabharata scholar, or drafts on a test server).
 gameLevelsRouter.get("/games/dharma/story", requireJwtAuth, async (req: Request, res: Response) => {
   const me = req.authUser!.userId;

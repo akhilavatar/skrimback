@@ -32,10 +32,6 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number }> = {
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`awaaz_w${i + 1}`, { maxLevel: 1_000 }])),
   // Vanara Veer: 10 kingdoms of 1,000 levels, one progress row per kingdom.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`vanara_k${i + 1}`, { maxLevel: 1_000 }])),
-  // Mitti: 10 regions of 1,000 seasons, one progress row per region.
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`mitti_r${i + 1}`, { maxLevel: 1_000 }])),
-  // Swayamvar Teer: 10 arenas of 1,000 levels, one progress row per arena.
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`teer_a${i + 1}`, { maxLevel: 1_000 }])),
   // Vikram aur Betaal: 10 trees of 1,000 puzzles, one progress row per tree.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`betaal_t${i + 1}`, { maxLevel: 1_000 }])),
   // Vanik: 10 regions of 1,000 scenarios, one progress row per region.
@@ -97,29 +93,6 @@ function vanaraKingdomNumber(gameType: string): number {
   return m ? Number(m[1]) : 0;
 }
 
-/** Mitti: seasons 1 to 10,000 in regions of 1,000; a region opens after season 100 of the one before. */
-export const MITTI_REGION_SIZE = 1_000;
-export const MITTI_REGIONS = 10;
-export const MITTI_UNLOCK_AFTER = 100;
-/** Overall season (1 to 10,000) -> its region's progress id and the season inside that region. */
-export function mittiRegionOf(level: number): { progressId: string; region: number; localLevel: number } {
-  const region = Math.min(MITTI_REGIONS, Math.max(1, Math.ceil(level / MITTI_REGION_SIZE)));
-  return { progressId: `mitti_r${region}`, region, localLevel: level - (region - 1) * MITTI_REGION_SIZE };
-}
-function mittiRegionNumber(gameType: string): number {
-  const m = /^mitti_r(\d+)$/.exec(gameType);
-  return m ? Number(m[1]) : 0;
-}
-
-/** Swayamvar Teer: levels 1 to 10,000 in arenas of 1,000; an arena opens after level 100 of the one before. */
-export const TEER_ARENA_SIZE = 1_000;
-export const TEER_ARENAS = 10;
-export const TEER_UNLOCK_AFTER = 100;
-/** Overall level (1 to 10,000) -> its arena's progress id and the level inside that arena. */
-export function teerArenaOf(level: number): { progressId: string; arena: number; localLevel: number } {
-  const arena = Math.min(TEER_ARENAS, Math.max(1, Math.ceil(level / TEER_ARENA_SIZE)));
-  return { progressId: `teer_a${arena}`, arena, localLevel: level - (arena - 1) * TEER_ARENA_SIZE };
-}
 /** Vikram aur Betaal: puzzles 1 to 10,000 in trees of 1,000; a tree opens after puzzle 100 of the one before. */
 export const BETAAL_TREE_SIZE = 1_000;
 export const BETAAL_TREES = 10;
@@ -262,11 +235,6 @@ function partNumber(gameType: string, prefix: string): number {
   return m ? Number(m[1]) : 0;
 }
 
-function teerArenaNumber(gameType: string): number {
-  const m = /^teer_a(\d+)$/.exec(gameType);
-  return m ? Number(m[1]) : 0;
-}
-
 export class LevelError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -302,18 +270,6 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (kingdom > 1) {
     const before = await getProgress(userId, `vanara_k${kingdom - 1}`);
     if (before.highestLevel < VANARA_UNLOCK_AFTER) throw new LevelError(409, `Clear level ${VANARA_UNLOCK_AFTER} of the kingdom before to open this one.`);
-  }
-  // Mitti: region 2 and later open only after season 100 of the region before.
-  const region = mittiRegionNumber(gameType);
-  if (region > 1) {
-    const before = await getProgress(userId, `mitti_r${region - 1}`);
-    if (before.highestLevel < MITTI_UNLOCK_AFTER) throw new LevelError(409, `Finish season ${MITTI_UNLOCK_AFTER} of the region before to open this one.`);
-  }
-  // Swayamvar Teer: arena 2 and later open only after level 100 of the arena before.
-  const arena = teerArenaNumber(gameType);
-  if (arena > 1) {
-    const before = await getProgress(userId, `teer_a${arena - 1}`);
-    if (before.highestLevel < TEER_UNLOCK_AFTER) throw new LevelError(409, `Clear level ${TEER_UNLOCK_AFTER} of the arena before to open this one.`);
   }
   // Vikram aur Betaal: tree 2 and later open only after puzzle 100 of the tree before.
   const tree = betaalTreeNumber(gameType);
