@@ -8,6 +8,8 @@
 //   POST /games/betaal/tales/:id/vote  — {choice}: your answer to a tale's
 //        question (the first counts); returns how many picked each choice.
 //   GET  /games/betaal/tales/:id/votes — the same counts, without answering.
+//   GET  /games/betaal/friends         — your streak and the streaks of the
+//        people you follow (round 8).
 // Which choice is right is only sent back after you answer.
 // -----------------------------------------------------------------------------
 import { Router } from "express";
@@ -17,7 +19,7 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logWarn } from "./logger.js";
-import { answerToday, answerWeek, BETAAL_LANGS, BetaalError, getToday, getWeek } from "./services/betaalService.js";
+import { answerToday, answerWeek, BETAAL_LANGS, BetaalError, getFriendStreaks, getToday, getWeek } from "./services/betaalService.js";
 import { getTaleVotes, voteTale } from "./services/betaalTalesService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-betaal-read");
@@ -99,4 +101,13 @@ betaalRouter.get("/games/betaal/tales/:id/votes", requireJwtAuth, async (req: Re
     if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
     res.json({ success: true, result: await getTaleVotes(id.data) });
   } catch (e) { fail(res, e, "tale votes"); }
+});
+
+// Round 8: the friends' streak board (you and the people you follow).
+betaalRouter.get("/games/betaal/friends", requireJwtAuth, async (req: Request, res: Response) => {
+  const me = req.authUser!.userId;
+  try {
+    if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, result: await getFriendStreaks(me) });
+  } catch (e) { fail(res, e, "friends"); }
 });

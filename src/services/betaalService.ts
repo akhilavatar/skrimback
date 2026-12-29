@@ -89,6 +89,8 @@ export interface BetaalToday {
   best: number;
   /** True when this week's free second chance hasn't been used. */
   secondChance: boolean;
+  /** Round 8, once you've answered: how many answered tonight and what share got it right (null until 20 have). */
+  stats: null | { total: number; rightPct: number | null };
 }
 
 function present(day: string, lang: BetaalLang) {
@@ -111,7 +113,40 @@ export async function getToday(userId: string, lang: BetaalLang, nowMs = Date.no
     answered: mine ? { choice: mine.choice, correct: mine.correct, answer: p.answer, why: p.riddle.why, saved: mine.saved } : null,
     streak, best,
     secondChance: !rows.some((r) => r.saved && r.day >= week),
+    stats: mine ? await nightStats(day) : null,
   };
+}
+
+/** Round 8: how tonight's riddle went for everyone (counts only). */
+export async function nightStats(day: string): Promise<{ total: number; rightPct: number | null }> {
+  const r = await pool.query<{ total: string; right: string }>(
+    `SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE correct) AS right FROM betaal_daily_answers WHERE day = $1`, [day]);
+  return statsOf(Number(r.rows[0]?.total ?? 0), Number(r.rows[0]?.right ?? 0));
+}
+/** The share who got it right, as a whole percent, or null while fewer than `min` have answered. */
+export function statsOf(total: number, right: number, min = 20): { total: number; rightPct: number | null } {
+  return { total, rightPct: total >= min ? Math.round((right / total) * 100) : null };
+}
+
+/**
+ * Round 8: the daily streaks of you and the people you follow, longest first. A streak counts
+ * while it is alive (kept tonight or last night). Only people you follow are listed.
+ */
+export interface FriendStreak { rank: number; isMe: boolean; displayName: string | null; username: string | null; avatarUrl: string | null; streak: number }
+export async function getFriendStreaks(userId: string, nowMs = Date.now(), limit = 30): Promise<FriendStreak[]> {
+  const today = istDay(nowMs), yesterday = addDays(today, -1);
+  const r = await pool.query<{ user_id: string; streak: number; display_name: string | null; username: string | null; avatar_url: string | null }>(
+    `SELECT s.user_id, s.score AS streak, u.display_name, u.username, u.avatar_url
+       FROM (SELECT DISTINCT ON (user_id) user_id, score, session_token FROM game_scores
+              WHERE game_type = 'betaal_daily'
+                AND (session_token = 'betaal-daily:' || user_id || ':' || $2 OR session_token = 'betaal-daily:' || user_id || ':' || $3)
+                AND (user_id = $1 OR user_id IN (SELECT followee_id FROM follows WHERE follower_id = $1))
+              ORDER BY user_id, session_token DESC) s
+       LEFT JOIN users u ON u.user_id = s.user_id
+      ORDER BY s.score DESC, s.user_id
+      LIMIT $4`,
+    [userId, today, yesterday, Math.min(Math.max(limit, 1), 50)]);
+  return r.rows.map((x, i) => ({ rank: i + 1, isMe: x.user_id === userId, displayName: x.display_name, username: x.username, avatarUrl: x.avatar_url, streak: Number(x.streak) }));
 }
 
 /** Coins for a right answer with this streak (counting today). */
@@ -166,9 +201,10 @@ export async function answerToday(userId: string, day: string, choice: number, l
 
 // ------------------------------------------------------------------ the weekly riddle
 // A harder riddle for the whole week (Monday to Sunday, India time). One try.
-// A right answer scores more the sooner in the week you solve it (1,000 at the
-// start, 5 less each hour, never below 100), goes on the weekly board, and
-// pays coins within the game's daily limit.
+// A right answer scores more the sooner in the week you solve it (1,000 on the
+// first day, 100 less each day after, never below 400; by the day, not the
+// minute, since round 8), goes on the weekly board, and pays coins within the
+// game's daily limit.
 
 /** Which weekly riddle a week gets (weeks counted from the start date's week). */
 export function weeklyNoFor(week: string, bankSize = WEEKLY_RIDDLES.length): number {
@@ -178,9 +214,14 @@ export function weeklyNoFor(week: string, bankSize = WEEKLY_RIDDLES.length): num
 /** Choice order for a week's riddle (different from the daily orders). */
 export function weeklyChoiceOrder(week: string): number[] { return choiceOrder(addDays(week, 3_000)); }
 
-/** Score for a right weekly answer, by hours since the week began. */
+/**
+ * Score for a right weekly answer (round 8): one try, so a right answer is worth a lot, and a
+ * little less each day of the week (1,000 on Monday down to 400 on Sunday). Not by the minute,
+ * so there is no rush to look the answer up.
+ */
 export function weeklyScore(secondsIntoWeek: number): number {
-  return Math.max(100, 1000 - 5 * Math.floor(secondsIntoWeek / 3600));
+  const day = Math.max(0, Math.floor(secondsIntoWeek / 86_400));
+  return Math.max(400, 1000 - 100 * day);
 }
 
 function weekStartMs(week: string): number { return dayMs(week) - IST_MS; }
