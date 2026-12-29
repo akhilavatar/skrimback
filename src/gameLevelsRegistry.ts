@@ -14,6 +14,7 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logWarn } from "./logger.js";
+import { claimGifts, getFriendFarm, KhetiError, listKhetiFriends, sendGift } from "./services/khetiFriendsService.js";
 import { clearSave, completeLevel, getClassicBests, getProgress, getSave, LEVEL_GAMES, LevelError, mergeClassicBests, putSave } from "./services/gameLevelsService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-game-levels-read");
@@ -59,6 +60,53 @@ gameLevelsRouter.get("/games/kheti/lessons", requireJwtAuth, async (req: Request
     logWarn("kheti lessons config failed", { error: (e as Error).name });
     res.status(500).json({ success: false, error: "Something went wrong." });
   }
+});
+
+// Kheti Duniya round 11: friends' farms (people you follow who follow you back). Farms are found by username, never by account id.
+const usernameSchema = z.object({ username: z.string().min(1).max(40).regex(/^[A-Za-z0-9._-]+$/) });
+const giftSchema = z.object({ kind: z.enum(["seeds", "water"]), crop: z.string().regex(/^[a-z]{2,20}$/).optional() });
+const khetiFail = (res: Response, e: unknown, what: string) => {
+  if (e instanceof KhetiError) return res.status(e.status).json({ success: false, error: e.message });
+  logWarn(`kheti ${what} failed`, { error: (e as Error).name });
+  return res.status(500).json({ success: false, error: "Something went wrong." });
+};
+
+gameLevelsRouter.get("/games/kheti/friends", requireJwtAuth, async (req: Request, res: Response) => {
+  const me = req.authUser!.userId;
+  try {
+    if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, friends: await listKhetiFriends(me) });
+  } catch (e) { khetiFail(res, e, "friends"); }
+});
+
+gameLevelsRouter.get("/games/kheti/farm/:username", requireJwtAuth, async (req: Request, res: Response) => {
+  const p = usernameSchema.safeParse(req.params);
+  if (!p.success) return res.status(400).json({ success: false, error: "Invalid username." });
+  const me = req.authUser!.userId;
+  try {
+    if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, farm: await getFriendFarm(me, p.data.username) });
+  } catch (e) { khetiFail(res, e, "farm"); }
+});
+
+gameLevelsRouter.post("/games/kheti/farm/:username/gift", requireJwtAuth, async (req: Request, res: Response) => {
+  const p = usernameSchema.safeParse(req.params);
+  const b = giftSchema.safeParse(req.body);
+  if (!p.success || !b.success) return res.status(400).json({ success: false, error: "Invalid request." });
+  const me = req.authUser!.userId;
+  try {
+    if (!(await writeLimiter.consume(me, config.gamesRateLimits.submit))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    await sendGift(me, p.data.username, b.data.kind, b.data.crop ?? null);
+    res.json({ success: true });
+  } catch (e) { khetiFail(res, e, "gift"); }
+});
+
+gameLevelsRouter.post("/games/kheti/gifts/claim", requireJwtAuth, async (req: Request, res: Response) => {
+  const me = req.authUser!.userId;
+  try {
+    if (!(await writeLimiter.consume(me, config.gamesRateLimits.submit))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, gifts: await claimGifts(me) });
+  } catch (e) { khetiFail(res, e, "gifts"); }
 });
 
 // Dharmakshetra round 7: which story scenes the app may show (checked by a Mahabharata scholar, or drafts on a test server).
