@@ -1207,22 +1207,12 @@ export interface GamesRewardConfig {
   vanaraDailyCoinLimit: number;
   /** Vikram aur Betaal: the most coins the daily riddle, the weekly riddle and the puzzle path pay one player in one India day. Env GAMES_BETAAL_DAILY_COIN_LIMIT, default 1,000. */
   betaalDailyCoinLimit: number;
-  /** Vanik (trading game, 10,000 scenarios): the most coins its solo scenarios pay one player in one India day. Games with friends pay no coins. Env GAMES_VANIK_DAILY_COIN_LIMIT, default 2,000. */
-  vanikDailyCoinLimit: number;
   /** UPI Scam Buster (10,000 rounds): the most coins its solo rounds pay one player in one India day. Family challenges pay no coins. Env GAMES_SCAM_DAILY_COIN_LIMIT, default 2,000. */
   scamDailyCoinLimit: number;
   /** Gully Cricket Super Over (10,000 overs): the most coins its solo overs pay one player in one India day. Friend challenges pay no coins. Env GAMES_GULLY_DAILY_COIN_LIMIT, default 2,000. */
   gullyDailyCoinLimit: number;
-  /** Dharmakshetra (10,000 levels): the most coins its solo levels pay one player in one India day. Env GAMES_DHARMA_DAILY_COIN_LIMIT, default 2,000. */
-  dharmaDailyCoinLimit: number;
-  /** Sanjeevani: Bharat Reborn (10,000 missions): the most coins its solo missions pay one player in one India day. Env GAMES_SANJ_DAILY_COIN_LIMIT, default 2,000. */
-  sanjDailyCoinLimit: number;
   /** India Unbound (10,000 cases): the most coins its solo cases pay one player in one India day. Env GAMES_UNBOUND_DAILY_COIN_LIMIT, default 2,000. */
   unboundDailyCoinLimit: number;
-  /** Shaadi Plate Stack: the most coins its solo plates pay one player in one India day. Env GAMES_PLATE_DAILY_COIN_LIMIT, default 2,000. */
-  plateDailyCoinLimit: number;
-  /** Shaadi Plate Stack: coins for the first checked win of the daily plate (inside the daily limit). Env GAMES_PLATE_DAILY_PLATE_COINS, default 120. */
-  plateDailyPlateCoins: number;
   /** Local Train Rush: the most coins its solo stations pay one player in one India day. Env GAMES_TRAIN_DAILY_COIN_LIMIT, default 2,000. */
   trainDailyCoinLimit: number;
   /** Bullet Train Sprint: the most coins its solo levels pay one player in one India day. Env GAMES_BULLET_DAILY_COIN_LIMIT, default 2,000. */
@@ -1233,16 +1223,10 @@ export interface GamesRewardConfig {
   autoDailyCoinLimit: number;
   /** Gaadi Park Karo: the most coins its solo levels pay one player in one India day. Env GAMES_PARK_DAILY_COIN_LIMIT, default 2,000. */
   parkDailyCoinLimit: number;
-  /** Chai Tapri Tycoon: the most coins its solo levels pay one player in one India day. Env GAMES_CHAI_DAILY_COIN_LIMIT, default 2,000. */
-  chaiDailyCoinLimit: number;
   /** Indus Seal Decoder: the most coins its solo levels pay one player in one India day. Env GAMES_INDUS_DAILY_COIN_LIMIT, default 2,000. */
   indusDailyCoinLimit: number;
-  /** Gaganyaan Docking: the most coins its solo levels pay one player in one India day. Env GAMES_DOCK_DAILY_COIN_LIMIT, default 2,000. */
-  dockDailyCoinLimit: number;
   /** Chandrayaan Rover Run: the most coins its solo levels pay one player in one India day. Env GAMES_ROVER_DAILY_COIN_LIMIT, default 2,000. */
   roverDailyCoinLimit: number;
-  /** Bharat 2047 City Builder: the most coins its solo levels pay one player in one India day. Env GAMES_CITY_DAILY_COIN_LIMIT, default 2,000. */
-  cityDailyCoinLimit: number;
   /** Local Train Rush: coins for the first checked win of the daily rush (inside the daily limit). Env GAMES_TRAIN_DAILY_RUSH_COINS, default 120. */
   trainDailyRushCoins: number;
   /** coins for the first won Bullet Train Sprint daily line of the day, inside its daily limit. Env GAMES_BULLET_DAILY_LINE_COINS, default 120. */
@@ -1253,37 +1237,18 @@ export interface GamesRewardConfig {
   autoDailyShiftCoins: number;
   /** coins for the first won Gaadi Park Karo daily spot of the day, inside its daily limit. Env GAMES_PARK_DAILY_SPOT_COINS, default 120. */
   parkDailySpotCoins: number;
-  /** coins for the first won Chai Tapri Tycoon daily rush of the day, inside its daily limit. Env GAMES_CHAI_DAILY_RUSH_COINS, default 120. */
-  chaiDailyRushCoins: number;
   /** coins for the first solved Indus Seal Decoder daily puzzle of the day, inside its daily limit. Env GAMES_INDUS_DAILY_PUZZLE_COINS, default 120. */
   indusDailyPuzzleCoins: number;
-  /** coins for the first Gaganyaan Docking daily docking of the day, inside its daily limit. Env GAMES_DOCK_DAILY_DOCKING_COINS, default 120. */
-  dockDailyDockingCoins: number;
   /** coins for the first Chandrayaan Rover Run daily drive of the day, inside its daily limit. Env GAMES_ROVER_DAILY_DRIVE_COINS, default 120. */
   roverDailyDriveCoins: number;
-  /** coins for the first Bharat 2047 City Builder daily city of the day, inside its daily limit. Env GAMES_CITY_DAILY_CITY_COINS, default 120. */
-  cityDailyCityCoins: number;
   /** coins for the first closed daily case of the day (round 19) */
   unboundDailyCaseCoins: number;
   /** coins for the first closed weekly city challenge of the week (round 19) */
   unboundWeeklyCoins: number;
-  /** Coins for the first Chakravyuha break of the day (within Dharmakshetra's daily limit). Env GAMES_DHARMA_CHAKRA_COINS. */
-  dharmaChakraCoins: number;
-  /** Coins for the first won Sanjeevani daily outbreak of the day (within Sanjeevani's daily limit). Env GAMES_SANJ_OUTBREAK_COINS. */
-  sanjOutbreakCoins: number;
   /** Vikram aur Betaal: coins for answering the daily riddle right, before the streak bonus. Env GAMES_BETAAL_RIDDLE_COINS, default 50. */
   betaalRiddleCoins: number;
   /** Vikram aur Betaal: the India date (YYYY-MM-DD) of riddle number 1. The bank runs in order from that day. Env BETAAL_START_DATE, default 2027-01-01. */
   betaalStartDate: string;
-  /**
-   * Dharmakshetra's story text (still scenes, the Gita scene and the Kaurava
-   * roster) is a draft until a Mahabharata scholar checks it, so it stays
-   * hidden until then. Env DHARMA_STORY_CHECKED: scene ids the scholar has
-   * checked, comma-separated ("all" = everything). Env
-   * DHARMA_STORY_SHOW_DRAFTS: show unchecked text too, marked "draft"
-   * (default true outside production, false in production). Trial levels
-   * are not affected.
-   */
   /**
    * Kheti Duniya's lessons and farming notes are farming advice, so each one
    * stays hidden until an agriculture expert has checked it. Env
@@ -1293,8 +1258,6 @@ export interface GamesRewardConfig {
    */
   khetiLessonsChecked: string[];
   khetiLessonsShowDrafts: boolean;
-  dharmaStoryChecked: string[];
-  dharmaStoryShowDrafts: boolean;
   /**
    * Indus Seal Decoder's city stories and history notes are drafts until an
    * archaeologist checks them, so they stay hidden until then. Env
@@ -1305,6 +1268,12 @@ export interface GamesRewardConfig {
    */
   indusNotesChecked: string[];
   indusNotesShowDrafts: boolean;
+  /**
+   * Chandrayaan Rover Run's Moon notes are drafts until someone who knows
+   * spaceflight checks them. Env SPACE_NOTES_CHECKED: checked note ids,
+   * comma-separated ("all" = everything). Env SPACE_NOTES_SHOW_DRAFTS: show
+   * unchecked notes too, marked "draft" (default true outside production).
+   */
   spaceNotesChecked: string[];
   spaceNotesShowDrafts: boolean;
 }
@@ -3457,44 +3426,29 @@ export const config: AppConfig = {
     khetiDailyCoinLimit: parsePositiveInt(process.env.GAMES_KHETI_DAILY_COIN_LIMIT, 300),
     vanaraDailyCoinLimit: parsePositiveInt(process.env.GAMES_VANARA_DAILY_COIN_LIMIT, 2_000),
     betaalDailyCoinLimit: parsePositiveInt(process.env.GAMES_BETAAL_DAILY_COIN_LIMIT, 1_000),
-    vanikDailyCoinLimit: parsePositiveInt(process.env.GAMES_VANIK_DAILY_COIN_LIMIT, 2_000),
     scamDailyCoinLimit: parsePositiveInt(process.env.GAMES_SCAM_DAILY_COIN_LIMIT, 2_000),
     gullyDailyCoinLimit: parsePositiveInt(process.env.GAMES_GULLY_DAILY_COIN_LIMIT, 2_000),
-    dharmaDailyCoinLimit: parsePositiveInt(process.env.GAMES_DHARMA_DAILY_COIN_LIMIT, 2_000),
-    sanjDailyCoinLimit: parsePositiveInt(process.env.GAMES_SANJ_DAILY_COIN_LIMIT, 2_000),
     unboundDailyCoinLimit: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_COIN_LIMIT, 2_000),
-    plateDailyCoinLimit: parsePositiveInt(process.env.GAMES_PLATE_DAILY_COIN_LIMIT, 2_000),
-    plateDailyPlateCoins: parsePositiveInt(process.env.GAMES_PLATE_DAILY_PLATE_COINS, 120),
     trainDailyCoinLimit: parsePositiveInt(process.env.GAMES_TRAIN_DAILY_COIN_LIMIT, 2_000),
     bulletDailyCoinLimit: parsePositiveInt(process.env.GAMES_BULLET_DAILY_COIN_LIMIT, 2_000),
     rideDailyCoinLimit: parsePositiveInt(process.env.GAMES_RIDE_DAILY_COIN_LIMIT, 2_000),
     autoDailyCoinLimit: parsePositiveInt(process.env.GAMES_AUTO_DAILY_COIN_LIMIT, 2_000),
     parkDailyCoinLimit: parsePositiveInt(process.env.GAMES_PARK_DAILY_COIN_LIMIT, 2_000),
-    chaiDailyCoinLimit: parsePositiveInt(process.env.GAMES_CHAI_DAILY_COIN_LIMIT, 2_000),
     indusDailyCoinLimit: parsePositiveInt(process.env.GAMES_INDUS_DAILY_COIN_LIMIT, 2_000),
-    dockDailyCoinLimit: parsePositiveInt(process.env.GAMES_DOCK_DAILY_COIN_LIMIT, 2_000),
     roverDailyCoinLimit: parsePositiveInt(process.env.GAMES_ROVER_DAILY_COIN_LIMIT, 2_000),
-    cityDailyCoinLimit: parsePositiveInt(process.env.GAMES_CITY_DAILY_COIN_LIMIT, 2_000),
     trainDailyRushCoins: parsePositiveInt(process.env.GAMES_TRAIN_DAILY_RUSH_COINS, 120),
     bulletDailyLineCoins: parsePositiveInt(process.env.GAMES_BULLET_DAILY_LINE_COINS, 120),
     rideDailyRideCoins: parsePositiveInt(process.env.GAMES_RIDE_DAILY_RIDE_COINS, 120),
     autoDailyShiftCoins: parsePositiveInt(process.env.GAMES_AUTO_DAILY_SHIFT_COINS, 120),
     parkDailySpotCoins: parsePositiveInt(process.env.GAMES_PARK_DAILY_SPOT_COINS, 120),
-    chaiDailyRushCoins: parsePositiveInt(process.env.GAMES_CHAI_DAILY_RUSH_COINS, 120),
     indusDailyPuzzleCoins: parsePositiveInt(process.env.GAMES_INDUS_DAILY_PUZZLE_COINS, 120),
-    dockDailyDockingCoins: parsePositiveInt(process.env.GAMES_DOCK_DAILY_DOCKING_COINS, 120),
     roverDailyDriveCoins: parsePositiveInt(process.env.GAMES_ROVER_DAILY_DRIVE_COINS, 120),
-    cityDailyCityCoins: parsePositiveInt(process.env.GAMES_CITY_DAILY_CITY_COINS, 120),
     unboundDailyCaseCoins: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_CASE_COINS, 150),
     unboundWeeklyCoins: parsePositiveInt(process.env.GAMES_UNBOUND_WEEKLY_COINS, 400),
-    dharmaChakraCoins: parsePositiveInt(process.env.GAMES_DHARMA_CHAKRA_COINS, 100),
-    sanjOutbreakCoins: parsePositiveInt(process.env.GAMES_SANJ_OUTBREAK_COINS, 100),
     betaalRiddleCoins: parsePositiveInt(process.env.GAMES_BETAAL_RIDDLE_COINS, 50),
     betaalStartDate: /^\d{4}-\d{2}-\d{2}$/.test(process.env.BETAAL_START_DATE ?? "") ? process.env.BETAAL_START_DATE! : "2027-01-01",
     khetiLessonsChecked: (process.env.KHETI_LESSONS_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),
     khetiLessonsShowDrafts: process.env.KHETI_LESSONS_SHOW_DRAFTS ? process.env.KHETI_LESSONS_SHOW_DRAFTS === "true" : nodeEnv !== "production",
-    dharmaStoryChecked: (process.env.DHARMA_STORY_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),
-    dharmaStoryShowDrafts: process.env.DHARMA_STORY_SHOW_DRAFTS ? process.env.DHARMA_STORY_SHOW_DRAFTS === "true" : nodeEnv !== "production",
     indusNotesChecked: (process.env.INDUS_NOTES_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),
     indusNotesShowDrafts: process.env.INDUS_NOTES_SHOW_DRAFTS ? process.env.INDUS_NOTES_SHOW_DRAFTS === "true" : nodeEnv !== "production",
     spaceNotesChecked: (process.env.SPACE_NOTES_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),

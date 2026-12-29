@@ -1,6 +1,6 @@
 // -----------------------------------------------------------------------------
-// Daily plate (Shaadi Plate Stack) and daily rush (Local Train Rush) routes,
-// all for a signed-in player (:game is plate or train):
+// Daily rush (Local Train Rush) and the arcade games' daily level routes,
+// all for a signed-in player (:game is train or an arcade game's key):
 //   GET  /games/:game/daily/today — your best checked run today, your place on
 //        the day's board and how many have played.
 //   POST /games/:game/daily       — {day, inputs}: the server replays the

@@ -109,18 +109,6 @@ gameLevelsRouter.post("/games/kheti/gifts/claim", requireJwtAuth, async (req: Re
   } catch (e) { khetiFail(res, e, "gifts"); }
 });
 
-// Dharmakshetra round 7: which story scenes the app may show (checked by a Mahabharata scholar, or drafts on a test server).
-gameLevelsRouter.get("/games/dharma/story", requireJwtAuth, async (req: Request, res: Response) => {
-  const me = req.authUser!.userId;
-  try {
-    if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
-    res.json({ success: true, checked: config.gamesReward.dharmaStoryChecked, showDrafts: config.gamesReward.dharmaStoryShowDrafts });
-  } catch (e) {
-    logWarn("dharma story config failed", { error: (e as Error).name });
-    res.status(500).json({ success: false, error: "Something went wrong." });
-  }
-});
-
 // Indus Seal Decoder round 4: which city notes the app may show (checked by an archaeologist, or drafts on a test server).
 gameLevelsRouter.get("/games/indus/notes", requireJwtAuth, async (req: Request, res: Response) => {
   const me = req.authUser!.userId;
@@ -133,7 +121,7 @@ gameLevelsRouter.get("/games/indus/notes", requireJwtAuth, async (req: Request, 
   }
 });
 
-// Gaganyaan Docking round 7 (and Chandrayaan Rover Run later): which space science notes the app may show (checked by someone who knows spaceflight, or drafts on a test server).
+// Chandrayaan Rover Run: which Moon notes the app may show (checked by someone who knows spaceflight, or drafts on a test server).
 gameLevelsRouter.get("/games/space/notes", requireJwtAuth, async (req: Request, res: Response) => {
   const me = req.authUser!.userId;
   try {

@@ -1,7 +1,7 @@
 // -----------------------------------------------------------------------------
-// PART 174 — the nine games, round 0: Bullet Train Sprint, Ghat Road Rider,
-// Auto Wala, Gaadi Park Karo, Chai Tapri Tycoon, Indus Seal Decoder,
-// Gaganyaan Docking, Chandrayaan Rover Run and Bharat 2047 City Builder.
+// PART 174 — the arcade games, round 0: Bullet Train Sprint, Ghat Road Rider,
+// Auto Wala, Gaadi Park Karo, Indus Seal Decoder and Chandrayaan Rover Run
+// (Chai Tapri Tycoon, Gaganyaan Docking and Bharat 2047 City Builder were removed).
 // Each game's score types save, the daily types are refused (the server
 // writes them after replaying a run), progress is kept per part of 1,000
 // levels, a part opens after level 100 of the one before, and each game's
@@ -15,7 +15,7 @@ import { levelCoinReward, nineKeyOf } from "../src/services/gamesService.js";
 import { NINE_GAMES, ninePartOf } from "../src/services/gameLevelsService.js";
 import { config } from "../src/config.js";
 
-describe("Part 174 — the nine games, round 0", () => {
+describe("Part 174 — the arcade games, round 0", () => {
   let server: TestServerHandle;
   const stamp = Date.now().toString(36);
   const u = `part174-a-${stamp}`;
@@ -35,10 +35,11 @@ describe("Part 174 — the nine games, round 0", () => {
     await pool.query(`DELETE FROM coin_transactions WHERE user_id LIKE 'part174-%'`).catch(() => {});
   });
 
-  it("knows the nine games and maps overall levels to parts of 1,000", () => {
-    expect(NINE_GAMES.map((g) => g.key)).toEqual(["bullet", "ride", "auto", "park", "chai", "indus", "dock", "rover", "city"]);
+  it("knows the arcade games and maps overall levels to parts of 1,000", () => {
+    expect(NINE_GAMES.map((g) => g.key)).toEqual(["bullet", "ride", "auto", "park", "indus", "rover"]);
     expect(ninePartOf("bullet", 1)).toEqual({ progressId: "bullet_l1", part: 1, localLevel: 1 });
-    expect(ninePartOf("city", 10_000)).toEqual({ progressId: "city_r10", part: 10, localLevel: 1_000 });
+    expect(ninePartOf("rover", 10_000)).toEqual({ progressId: "rover_r10", part: 10, localLevel: 1_000 });
+    expect(ninePartOf("city", 1)).toBeNull();
     expect(ninePartOf("ride", 1_001)).toEqual({ progressId: "ride_r2", part: 2, localLevel: 1 });
     expect(ninePartOf("plate", 1)).toBeNull();
     expect(nineKeyOf("park_weekly")).toBe("park");
@@ -63,10 +64,10 @@ describe("Part 174 — the nine games, round 0", () => {
   });
 
   it("part 2 stays closed until level 100 of part 1", async () => {
-    expect((await http("POST", "/games/city_r2/levels/1/complete", { stars: 1, score: 10 })).status).toBe(409);
-    await http("POST", "/games/city_r1/levels/1/complete", { stars: 1, score: 10 });
-    await pool.query(`UPDATE game_level_progress SET highest_level = 100 WHERE user_id = $1 AND game_type = 'city_r1'`, [u]);
-    expect((await http("POST", "/games/city_r2/levels/1/complete", { stars: 1, score: 10 })).status).toBe(200);
+    expect((await http("POST", "/games/rover_r2/levels/1/complete", { stars: 1, score: 10 })).status).toBe(409);
+    await http("POST", "/games/rover_r1/levels/1/complete", { stars: 1, score: 10 });
+    await pool.query(`UPDATE game_level_progress SET highest_level = 100 WHERE user_id = $1 AND game_type = 'rover_r1'`, [u]);
+    expect((await http("POST", "/games/rover_r2/levels/1/complete", { stars: 1, score: 10 })).status).toBe(200);
   });
 
   it("each game has its own daily coin limit", async () => {

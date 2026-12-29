@@ -32,24 +32,17 @@ export const GAME_TYPES = [
   // Vikram aur Betaal: a puzzle path level; the daily riddle streak and the weekly riddle are
   // scored by the server when you answer (they can't be started or submitted from the app).
   "betaal_puzzle", "betaal_daily", "betaal_weekly",
-  // Vanik (trading strategy game): a scenario, the daily scenario, the weekly region challenge.
-  "vanik_play", "vanik_daily", "vanik_weekly",
   // UPI Scam Buster (spot the fake message): a round, the daily round, the weekly family challenge.
   "scam_play", "scam_daily", "scam_weekly",
   // Gully Cricket Super Over (one-tap batting): an over, the daily super over, the weekly group challenge.
   "gully_play", "gully_daily", "gully_weekly",
-  // Dharmakshetra (Mahabharata): a level, the daily trial, the weekly challenge.
-  "dharma_play", "dharma_daily", "dharma_weekly", "dharma_chakra",
-  // Sanjeevani: Bharat Reborn (zombie survival): a mission, the daily outbreak, the weekly horde.
-  "sanj_play", "sanj_daily", "sanj_weekly",
   // India Unbound (Crime Branch cases): a case, the daily case, the weekly city challenge.
   "unbound_play", "unbound_daily", "unbound_weekly",
-  // Shaadi Plate Stack (a plate, the daily plate, the weekly challenge) and Local Train Rush (a station, the daily rush, the weekly challenge).
-  "plate_play", "plate_daily", "plate_weekly", "train_play", "train_daily", "train_weekly",
-  // Nine more games (a level, the daily level, the weekly challenge each): Bullet Train Sprint, Ghat Road Rider,
-  // Auto Wala, Gaadi Park Karo, Chai Tapri Tycoon, Indus Seal Decoder, Gaganyaan Docking, Chandrayaan Rover Run,
-  // Bharat 2047 City Builder.
-  "bullet_play", "bullet_daily", "bullet_weekly", "ride_play", "ride_daily", "ride_weekly", "auto_play", "auto_daily", "auto_weekly", "park_play", "park_daily", "park_weekly", "chai_play", "chai_daily", "chai_weekly", "indus_play", "indus_daily", "indus_weekly", "dock_play", "dock_daily", "dock_weekly", "rover_play", "rover_daily", "rover_weekly", "city_play", "city_daily", "city_weekly",
+  // Local Train Rush (a station, the daily rush, the weekly challenge).
+  "train_play", "train_daily", "train_weekly",
+  // The arcade games (a level, the daily level, the weekly challenge each): Bullet Train Sprint, Ghat Road Rider,
+  // Auto Wala, Gaadi Park Karo, Indus Seal Decoder, Chandrayaan Rover Run.
+  "bullet_play", "bullet_daily", "bullet_weekly", "ride_play", "ride_daily", "ride_weekly", "auto_play", "auto_daily", "auto_weekly", "park_play", "park_daily", "park_weekly", "indus_play", "indus_daily", "indus_weekly", "rover_play", "rover_daily", "rover_weekly",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -102,10 +95,6 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   betaal_puzzle: 1_000,
   betaal_daily: 100_000,
   betaal_weekly: 1_000,
-  // Vanik: Pratishtha (good name) at the end of a scenario, plus the goal bonus.
-  vanik_play: 10_000,
-  vanik_daily: 10_000,
-  vanik_weekly: 10_000,
   // UPI Scam Buster: up to 12 items of 100 points plus a speed bonus of up to 50, and a perfect-round bonus.
   scam_play: 2_000,
   scam_daily: 2_000,
@@ -114,27 +103,15 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   gully_play: 1_000,
   gully_daily: 1_000,
   gully_weekly: 1_000,
-  // Dharmakshetra: 50 a defeated foe, 40 a heart left, up to 300 for time, 150 for a clean win.
-  dharma_play: 3_000,
-  dharma_daily: 3_000,
-  dharma_weekly: 3_000,
-  dharma_chakra: 1_000,
-  // Sanjeevani: 60 a person rescued, 40 a team heart left, up to 300 for time, supplies, 200 for nobody lost.
-  sanj_play: 3_000,
-  sanj_daily: 3_000,
-  sanj_weekly: 3_000,
   // India Unbound: 300 a stage done well (5 stages), up to 500 for evidence, 500 for a clean arrest and no bystander hurt.
   unbound_play: 3_000,
   unbound_daily: 3_000,
   unbound_weekly: 3_000,
-  // Shaadi Plate Stack and Local Train Rush: up to 3,000 a level (goal, stars, bonuses).
-  plate_play: 3_000,
-  plate_daily: 3_000,
-  plate_weekly: 3_000,
+  // Local Train Rush: up to 3,000 a level (goal, stars, bonuses).
   train_play: 3_000,
   train_daily: 3_000,
   train_weekly: 3_000,
-  // The nine games: up to 3,000 a level (goal, stars, bonuses).
+  // The arcade games: up to 3,000 a level (goal, stars, bonuses).
   bullet_play: 3_000,
   bullet_daily: 3_000,
   bullet_weekly: 3_000,
@@ -147,21 +124,12 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   park_play: 3_000,
   park_daily: 3_000,
   park_weekly: 3_000,
-  chai_play: 3_000,
-  chai_daily: 3_000,
-  chai_weekly: 3_000,
   indus_play: 3_000,
   indus_daily: 3_000,
   indus_weekly: 3_000,
-  dock_play: 3_000,
-  dock_daily: 3_000,
-  dock_weekly: 3_000,
   rover_play: 3_000,
   rover_daily: 3_000,
   rover_weekly: 3_000,
-  city_play: 3_000,
-  city_daily: 3_000,
-  city_weekly: 3_000,
 };
 
 export const gameTypeParamSchema = z.object({
