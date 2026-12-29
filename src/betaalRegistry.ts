@@ -5,6 +5,9 @@
 //   POST /games/betaal/answer          — {day, choice, lang?}: one try a day.
 //   GET  /games/betaal/week            — this week's harder riddle.
 //   POST /games/betaal/week/answer     — {week, choice}: one try a week.
+//   POST /games/betaal/tales/:id/vote  — {choice}: your answer to a tale's
+//        question (the first counts); returns how many picked each choice.
+//   GET  /games/betaal/tales/:id/votes — the same counts, without answering.
 // Which choice is right is only sent back after you answer.
 // -----------------------------------------------------------------------------
 import { Router } from "express";
@@ -15,6 +18,7 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logWarn } from "./logger.js";
 import { answerToday, answerWeek, BETAAL_LANGS, BetaalError, getToday, getWeek } from "./services/betaalService.js";
+import { getTaleVotes, voteTale } from "./services/betaalTalesService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-betaal-read");
 const answerLimiter = new TokenBucketRateLimiter("http-betaal-answer");
@@ -70,4 +74,29 @@ betaalRouter.post("/games/betaal/week/answer", requireJwtAuth, async (req: Reque
     if (!(await answerLimiter.consume(me, config.gamesRateLimits.submit))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
     res.json({ success: true, result: await answerWeek(me, body.data.week, body.data.choice) });
   } catch (e) { fail(res, e, "week answer"); }
+});
+
+// Round 6: how players answered the tales' questions (counts only, never who).
+const taleIdSchema = z.coerce.number().int().min(1).max(100);
+const taleVoteSchema = z.object({ choice: z.number().int().min(0).max(5) });
+
+betaalRouter.post("/games/betaal/tales/:id/vote", requireJwtAuth, async (req: Request, res: Response) => {
+  const me = req.authUser!.userId;
+  const id = taleIdSchema.safeParse(req.params.id);
+  const body = taleVoteSchema.safeParse(req.body);
+  if (!id.success || !body.success) return res.status(400).json({ success: false, error: "Pick one of the answers." });
+  try {
+    if (!(await answerLimiter.consume(me, config.gamesRateLimits.submit))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, result: await voteTale(me, id.data, body.data.choice) });
+  } catch (e) { fail(res, e, "tale vote"); }
+});
+
+betaalRouter.get("/games/betaal/tales/:id/votes", requireJwtAuth, async (req: Request, res: Response) => {
+  const me = req.authUser!.userId;
+  const id = taleIdSchema.safeParse(req.params.id);
+  if (!id.success) return res.status(404).json({ success: false, error: "No such tale." });
+  try {
+    if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, result: await getTaleVotes(id.data) });
+  } catch (e) { fail(res, e, "tale votes"); }
 });
