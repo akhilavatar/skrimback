@@ -49,6 +49,18 @@ gameLevelsRouter.put("/games/classic-bests", requireJwtAuth, async (req: Request
   }
 });
 
+// Kheti Duniya round 1: which lessons and farming notes the app may show (checked by an agriculture expert, or drafts on a test server).
+gameLevelsRouter.get("/games/kheti/lessons", requireJwtAuth, async (req: Request, res: Response) => {
+  const me = req.authUser!.userId;
+  try {
+    if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, checked: config.gamesReward.khetiLessonsChecked, showDrafts: config.gamesReward.khetiLessonsShowDrafts });
+  } catch (e) {
+    logWarn("kheti lessons config failed", { error: (e as Error).name });
+    res.status(500).json({ success: false, error: "Something went wrong." });
+  }
+});
+
 // Dharmakshetra round 7: which story scenes the app may show (checked by a Mahabharata scholar, or drafts on a test server).
 gameLevelsRouter.get("/games/dharma/story", requireJwtAuth, async (req: Request, res: Response) => {
   const me = req.authUser!.userId;
