@@ -10,6 +10,8 @@
 //   GET  /games/betaal/tales/:id/votes — the same counts, without answering.
 //   GET  /games/betaal/friends         — your streak and the streaks of the
 //        people you follow (round 8).
+//   GET  /games/betaal/reminder        — your nightly reminder setting.
+//   PUT  /games/betaal/reminder        — {enabled, hour}: opt in or out (round 10).
 // Which choice is right is only sent back after you answer.
 // -----------------------------------------------------------------------------
 import { Router } from "express";
@@ -21,6 +23,7 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logWarn } from "./logger.js";
 import { answerToday, answerWeek, BETAAL_LANGS, BetaalError, getFriendStreaks, getToday, getWeek } from "./services/betaalService.js";
 import { getTaleVotes, voteTale } from "./services/betaalTalesService.js";
+import { getReminder, setReminder } from "./services/betaalReminderService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-betaal-read");
 const answerLimiter = new TokenBucketRateLimiter("http-betaal-answer");
@@ -110,4 +113,25 @@ betaalRouter.get("/games/betaal/friends", requireJwtAuth, async (req: Request, r
     if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
     res.json({ success: true, result: await getFriendStreaks(me) });
   } catch (e) { fail(res, e, "friends"); }
+});
+
+// Round 10: the nightly "Betaal is waiting" reminder, off unless the player turns it on.
+const reminderSchema = z.object({ enabled: z.boolean(), hour: z.number().int().min(0).max(23) });
+
+betaalRouter.get("/games/betaal/reminder", requireJwtAuth, async (req: Request, res: Response) => {
+  const me = req.authUser!.userId;
+  try {
+    if (!(await readLimiter.consume(me, config.gamesRateLimits.read))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, result: await getReminder(me) });
+  } catch (e) { fail(res, e, "reminder"); }
+});
+
+betaalRouter.put("/games/betaal/reminder", requireJwtAuth, async (req: Request, res: Response) => {
+  const me = req.authUser!.userId;
+  const body = reminderSchema.safeParse(req.body);
+  if (!body.success) return res.status(400).json({ success: false, error: "Pick on or off and an hour." });
+  try {
+    if (!(await answerLimiter.consume(me, config.gamesRateLimits.submit))) return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+    res.json({ success: true, result: await setReminder(me, body.data.enabled, body.data.hour) });
+  } catch (e) { fail(res, e, "reminder"); }
 });
