@@ -45,6 +45,7 @@ import { savedItemsRouter } from "./savedItemsRegistry.js";
 import { calendarRouter } from "./calendarRegistry.js";
 import { startCalendarReminderScheduler } from "./jobs/calendarReminderJob.js";
 import { startJyotishDailyPushScheduler } from "./jobs/jyotishDailyPushJob.js";
+import { startBetaalReminderScheduler } from "./jobs/betaalReminderJob.js";
 import { startRailRetentionScheduler } from "./jobs/railRetentionJob.js";
 import { startRailAlertScheduler } from "./jobs/railAlertJob.js";
 import { seedRailDemo } from "./services/rail/demoData.js";
@@ -4602,6 +4603,7 @@ heartbeatInterval.unref();
 // -----------------------------------------------------------------------------
 const calendarReminderScheduler = startCalendarReminderScheduler();
 const jyotishDailyPushScheduler = startJyotishDailyPushScheduler();
+const betaalReminderScheduler = startBetaalReminderScheduler();
 const railRetentionScheduler = startRailRetentionScheduler();
 const railAlertScheduler = startRailAlertScheduler();
 // Skrim Rail demo train (local testing only, RAIL_DEMO_DATA=true outside production).
@@ -4653,6 +4655,7 @@ function shutdown(signal: string): void {
   clearInterval(mentionSweepInterval);
   calendarReminderScheduler.stop();
   jyotishDailyPushScheduler.stop();
+  betaalReminderScheduler.stop();
   railRetentionScheduler.stop();
   railAlertScheduler.stop();
   blazeReminderScheduler.stop();

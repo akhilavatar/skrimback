@@ -184,6 +184,9 @@ export function buildPushContent(notification: Notification, actorName: string |
       return { title: "Request approved", body: `Your request to join ${worldName} was approved.` };
     case "world_join_denied":
       return { title: "Request declined", body: `Your request to join ${worldName} wasn't accepted this time.` };
+    case "betaal_waiting":
+      // Vikram aur Betaal round 10: the nightly reminder the player turned on.
+      return { title: "Vikram aur Betaal", body: "Betaal is waiting with tonight's riddle." };
     case "jyotish_daily": {
       // Jyotish Mitra round 9: no birth details, only the day's word and score.
       const label = metadata.label === "good" ? "A good day" : metadata.label === "mixed" ? "A mixed day" : "Go gently today";
