@@ -37,11 +37,12 @@ describe("Part 158 — Vikram aur Betaal weekly riddle and second year", () => {
     expect(weeks.size).toBe(52);
   });
 
-  it("scores the weekly riddle by how early it is solved", () => {
+  it("scores the weekly riddle by the day it is solved, not the minute (round 8)", () => {
     expect(weeklyScore(0)).toBe(1000);
-    expect(weeklyScore(3600 * 10)).toBe(950);
-    expect(weeklyScore(3600 * 167)).toBe(165);
-    expect(weeklyScore(3600 * 1000)).toBe(100);
+    expect(weeklyScore(3600 * 10)).toBe(1000);
+    expect(weeklyScore(3600 * 30)).toBe(900);
+    expect(weeklyScore(3600 * 167)).toBe(400);
+    expect(weeklyScore(3600 * 1000)).toBe(400);
   });
 
   it("sends the weekly riddle without the answer and takes one try", async () => {
@@ -54,7 +55,7 @@ describe("Part 158 — Vikram aur Betaal weekly riddle and second year", () => {
     const a = await http("POST", "/games/betaal/week/answer", { week, choice: right });
     expect(a.status).toBe(200);
     expect(a.j.result.answered.correct).toBe(true);
-    expect(a.j.result.answered.score).toBeGreaterThanOrEqual(100);
+    expect(a.j.result.answered.score).toBeGreaterThanOrEqual(400);
     expect((await http("POST", "/games/betaal/week/answer", { week, choice: right })).status).toBe(409);
   });
 });

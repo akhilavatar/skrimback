@@ -40,7 +40,7 @@ describe("Part 157 — Vikram aur Betaal riddle translations", () => {
         expect(new Set(r.a).size).toBe(4);
         expect(Number(no)).toBeLessThan(RIDDLES.length);
       }
-      expect(Object.keys(RIDDLES_I18N[lang]).length).toBeGreaterThanOrEqual(7);
+      expect(Object.keys(RIDDLES_I18N[lang]).length).toBe(RIDDLES.length); // round 8: all 730
     }
   });
 });
