@@ -263,9 +263,9 @@ export function isUnboundType(gameType: string): boolean {
   return gameType === "unbound_play" || gameType === "unbound_daily" || gameType === "unbound_weekly";
 }
 
-/** The Gully Cricket Super Over score types (an over, the daily super over, the weekly group challenge). */
+/** The Gully Cricket Super Over score types (an over, the daily super over, the weekly group challenge, the weekend league). */
 export function isGullyType(gameType: string): boolean {
-  return gameType === "gully_play" || gameType === "gully_daily" || gameType === "gully_weekly";
+  return gameType === "gully_play" || gameType === "gully_daily" || gameType === "gully_weekly" || gameType === "gully_league";
 }
 
 /** Score game type -> the id its level progress is kept under (gameLevelsService.ts's LEVEL_GAMES). */
@@ -423,7 +423,7 @@ const MAX_LEADERBOARD_LIMIT = 50;
  */
 export async function getLeaderboard(
   gameType: GameType,
-  options: { limit?: number; offset?: number; window?: "daily" | "week" | "all" } = {},
+  options: { limit?: number; offset?: number; window?: "daily" | "week" | "all"; scope?: "all" | "friends" | "city" } = {},
   viewerUserId?: string,
 ): Promise<LeaderboardEntry[]> {
   const limit = Math.min(Math.max(options.limit ?? DEFAULT_LEADERBOARD_LIMIT, 1), MAX_LEADERBOARD_LIMIT);
@@ -435,6 +435,23 @@ export async function getLeaderboard(
     : options.window === "week"
       ? "AND created_at >= ((date_trunc('week', (now() AT TIME ZONE 'Asia/Kolkata') - interval '6 hours') + interval '6 hours') AT TIME ZONE 'Asia/Kolkata')"
       : "";
+  // Gully Cricket round 6: a board of you and the people you follow, or of your city.
+  // "city" is the first part of the profile location (as Discover's "near you"), public
+  // profiles only, and you are always on your own board. Without a viewer, no filter.
+  const params: unknown[] = [gameType, limit, offset];
+  let who = "";
+  if (viewerUserId && options.scope === "friends") {
+    params.push(viewerUserId);
+    who = `AND (user_id = $${params.length} OR user_id IN (SELECT followee_id FROM follows WHERE follower_id = $${params.length}))`;
+  } else if (viewerUserId && options.scope === "city") {
+    params.push(viewerUserId);
+    const me = `$${params.length}`;
+    who = `AND (user_id = ${me} OR user_id IN (
+             SELECT c.user_id FROM users c, users v
+             WHERE v.user_id = ${me} AND NOT c.is_private
+               AND trim(split_part(coalesce(v.location, ''), ',', 1)) <> ''
+               AND lower(trim(split_part(coalesce(c.location, ''), ',', 1))) = lower(trim(split_part(coalesce(v.location, ''), ',', 1)))))`;
+  }
 
   const result = await pool.query<LeaderboardDbRow>(
     `SELECT best.user_id, best.score, best.achieved_at,
@@ -442,13 +459,13 @@ export async function getLeaderboard(
      FROM (
        SELECT DISTINCT ON (user_id) user_id, score, created_at AS achieved_at
        FROM game_scores
-       WHERE game_type = $1 ${since}
+       WHERE game_type = $1 ${since} ${who}
        ORDER BY user_id, score DESC, created_at DESC
      ) best
      LEFT JOIN users u ON u.user_id = best.user_id
      ORDER BY best.score DESC, best.achieved_at ASC
      LIMIT $2 OFFSET $3`,
-    [gameType, limit, offset],
+    params,
   );
 
   return result.rows.map((row, i) => ({
