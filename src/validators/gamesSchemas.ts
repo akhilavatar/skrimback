@@ -27,8 +27,6 @@ export const GAME_TYPES = [
   "awaaz_voice", "awaaz_touch", "awaaz_daily", "awaaz_endless",
   // Vanara Veer (monkey platformer): a level, and the daily challenge level.
   "vanara_play", "vanara_daily", "vanara_speed",
-  // Kheti Duniya (farming world): a lesson's 3-question check passed (pays a few coins; no leaderboard race).
-  "kheti_learn",
   // Vikram aur Betaal: a puzzle path level; the daily riddle streak and the weekly riddle are
   // scored by the server when you answer (they can't be started or submitted from the app).
   "betaal_puzzle", "betaal_daily", "betaal_weekly",
@@ -90,8 +88,6 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   vanara_play: 100_000,
   vanara_daily: 100_000,
   vanara_speed: 100_000,
-  // Kheti Duniya: a passed lesson check is worth a few points.
-  kheti_learn: 10,
   // Vikram aur Betaal: a puzzle is worth up to 300 points; a streak counts days; the weekly riddle up to 1,000.
   betaal_puzzle: 1_000,
   betaal_daily: 100_000,

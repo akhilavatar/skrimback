@@ -226,11 +226,6 @@ export function isVanaraType(gameType: string): boolean {
   return gameType === "vanara_play" || gameType === "vanara_daily" || gameType === "vanara_speed";
 }
 
-/** Kheti Duniya: a passed lesson check (the world itself has no score). */
-export function isKhetiType(gameType: string): boolean {
-  return gameType === "kheti_learn";
-}
-
 /** The Vikram aur Betaal score types (a puzzle, the daily riddle streak, the weekly riddle). */
 export function isBetaalType(gameType: string): boolean {
   return gameType === "betaal_puzzle" || gameType === "betaal_daily" || gameType === "betaal_weekly";
@@ -340,7 +335,6 @@ export async function submitScore(
   // Vanara Veer has the same kind of daily limit, counted on its own.
   const daily = isAwaazType(gameType) ? { prefix: "game_score_reward_awaaz%", limit: config.gamesReward.awaazDailyCoinLimit, name: "Awaaz Uchhal" }
     : isVanaraType(gameType) ? { prefix: "game_score_reward_vanara%", limit: config.gamesReward.vanaraDailyCoinLimit, name: "Vanara Veer" }
-    : isKhetiType(gameType) ? { prefix: "game_score_reward_kheti%", limit: config.gamesReward.khetiDailyCoinLimit, name: "Kheti Duniya" }
     : isBetaalType(gameType) ? { prefix: "game_score_reward_betaal%", limit: config.gamesReward.betaalDailyCoinLimit, name: "Vikram aur Betaal" }
     : isScamType(gameType) ? { prefix: "game_score_reward_scam%", limit: config.gamesReward.scamDailyCoinLimit, name: "UPI Scam Buster" }
     : isGullyType(gameType) ? { prefix: "game_score_reward_gully%", limit: config.gamesReward.gullyDailyCoinLimit, name: "Gully Cricket Super Over" }

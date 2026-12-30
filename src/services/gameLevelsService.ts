@@ -47,8 +47,6 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number; maxSaveChars?: numb
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`ride_r${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`auto_c${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`rover_r${i + 1}`, { maxLevel: 1_000 }])),
-  // Kheti Duniya round 1: the farming world (your plot, diary and learning), kept as one save (level 1). Bigger than a level save.
-  kheti_world: { maxLevel: 1, maxSaveChars: 40_000 },
 };
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
