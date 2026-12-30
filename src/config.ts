@@ -1201,8 +1201,6 @@ export interface GamesRewardConfig {
   levelRewardStep: number;
   /** Awaaz Uchhal (10,000 levels): the most coins its levels pay one player in one India day. Env GAMES_AWAAZ_DAILY_COIN_LIMIT, default 2,000. */
   awaazDailyCoinLimit: number;
-  /** Kheti Duniya: the most coins its lesson checks pay one player in one India day. Env GAMES_KHETI_DAILY_COIN_LIMIT, default 300. */
-  khetiDailyCoinLimit: number;
   /** Vanara Veer (10,000 levels): the most coins its levels pay one player in one India day. Env GAMES_VANARA_DAILY_COIN_LIMIT, default 2,000. */
   vanaraDailyCoinLimit: number;
   /** Vikram aur Betaal: the most coins the daily riddle, the weekly riddle and the puzzle path pay one player in one India day. Env GAMES_BETAAL_DAILY_COIN_LIMIT, default 1,000. */
@@ -1241,15 +1239,6 @@ export interface GamesRewardConfig {
   betaalRiddleCoins: number;
   /** Vikram aur Betaal: the India date (YYYY-MM-DD) of riddle number 1. The bank runs in order from that day. Env BETAAL_START_DATE, default 2027-01-01. */
   betaalStartDate: string;
-  /**
-   * Kheti Duniya's lessons and farming notes are farming advice, so each one
-   * stays hidden until an agriculture expert has checked it. Env
-   * KHETI_LESSONS_CHECKED: checked ids, comma-separated ("all" = every one).
-   * Env KHETI_LESSONS_SHOW_DRAFTS: show unchecked ones too, marked "draft"
-   * (default true outside production, false in production).
-   */
-  khetiLessonsChecked: string[];
-  khetiLessonsShowDrafts: boolean;
   /**
    * Chandrayaan Rover Run's Moon notes are drafts until someone who knows
    * spaceflight checks them. Env SPACE_NOTES_CHECKED: checked note ids,
@@ -3405,7 +3394,6 @@ export const config: AppConfig = {
     levelRewardBase: parsePositiveInt(process.env.GAMES_LEVEL_REWARD_BASE, 20),
     levelRewardStep: parsePositiveInt(process.env.GAMES_LEVEL_REWARD_STEP, 2),
     awaazDailyCoinLimit: parsePositiveInt(process.env.GAMES_AWAAZ_DAILY_COIN_LIMIT, 2_000),
-    khetiDailyCoinLimit: parsePositiveInt(process.env.GAMES_KHETI_DAILY_COIN_LIMIT, 300),
     vanaraDailyCoinLimit: parsePositiveInt(process.env.GAMES_VANARA_DAILY_COIN_LIMIT, 2_000),
     betaalDailyCoinLimit: parsePositiveInt(process.env.GAMES_BETAAL_DAILY_COIN_LIMIT, 1_000),
     scamDailyCoinLimit: parsePositiveInt(process.env.GAMES_SCAM_DAILY_COIN_LIMIT, 2_000),
@@ -3425,8 +3413,6 @@ export const config: AppConfig = {
     unboundWeeklyCoins: parsePositiveInt(process.env.GAMES_UNBOUND_WEEKLY_COINS, 400),
     betaalRiddleCoins: parsePositiveInt(process.env.GAMES_BETAAL_RIDDLE_COINS, 50),
     betaalStartDate: /^\d{4}-\d{2}-\d{2}$/.test(process.env.BETAAL_START_DATE ?? "") ? process.env.BETAAL_START_DATE! : "2027-01-01",
-    khetiLessonsChecked: (process.env.KHETI_LESSONS_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),
-    khetiLessonsShowDrafts: process.env.KHETI_LESSONS_SHOW_DRAFTS ? process.env.KHETI_LESSONS_SHOW_DRAFTS === "true" : nodeEnv !== "production",
     spaceNotesChecked: (process.env.SPACE_NOTES_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),
     spaceNotesShowDrafts: process.env.SPACE_NOTES_SHOW_DRAFTS ? process.env.SPACE_NOTES_SHOW_DRAFTS === "true" : nodeEnv !== "production",
   },
