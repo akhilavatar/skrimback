@@ -34,8 +34,9 @@ export const GAME_TYPES = [
   "betaal_puzzle", "betaal_daily", "betaal_weekly",
   // UPI Scam Buster (spot the fake message): a round, the daily round, the weekly family challenge.
   "scam_play", "scam_daily", "scam_weekly",
-  // Gully Cricket Super Over (one-tap batting): an over, the daily super over, the weekly group challenge.
-  "gully_play", "gully_daily", "gully_weekly",
+  // Gully Cricket Super Over (one-tap batting): an over, the daily super over, the weekly group challenge,
+  // and the weekend Gully League (one over for everyone, Saturday and Sunday).
+  "gully_play", "gully_daily", "gully_weekly", "gully_league",
   // India Unbound (Crime Branch cases): a case, the daily case, the weekly city challenge.
   "unbound_play", "unbound_daily", "unbound_weekly",
   // Local Train Rush (a station, the daily rush, the weekly challenge).
@@ -103,6 +104,7 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   gully_play: 1_000,
   gully_daily: 1_000,
   gully_weekly: 1_000,
+  gully_league: 1_000,
   // India Unbound: 300 a stage done well (5 stages), up to 500 for evidence, 500 for a clean arrest and no bystander hurt.
   unbound_play: 3_000,
   unbound_daily: 3_000,
@@ -153,6 +155,9 @@ export const leaderboardQuerySchema = z.object({
   // Awaaz Uchhal round 3: "daily" keeps only scores since the latest 6 AM India time,
   // when the daily run changes.
   window: z.enum(["daily", "week", "all"]).optional(),
+  // Gully Cricket round 6: only you and the people you follow ("friends"), or only public
+  // profiles in your city (the first part of the profile location, as in Discover).
+  scope: z.enum(["all", "friends", "city"]).optional(),
 });
 
 export type GameTypeParam = z.infer<typeof gameTypeParamSchema>;
