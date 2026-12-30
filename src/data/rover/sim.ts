@@ -6,7 +6,9 @@
  * before its battery runs out. Boulders stop it, a steep crater edge or
  * driving too fast across a slope tips it (a slow, gentle roll, and the drive
  * starts again: the rover is never broken), cold shadow drains the battery
- * faster, soft dust slows it, and in some places night is coming.
+ * faster, soft dust slows it, and in some places night is coming. In the
+ * first regions a boulder is a soft bump (the rover stops, backs off a little
+ * and loses some battery) a few times before it ends the drive.
  *
  * The ground is seen from above: x to the right, z ahead, in metres; the
  * lander stands at 0, 0. The rover turns on the spot or while driving, by a
@@ -20,7 +22,7 @@ export const FPS = 60;
 export const DT = 1 / FPS;
 export const MAX_FRAMES = 300 * FPS;
 /** top speed, speed in soft dust, reverse speed (m/s), and how fast it speeds up, rolls to a stop and brakes (m/s²) */
-export const VMAX = 1.6;
+export const VMAX = 2.2;
 export const VDUST = 0.8;
 export const VBACK = 0.6;
 export const ACC = 0.8;
@@ -38,6 +40,9 @@ export const DRIVE_USE = 0.6;
 export const COLD_USE = 0.8;
 export const SUN_CHARGE = 0.5;
 export const EDGE = 45;
+/** a soft bump: battery lost (share of the full battery) and points taken off */
+export const BUMP_COST = 0.06;
+export const BUMP_POINTS = 150;
 
 export interface Zone { x: number; z: number; r: number; kind: 'rock' | 'steep' | 'slope' | 'shadow' | 'dust'; /** slopes: the fastest safe speed across */ sv?: number }
 export interface Sample { x: number; z: number; ice: boolean }
@@ -66,11 +71,19 @@ export interface RoverState {
   dist: number;
   done: boolean;
   outcome: 'run' | 'home' | 'tip' | 'bump' | 'empty' | 'late' | 'away';
+  /** soft bumps against boulders so far */
+  bumps: number;
+}
+
+/** soft bumps a drive allows before a boulder ends it: 3 in the first three regions, none later or on a boss or finale */
+export function bumpsAllowed(l: RoverLevel): number {
+  if (l.kind === 'boss' || l.kind === 'finale') return 0;
+  return l.part <= 3 ? 3 : 0;
 }
 
 export function initState(l: RoverLevel): RoverState {
   const s = l.start;
-  return { f: 0, x: s.x, z: s.z, hx: s.hx, hz: s.hz, v: 0, steer: 0, gas: 0, battery: l.battery, got: l.samples.map(() => false), dist: 0, done: false, outcome: 'run' };
+  return { f: 0, x: s.x, z: s.z, hx: s.hx, hz: s.hz, v: 0, steer: 0, gas: 0, battery: l.battery, got: l.samples.map(() => false), dist: 0, done: false, outcome: 'run', bumps: 0 };
 }
 
 export const okCode = (c: string) => c.length === 1 && 'lrxfbz'.includes(c);
@@ -107,7 +120,17 @@ export function step(l: RoverLevel, s: RoverState, codes: string[]): void {
   s.f++;
   for (let i = 0; i < l.samples.length; i++) if (!s.got[i] && d2(s.x, s.z, l.samples[i].x, l.samples[i].z) < PICK_R * PICK_R) s.got[i] = true;
   for (const zn of l.zones) {
-    if (zn.kind === 'rock' && d2(s.x, s.z, zn.x, zn.z) < (zn.r + ROVER_R) * (zn.r + ROVER_R)) { s.done = true; s.outcome = 'bump'; return; }
+    if (zn.kind === 'rock' && d2(s.x, s.z, zn.x, zn.z) < (zn.r + ROVER_R) * (zn.r + ROVER_R)) {
+      if (s.bumps < bumpsAllowed(l)) {
+        // a soft bump: stop, back off along the line from the boulder's middle, lose a little battery
+        s.bumps++; s.v = 0; s.battery -= l.battery * BUMP_COST;
+        const dx = s.x - zn.x, dz = s.z - zn.z, d = Math.sqrt(dx * dx + dz * dz) || 1, out = zn.r + ROVER_R + 0.2;
+        s.x = zn.x + (dx / d) * out; s.z = zn.z + (dz / d) * out;
+        if (s.battery <= 0) { s.battery = 0; s.done = true; s.outcome = 'empty'; return; }
+        continue;
+      }
+      s.done = true; s.outcome = 'bump'; return;
+    }
     if (zn.kind === 'steep' && inZone(zn, s.x, s.z)) { s.done = true; s.outcome = 'tip'; return; }
     if (zn.kind === 'slope' && inZone(zn, s.x, s.z) && sp > (zn.sv ?? 1)) { s.done = true; s.outcome = 'tip'; return; }
   }
@@ -125,7 +148,7 @@ export function replay(l: RoverLevel, inputs: { f: number; c: string }[]): Rover
   return s;
 }
 
-export interface Result { won: boolean; stars: number; score: number; secs: number; batteryLeft: number; metres: number; samples: number; outcome: RoverState['outcome'] }
+export interface Result { won: boolean; stars: number; score: number; secs: number; batteryLeft: number; metres: number; samples: number; outcome: RoverState['outcome']; bumps: number }
 
 export function goalMet(l: RoverLevel, s: RoverState): boolean {
   const g = l.goal;
@@ -134,11 +157,11 @@ export function goalMet(l: RoverLevel, s: RoverState): boolean {
 
 export function result(l: RoverLevel, s: RoverState): Result {
   const secs = Math.round(s.f / FPS), batteryLeft = Math.max(0, Math.round((s.battery * 100) / l.battery)), metres = Math.round(s.dist), samples = s.got.filter(Boolean).length;
-  if (s.outcome !== 'home') return { won: false, stars: 0, score: 0, secs, batteryLeft, metres, samples, outcome: s.outcome };
-  const score = Math.min(3000, Math.round(800 + samples * 120 + batteryLeft * 8 + Math.max(0, l.par - secs) * 10));
+  if (s.outcome !== 'home') return { won: false, stars: 0, score: 0, secs, batteryLeft, metres, samples, outcome: s.outcome, bumps: s.bumps };
+  const score = Math.max(0, Math.min(3000, Math.round(800 + samples * 120 + batteryLeft * 8 + Math.max(0, l.par - secs) * 10) - s.bumps * BUMP_POINTS));
   const g = goalMet(l, s);
-  const stars = 1 + (g ? 1 : 0) + (g && secs <= l.par ? 1 : 0);
-  return { won: true, stars, score, secs, batteryLeft, metres, samples, outcome: s.outcome };
+  const stars = 1 + (g ? 1 : 0) + (g && secs <= l.par && s.bumps === 0 ? 1 : 0);
+  return { won: true, stars, score, secs, batteryLeft, metres, samples, outcome: s.outcome, bumps: s.bumps };
 }
 
 // ---------------------------------------------------------------- careful driver
