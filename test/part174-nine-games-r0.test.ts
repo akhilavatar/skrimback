@@ -1,7 +1,7 @@
 // -----------------------------------------------------------------------------
 // PART 174 — the arcade games, round 0: Bullet Train Sprint, Ghat Road Rider,
-// Auto Wala, Gaadi Park Karo, Indus Seal Decoder and Chandrayaan Rover Run
-// (Chai Tapri Tycoon, Gaganyaan Docking and Bharat 2047 City Builder were removed).
+// Auto Wala and Chandrayaan Rover Run (Gaadi Park Karo, Indus Seal Decoder, Chai
+// Tapri Tycoon, Gaganyaan Docking and Bharat 2047 City Builder were removed).
 // Each game's score types save, the daily types are refused (the server
 // writes them after replaying a run), progress is kept per part of 1,000
 // levels, a part opens after level 100 of the one before, and each game's
@@ -36,13 +36,15 @@ describe("Part 174 — the arcade games, round 0", () => {
   });
 
   it("knows the arcade games and maps overall levels to parts of 1,000", () => {
-    expect(NINE_GAMES.map((g) => g.key)).toEqual(["bullet", "ride", "auto", "park", "indus", "rover"]);
+    expect(NINE_GAMES.map((g) => g.key)).toEqual(["bullet", "ride", "auto", "rover"]);
     expect(ninePartOf("bullet", 1)).toEqual({ progressId: "bullet_l1", part: 1, localLevel: 1 });
     expect(ninePartOf("rover", 10_000)).toEqual({ progressId: "rover_r10", part: 10, localLevel: 1_000 });
     expect(ninePartOf("city", 1)).toBeNull();
     expect(ninePartOf("ride", 1_001)).toEqual({ progressId: "ride_r2", part: 2, localLevel: 1 });
     expect(ninePartOf("plate", 1)).toBeNull();
-    expect(nineKeyOf("park_weekly")).toBe("park");
+    expect(nineKeyOf("auto_weekly")).toBe("auto");
+    expect(nineKeyOf("park_weekly")).toBeNull();
+    expect(nineKeyOf("indus_play")).toBeNull();
     expect(nineKeyOf("plate_play")).toBeNull();
   });
 

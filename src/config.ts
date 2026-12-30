@@ -1221,10 +1221,6 @@ export interface GamesRewardConfig {
   rideDailyCoinLimit: number;
   /** Auto Wala: the most coins its solo levels pay one player in one India day. Env GAMES_AUTO_DAILY_COIN_LIMIT, default 2,000. */
   autoDailyCoinLimit: number;
-  /** Gaadi Park Karo: the most coins its solo levels pay one player in one India day. Env GAMES_PARK_DAILY_COIN_LIMIT, default 2,000. */
-  parkDailyCoinLimit: number;
-  /** Indus Seal Decoder: the most coins its solo levels pay one player in one India day. Env GAMES_INDUS_DAILY_COIN_LIMIT, default 2,000. */
-  indusDailyCoinLimit: number;
   /** Chandrayaan Rover Run: the most coins its solo levels pay one player in one India day. Env GAMES_ROVER_DAILY_COIN_LIMIT, default 2,000. */
   roverDailyCoinLimit: number;
   /** Local Train Rush: coins for the first checked win of the daily rush (inside the daily limit). Env GAMES_TRAIN_DAILY_RUSH_COINS, default 120. */
@@ -1235,10 +1231,6 @@ export interface GamesRewardConfig {
   rideDailyRideCoins: number;
   /** coins for the first won Auto Wala daily shift of the day, inside its daily limit. Env GAMES_AUTO_DAILY_SHIFT_COINS, default 120. */
   autoDailyShiftCoins: number;
-  /** coins for the first won Gaadi Park Karo daily spot of the day, inside its daily limit. Env GAMES_PARK_DAILY_SPOT_COINS, default 120. */
-  parkDailySpotCoins: number;
-  /** coins for the first solved Indus Seal Decoder daily puzzle of the day, inside its daily limit. Env GAMES_INDUS_DAILY_PUZZLE_COINS, default 120. */
-  indusDailyPuzzleCoins: number;
   /** coins for the first Chandrayaan Rover Run daily drive of the day, inside its daily limit. Env GAMES_ROVER_DAILY_DRIVE_COINS, default 120. */
   roverDailyDriveCoins: number;
   /** coins for the first closed daily case of the day (round 19) */
@@ -1258,16 +1250,6 @@ export interface GamesRewardConfig {
    */
   khetiLessonsChecked: string[];
   khetiLessonsShowDrafts: boolean;
-  /**
-   * Indus Seal Decoder's city stories and history notes are drafts until an
-   * archaeologist checks them, so they stay hidden until then. Env
-   * INDUS_NOTES_CHECKED: checked note ids, comma-separated ("all" =
-   * everything). Env INDUS_NOTES_SHOW_DRAFTS: show unchecked notes too,
-   * marked "draft" (default true outside production, false in production).
-   * Puzzles are not affected.
-   */
-  indusNotesChecked: string[];
-  indusNotesShowDrafts: boolean;
   /**
    * Chandrayaan Rover Run's Moon notes are drafts until someone who knows
    * spaceflight checks them. Env SPACE_NOTES_CHECKED: checked note ids,
@@ -3433,15 +3415,11 @@ export const config: AppConfig = {
     bulletDailyCoinLimit: parsePositiveInt(process.env.GAMES_BULLET_DAILY_COIN_LIMIT, 2_000),
     rideDailyCoinLimit: parsePositiveInt(process.env.GAMES_RIDE_DAILY_COIN_LIMIT, 2_000),
     autoDailyCoinLimit: parsePositiveInt(process.env.GAMES_AUTO_DAILY_COIN_LIMIT, 2_000),
-    parkDailyCoinLimit: parsePositiveInt(process.env.GAMES_PARK_DAILY_COIN_LIMIT, 2_000),
-    indusDailyCoinLimit: parsePositiveInt(process.env.GAMES_INDUS_DAILY_COIN_LIMIT, 2_000),
     roverDailyCoinLimit: parsePositiveInt(process.env.GAMES_ROVER_DAILY_COIN_LIMIT, 2_000),
     trainDailyRushCoins: parsePositiveInt(process.env.GAMES_TRAIN_DAILY_RUSH_COINS, 120),
     bulletDailyLineCoins: parsePositiveInt(process.env.GAMES_BULLET_DAILY_LINE_COINS, 120),
     rideDailyRideCoins: parsePositiveInt(process.env.GAMES_RIDE_DAILY_RIDE_COINS, 120),
     autoDailyShiftCoins: parsePositiveInt(process.env.GAMES_AUTO_DAILY_SHIFT_COINS, 120),
-    parkDailySpotCoins: parsePositiveInt(process.env.GAMES_PARK_DAILY_SPOT_COINS, 120),
-    indusDailyPuzzleCoins: parsePositiveInt(process.env.GAMES_INDUS_DAILY_PUZZLE_COINS, 120),
     roverDailyDriveCoins: parsePositiveInt(process.env.GAMES_ROVER_DAILY_DRIVE_COINS, 120),
     unboundDailyCaseCoins: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_CASE_COINS, 150),
     unboundWeeklyCoins: parsePositiveInt(process.env.GAMES_UNBOUND_WEEKLY_COINS, 400),
@@ -3449,8 +3427,6 @@ export const config: AppConfig = {
     betaalStartDate: /^\d{4}-\d{2}-\d{2}$/.test(process.env.BETAAL_START_DATE ?? "") ? process.env.BETAAL_START_DATE! : "2027-01-01",
     khetiLessonsChecked: (process.env.KHETI_LESSONS_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),
     khetiLessonsShowDrafts: process.env.KHETI_LESSONS_SHOW_DRAFTS ? process.env.KHETI_LESSONS_SHOW_DRAFTS === "true" : nodeEnv !== "production",
-    indusNotesChecked: (process.env.INDUS_NOTES_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),
-    indusNotesShowDrafts: process.env.INDUS_NOTES_SHOW_DRAFTS ? process.env.INDUS_NOTES_SHOW_DRAFTS === "true" : nodeEnv !== "production",
     spaceNotesChecked: (process.env.SPACE_NOTES_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),
     spaceNotesShowDrafts: process.env.SPACE_NOTES_SHOW_DRAFTS ? process.env.SPACE_NOTES_SHOW_DRAFTS === "true" : nodeEnv !== "production",
   },

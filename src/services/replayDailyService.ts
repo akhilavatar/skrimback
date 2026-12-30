@@ -26,12 +26,6 @@ import { replay as replayRide, result as rideResult } from "../data/road/sim.js"
 import { CITIES_MADE as AUTO_MADE } from "../data/auto/made.js";
 import { dailyShift, decode as decodeAuto } from "../data/auto/daily.js";
 import { replay as replayAuto, result as autoResult } from "../data/auto/sim.js";
-import { PLACES_MADE as PARK_MADE } from "../data/park/made.js";
-import { dailySpot, decode as decodePark } from "../data/park/daily.js";
-import { replay as replayPark, result as parkResult } from "../data/park/sim.js";
-import { PLACES_MADE as INDUS_MADE } from "../data/indus/made.js";
-import { dailyPuzzle, decode as decodeIndus } from "../data/indus/daily.js";
-import { replay as replayIndus, result as indusResult } from "../data/indus/sim.js";
 import { PLACES_MADE as ROVER_MADE } from "../data/rover/made.js";
 import { dailyDrive, decode as decodeRover } from "../data/rover/daily.js";
 import { replay as replayRover, result as roverResult } from "../data/rover/sim.js";
@@ -109,34 +103,6 @@ export const REPLAY_GAMES: Record<string, ReplayGame> = {
     coins: () => config.gamesReward.autoDailyShiftCoins,
     limit: () => config.gamesReward.autoDailyCoinLimit,
     reason: "game_score_reward_auto",
-  },
-  park: {
-    day: arcadeDay,
-    check(day, inputs) {
-      const codes = decodePark(inputs);
-      if (!codes) return null;
-      const l = dailySpot(day, PARK_MADE);
-      const r = parkResult(l, replayPark(l, codes));
-      return { won: r.won, score: r.score, stars: r.stars };
-    },
-    scoreType: "park_daily",
-    coins: () => config.gamesReward.parkDailySpotCoins,
-    limit: () => config.gamesReward.parkDailyCoinLimit,
-    reason: "game_score_reward_park",
-  },
-  indus: {
-    day: arcadeDay,
-    check(day, inputs) {
-      const codes = decodeIndus(inputs);
-      if (!codes) return null;
-      const l = dailyPuzzle(day, INDUS_MADE);
-      const r = indusResult(l, replayIndus(l, codes));
-      return { won: r.won, score: r.score, stars: r.stars };
-    },
-    scoreType: "indus_daily",
-    coins: () => config.gamesReward.indusDailyPuzzleCoins,
-    limit: () => config.gamesReward.indusDailyCoinLimit,
-    reason: "game_score_reward_indus",
   },
   rover: {
     day: arcadeDay,
