@@ -38,8 +38,6 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number; maxSaveChars?: numb
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`scam_w${i + 1}`, { maxLevel: 1_000 }])),
   // Gully Cricket Super Over: 10 gullies of 1,000 overs, one progress row per gully.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`gully_g${i + 1}`, { maxLevel: 1_000 }])),
-  // India Unbound: 10 districts of 1,000 cases, one progress row (and one mid-case save) per district.
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`unbound_d${i + 1}`, { maxLevel: 1_000 }])),
   // Local Train Rush: 10 lines of 1,000 stations.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`train_l${i + 1}`, { maxLevel: 1_000 }])),
   // The arcade games: 10 parts of 1,000 levels each, one progress row per part.
@@ -118,20 +116,6 @@ export function gullyOf(level: number): { progressId: string; gully: number; loc
 }
 function gullyNumber(gameType: string): number {
   const m = /^gully_g(\d+)$/.exec(gameType);
-  return m ? Number(m[1]) : 0;
-}
-
-/** India Unbound: cases 1 to 10,000 in districts of 1,000; a district opens after case 20 of the one before (cases take 15 to 30 minutes). */
-export const UNBOUND_DISTRICT_SIZE = 1_000;
-export const UNBOUND_DISTRICTS = 10;
-export const UNBOUND_UNLOCK_AFTER = 20;
-/** Overall case (1 to 10,000) -> its district's progress id and the case inside that district. */
-export function unboundDistrictOf(level: number): { progressId: string; district: number; localLevel: number } {
-  const district = Math.min(UNBOUND_DISTRICTS, Math.max(1, Math.ceil(level / UNBOUND_DISTRICT_SIZE)));
-  return { progressId: `unbound_d${district}`, district, localLevel: level - (district - 1) * UNBOUND_DISTRICT_SIZE };
-}
-function unboundDistrictNumber(gameType: string): number {
-  const m = /^unbound_d(\d+)$/.exec(gameType);
   return m ? Number(m[1]) : 0;
 }
 
@@ -220,12 +204,6 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (gnum > 1) {
     const before = await getProgress(userId, `gully_g${gnum - 1}`);
     if (before.highestLevel < GULLY_UNLOCK_AFTER) throw new LevelError(409, `Win over ${GULLY_UNLOCK_AFTER} of the gully before to open this one.`);
-  }
-  // India Unbound: district 2 and later open only after case 20 of the district before.
-  const unum = unboundDistrictNumber(gameType);
-  if (unum > 1) {
-    const before = await getProgress(userId, `unbound_d${unum - 1}`);
-    if (before.highestLevel < UNBOUND_UNLOCK_AFTER) throw new LevelError(409, `Close case ${UNBOUND_UNLOCK_AFTER} of the district before to open this one.`);
   }
   // Local Train Rush and the arcade games: line / part 2 and later open after level 100 of the one before.
   for (const [prefix, after, word] of [["train_l", TRAIN_UNLOCK_AFTER, "station"], ...NINE_GAMES.map((g) => [g.part, NINE_UNLOCK_AFTER, g.word] as const)] as const) {

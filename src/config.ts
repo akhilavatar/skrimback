@@ -1209,8 +1209,6 @@ export interface GamesRewardConfig {
   scamDailyCoinLimit: number;
   /** Gully Cricket Super Over (10,000 overs): the most coins its solo overs pay one player in one India day. Friend challenges pay no coins. Env GAMES_GULLY_DAILY_COIN_LIMIT, default 2,000. */
   gullyDailyCoinLimit: number;
-  /** India Unbound (10,000 cases): the most coins its solo cases pay one player in one India day. Env GAMES_UNBOUND_DAILY_COIN_LIMIT, default 2,000. */
-  unboundDailyCoinLimit: number;
   /** Local Train Rush: the most coins its solo stations pay one player in one India day. Env GAMES_TRAIN_DAILY_COIN_LIMIT, default 2,000. */
   trainDailyCoinLimit: number;
   /** Bullet Train Sprint: the most coins its solo levels pay one player in one India day. Env GAMES_BULLET_DAILY_COIN_LIMIT, default 2,000. */
@@ -1231,10 +1229,6 @@ export interface GamesRewardConfig {
   autoDailyShiftCoins: number;
   /** coins for the first Chandrayaan Rover Run daily drive of the day, inside its daily limit. Env GAMES_ROVER_DAILY_DRIVE_COINS, default 120. */
   roverDailyDriveCoins: number;
-  /** coins for the first closed daily case of the day (round 19) */
-  unboundDailyCaseCoins: number;
-  /** coins for the first closed weekly city challenge of the week (round 19) */
-  unboundWeeklyCoins: number;
   /** Vikram aur Betaal: coins for answering the daily riddle right, before the streak bonus. Env GAMES_BETAAL_RIDDLE_COINS, default 50. */
   betaalRiddleCoins: number;
   /** Vikram aur Betaal: the India date (YYYY-MM-DD) of riddle number 1. The bank runs in order from that day. Env BETAAL_START_DATE, default 2027-01-01. */
@@ -3398,7 +3392,6 @@ export const config: AppConfig = {
     betaalDailyCoinLimit: parsePositiveInt(process.env.GAMES_BETAAL_DAILY_COIN_LIMIT, 1_000),
     scamDailyCoinLimit: parsePositiveInt(process.env.GAMES_SCAM_DAILY_COIN_LIMIT, 2_000),
     gullyDailyCoinLimit: parsePositiveInt(process.env.GAMES_GULLY_DAILY_COIN_LIMIT, 2_000),
-    unboundDailyCoinLimit: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_COIN_LIMIT, 2_000),
     trainDailyCoinLimit: parsePositiveInt(process.env.GAMES_TRAIN_DAILY_COIN_LIMIT, 2_000),
     bulletDailyCoinLimit: parsePositiveInt(process.env.GAMES_BULLET_DAILY_COIN_LIMIT, 2_000),
     rideDailyCoinLimit: parsePositiveInt(process.env.GAMES_RIDE_DAILY_COIN_LIMIT, 2_000),
@@ -3409,8 +3402,6 @@ export const config: AppConfig = {
     rideDailyRideCoins: parsePositiveInt(process.env.GAMES_RIDE_DAILY_RIDE_COINS, 120),
     autoDailyShiftCoins: parsePositiveInt(process.env.GAMES_AUTO_DAILY_SHIFT_COINS, 120),
     roverDailyDriveCoins: parsePositiveInt(process.env.GAMES_ROVER_DAILY_DRIVE_COINS, 120),
-    unboundDailyCaseCoins: parsePositiveInt(process.env.GAMES_UNBOUND_DAILY_CASE_COINS, 150),
-    unboundWeeklyCoins: parsePositiveInt(process.env.GAMES_UNBOUND_WEEKLY_COINS, 400),
     betaalRiddleCoins: parsePositiveInt(process.env.GAMES_BETAAL_RIDDLE_COINS, 50),
     betaalStartDate: /^\d{4}-\d{2}-\d{2}$/.test(process.env.BETAAL_START_DATE ?? "") ? process.env.BETAAL_START_DATE! : "2027-01-01",
     spaceNotesChecked: (process.env.SPACE_NOTES_CHECKED ?? "").split(",").map((x) => x.trim()).filter((x) => /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 1000),
