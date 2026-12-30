@@ -35,8 +35,6 @@ export const GAME_TYPES = [
   // Gully Cricket Super Over (one-tap batting): an over, the daily super over, the weekly group challenge,
   // and the weekend Gully League (one over for everyone, Saturday and Sunday).
   "gully_play", "gully_daily", "gully_weekly", "gully_league",
-  // India Unbound (Crime Branch cases): a case, the daily case, the weekly city challenge.
-  "unbound_play", "unbound_daily", "unbound_weekly",
   // Local Train Rush (a station, the daily rush, the weekly challenge).
   "train_play", "train_daily", "train_weekly",
   // The arcade games (a level, the daily level, the weekly challenge each): Bullet Train Sprint, Ghat Road Rider,
@@ -101,10 +99,6 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   gully_daily: 1_000,
   gully_weekly: 1_000,
   gully_league: 1_000,
-  // India Unbound: 300 a stage done well (5 stages), up to 500 for evidence, 500 for a clean arrest and no bystander hurt.
-  unbound_play: 3_000,
-  unbound_daily: 3_000,
-  unbound_weekly: 3_000,
   // Local Train Rush: up to 3,000 a level (goal, stars, bonuses).
   train_play: 3_000,
   train_daily: 3_000,

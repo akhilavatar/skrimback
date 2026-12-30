@@ -87,7 +87,6 @@ import { pulseExtrasRouter } from "./pulseExtrasRegistry.js";
 import { gameLevelsRouter } from "./gameLevelsRegistry.js";
 import { betaalRouter } from "./betaalRegistry.js";
 import { replayDailyRouter } from "./replayDailyRegistry.js";
-import { unboundSpecialRouter } from "./unboundSpecialRegistry.js";
 import { creatorGamesRouter } from "./creatorGamesRegistry.js";
 import { railRouter } from "./railRegistry.js";
 import { nativePushRouter } from "./nativePushRegistry.js";
@@ -4263,7 +4262,6 @@ app.use(gameLevelsRouter);
 // Vikram aur Betaal: the daily riddle, checked on the server.
 app.use(betaalRouter);
 app.use(replayDailyRouter);
-app.use(unboundSpecialRouter);
 // Creator round 4: creator-made games (upload; review comes in round 6).
 app.use(creatorGamesRouter);
 // Skrim Rail (train tracker): on by default; every /rail route is 404 when RAIL_ENABLED=false.
