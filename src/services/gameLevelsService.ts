@@ -46,8 +46,6 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number; maxSaveChars?: numb
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`bullet_l${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`ride_r${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`auto_c${i + 1}`, { maxLevel: 1_000 }])),
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`park_p${i + 1}`, { maxLevel: 1_000 }])),
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`indus_w${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`rover_r${i + 1}`, { maxLevel: 1_000 }])),
   // Kheti Duniya round 1: the farming world (your plot, diary and learning), kept as one save (level 1). Bigger than a level save.
   kheti_world: { maxLevel: 1, maxSaveChars: 40_000 },
@@ -156,8 +154,6 @@ export const NINE_GAMES = [
   { key: "bullet", part: "bullet_l", name: "Bullet Train Sprint", word: "station" },
   { key: "ride", part: "ride_r", name: "Ghat Road Rider", word: "ride" },
   { key: "auto", part: "auto_c", name: "Auto Wala", word: "trip" },
-  { key: "park", part: "park_p", name: "Gaadi Park Karo", word: "parking spot" },
-  { key: "indus", part: "indus_w", name: "Indus Seal Decoder", word: "puzzle" },
   { key: "rover", part: "rover_r", name: "Chandrayaan Rover Run", word: "drive" },
 ] as const;
 export const NINE_SIZE = 1_000;
