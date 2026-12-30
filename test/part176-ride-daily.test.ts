@@ -1,8 +1,8 @@
 // -----------------------------------------------------------------------------
-// PART 176 — Ghat Road Rider round 3: the daily ride. The server replays
-// the moves (gas, brake, steering) a player recorded with the same rules as the app (a copy
-// in src/data/ride/, the shared road engine's src/data/road/ and the arcade
-// kit's src/data/arcade/), keeps the best
+// PART 176 — Ghat Road Rider: the daily ride. Since the road-dash round the
+// ride is an Indian road dash; the server replays the moves (gas, brake,
+// lane changes) a player recorded with the same rules as the app (a copy in
+// src/data/dash/ and the arcade kit's src/data/arcade/), keeps the best
 // won run of the day (new at 6 AM IST), writes the board score itself (the
 // app can't submit ride_daily scores) and pays coins for the first win of
 // the day.
@@ -12,9 +12,9 @@ import { getTestServer, type TestServerHandle } from "./helpers/testServer.js";
 import { signAccessToken } from "./helpers/testAuth.js";
 import { pool } from "../src/db/pool.js";
 import { config } from "../src/config.js";
-import { ROUTES_MADE } from "../src/data/ride/made.js";
-import { dailyRide } from "../src/data/ride/daily.js";
-import { carefulInputs, result } from "../src/data/road/sim.js";
+import { REGIONS_MADE as ROUTES_MADE } from "../src/data/dash/made.js";
+import { dailyDash as dailyRide } from "../src/data/dash/daily.js";
+import { carefulInputs, result } from "../src/data/dash/sim.js";
 import { arcadeDay } from "../src/data/arcade/days.js";
 import { encodeInputs } from "../src/data/arcade/inputs.js";
 
