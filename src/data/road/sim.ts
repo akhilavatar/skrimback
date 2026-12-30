@@ -120,6 +120,15 @@ export const aheadGone = (a: Ahead, f: number) => a.p0 + (a.v * f) / FPS >= a.en
 export const crossingOn = (c: Crossing, f: number) => f >= c.f0 && f <= c.f1;
 /** whether a signal is red at frame f */
 export function isRed(g: Signal, f: number): boolean { return (f + g.off) % g.period >= g.green; }
+/** the last 2 seconds of green show amber: still fine to go, but time to stop if you can */
+export const AMBER = 2 * FPS;
+export function isAmber(g: Signal, f: number): boolean { const p = (f + g.off) % g.period; return p < g.green && p >= g.green - AMBER; }
+/** frames until the signal changes (amber counts as green) */
+export function signalLeft(g: Signal, f: number): number { const p = (f + g.off) % g.period; return p < g.green ? g.green - p : g.period - p; }
+/** crossing the line in the first half second of red is still counted as going on amber */
+export const RED_GRACE = 30;
+/** whether crossing the line at frame f is going through a red light */
+export function redCrossing(g: Signal, f: number): boolean { const p = (f + g.off) % g.period; return p >= g.green + RED_GRACE; }
 /** a stop counts within this many metres of the mark; this far past it the level is over */
 export const STOP_M = 3, OVER_M = 10;
 /** seconds standing at a stop (the passenger gets in or out) */
@@ -192,7 +201,7 @@ export function step(l: RoadLevel, s: RoadState, codes: string[]) {
       s.jolts++; s.v = s.v * 0.85; s.log.push({ f: s.f, what: 'jolt' });
     }
   }
-  if (l.signals) for (const g of l.signals) if (s0 < g.at && s.s >= g.at && isRed(g, s.f)) return end(s, 'red');
+  if (l.signals) for (const g of l.signals) if (s0 < g.at && s.s >= g.at && redCrossing(g, s.f)) return end(s, 'red');
   if (l.stops) {
     const mark = l.stops[s.stop];
     if (mark !== undefined) {

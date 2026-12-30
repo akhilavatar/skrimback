@@ -6,7 +6,9 @@
  * pull up at the passenger, drive, and stop at their drop. The meter is always
  * on and you never overcharge: the fair way earns more. Signals, zebra
  * crossings and keeping left count; no one is ever hit: a mistake stops the
- * auto safely and ends the shift with a tip.
+ * auto safely. In the first cities a small number of mistakes are forgiven
+ * (the trip starts again from the kerb and the score drops); after that a
+ * mistake ends the shift with a tip.
  *
  * Each trip is driven on the shared road engine (lib/road/sim.ts) on the way
  * you chose, so the same plain-sums rules decide everything and the server
@@ -58,14 +60,25 @@ export interface AutoState {
   trips: TripDone[];
   /** the outcome of the trip that ended the shift, if it went wrong */
   failWho: Who | null;
+  /** forgiven mistakes so far, and the last one (the trip started again) */
+  slips: number;
+  lastSlip: RoadOutcome | null;
 }
+
+/** how many mistakes a shift forgives: two in the first city, one in the next two, none after (and none on a boss or finale) */
+export function slipsAllowed(l: AutoLevel): number {
+  if (l.kind === 'boss' || l.kind === 'finale') return 0;
+  return l.part <= 1 ? 2 : l.part <= 3 ? 1 : 0;
+}
+/** points taken off for each forgiven mistake */
+export const SLIP_COST = 300;
 
 /** the meter (play money): ₹25 to start, ₹13 a kilometre */
 export const fareFor = (metres: number) => 25 + Math.round((metres / 1_000) * 13);
 export const tripLength = (r: RoadLevel) => (r.stops ? r.stops[r.stops.length - 1] - r.stops[0] : lengthOf(r));
 
 export function initState(_l: AutoLevel): AutoState {
-  return { f: 0, trip: 0, way: -1, from: 0, road: null, done: false, outcome: 'run', trips: [], failWho: null };
+  return { f: 0, trip: 0, way: -1, from: 0, road: null, done: false, outcome: 'run', trips: [], failWho: null, slips: 0, lastSlip: null };
 }
 
 /** One frame: the moves (w0 or w1 picks a way; then gas, brake and steering), then the auto moves. */
@@ -80,7 +93,11 @@ export function step(l: AutoLevel, s: AutoState, codes: string[]) {
   roadStep(way, s.road, codes.filter((c) => c.length === 1));
   s.f++;
   if (s.road.done) {
-    if (s.road.outcome !== 'won') { s.failWho = t.who; return end(s, s.road.outcome); }
+    if (s.road.outcome !== 'won') {
+      // a forgiven mistake: the same trip starts again from the kerb (the passenger's wait keeps counting)
+      if (s.road.outcome !== 'late' && s.slips < slipsAllowed(l)) { s.slips++; s.lastSlip = s.road.outcome; s.road = roadInit(way); if (s.f >= MAX_FRAMES) end(s, 'late'); return; }
+      s.failWho = t.who; return end(s, s.road.outcome);
+    }
     const secs = Math.round(((s.f - s.from) / FPS) * 10) / 10;
     const r = s.road;
     s.trips.push({
@@ -96,7 +113,7 @@ export function step(l: AutoLevel, s: AutoState, codes: string[]) {
 
 function end(s: AutoState, o: Outcome) { s.done = true; s.outcome = o; }
 
-export interface Result { won: boolean; outcome: Outcome; stars: number; score: number; secs: number; fair: number; onTime: number; trips: number; jolts: number; earned: number; extra: number; goal: boolean }
+export interface Result { won: boolean; outcome: Outcome; stars: number; score: number; secs: number; fair: number; onTime: number; trips: number; jolts: number; earned: number; extra: number; goal: boolean; slips: number }
 export function goalMet(l: AutoLevel, s: AutoState): boolean {
   if (s.outcome !== 'won') return false;
   const g = l.goal;
@@ -108,17 +125,18 @@ export function result(l: AutoLevel, s: AutoState): Result {
   const fair = s.trips.filter((x) => x.fair).length, onTime = s.trips.filter((x) => x.onTime).length;
   const jolts = s.trips.reduce((a, x) => a + x.jolts, 0);
   const earned = s.trips.reduce((a, x) => a + x.fare, 0), extra = s.trips.reduce((a, x) => a + x.fare - x.fairFare, 0);
-  const base = { outcome: s.outcome, secs, fair, onTime, trips: s.trips.length, jolts, earned, extra };
+  const base = { outcome: s.outcome, secs, fair, onTime, trips: s.trips.length, jolts, earned, extra, slips: s.slips };
   if (!won) return { ...base, won, stars: 0, score: 0, goal: false };
   const goal = goalMet(l, s);
-  const perfect = fair === s.trips.length && onTime === s.trips.length && jolts === 0 && secs <= l.par;
+  const perfect = fair === s.trips.length && onTime === s.trips.length && jolts === 0 && secs <= l.par && s.slips === 0;
   // each trip is worth the same share of the shift, however many trips there are
   let trips = 0;
   for (const x of s.trips) trips += 300 + (x.fair ? 250 : 0) + (x.onTime ? 100 : 0) + Math.floor(x.left / 2);
   let score = Math.round((trips * 3) / s.trips.length);
   score += Math.max(0, Math.min(600, Math.round((l.par - secs) * 15)));
   if (jolts === 0) score += 150;
-  return { ...base, won, stars: 1 + (goal ? 1 : 0) + (perfect ? 1 : 0), score: Math.min(3_000, score), goal };
+  score -= s.slips * SLIP_COST;
+  return { ...base, won, stars: 1 + (goal ? 1 : 0) + (perfect ? 1 : 0), score: Math.max(0, Math.min(3_000, score)), goal };
 }
 
 export function replay(l: AutoLevel, inputs: { f: number; c: string }[]): AutoState {
