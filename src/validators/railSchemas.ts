@@ -122,3 +122,7 @@ export const betweenQuerySchema = z
   .object({ from: stationCodeSchema, to: stationCodeSchema, date: runDateSchema.optional() })
   .refine((q) => q.from !== q.to, { message: "Pick two different stations." })
   .refine((q) => { if (!q.date) return true; const d = new Date(`${q.date}T00:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(q.date); }, { message: "That isn't a real date." });
+
+// "This time is wrong"
+export const timeIssueSchema = z.object({ trainNumber: trainNumberSchema, stationCode: stationCodeSchema, note: z.string().trim().max(200).optional() });
+export const timeIssueParamSchema = z.object({ id: z.string().uuid("Unknown note") });

@@ -66,7 +66,7 @@ describe("Part 197 — Skrim Rail privacy and admin", () => {
     expect((await http(me, "DELETE", "/rail/me", {})).status).toBe(400);
     const del = await http(me, "DELETE", "/rail/me", { confirm: "DELETE" });
     expect(del.status).toBe(200);
-    expect(del.j.deleted).toEqual({ journeys: 1, places: 2, reports: 1, shares: 1, follows: 1, trips: 0, games: 0 });
+    expect(del.j.deleted).toEqual({ journeys: 1, places: 2, reports: 1, shares: 1, follows: 1, trips: 0, games: 0, timeIssues: 0 });
     const after = await http(me, "GET", "/rail/me");
     expect(after.j.data).toMatchObject({ journeys: 0, places: 0, reports: 0, shares: 0, follows: 0, openJourney: null });
     expect((await http(other, "GET", "/rail/me")).j.data).toMatchObject({ journeys: 1, places: 2, reports: 1, shares: 1, follows: 1 });

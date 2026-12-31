@@ -38,6 +38,10 @@ impossible speeds, fewer than 2 stops) and warnings (stations without a map
 place, unknown run days, fast sections). Fix what you can in your own JSON and
 import it last.
 
+Add `--places stations.json` (datameet) for station places and `--types trains.json`
+(datameet) for train types. A data source whose `--version` (YYYY-MM) is more than
+RAIL_OLD_DATA_MONTHS old is shown in the app as "old, please check".
+
 ## 2. Track lines (round 2): `routes.ts`
 
 Builds one route line per train along OpenStreetMap's railway lines, so the

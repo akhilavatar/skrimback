@@ -4,6 +4,7 @@
 // Round 3: search, one train with its stops, one station with the trains
 // that call there, and the data sources (for the "About data" screen).
 // -----------------------------------------------------------------------------
+import { config } from "../../config.js";
 import { pool } from "../../db/pool.js";
 import { RAIL_DEMO_MAIN_STATION, RAIL_DEMO_MAIN_TRAIN } from "./demoNetwork.js";
 
@@ -19,6 +20,8 @@ export interface TrainSummary {
   toName: string | null;
   /** Live-map round 1: made-up demo train (local testing only); the app marks it "Demo". */
   demo: boolean;
+  /** "2017-11" when this train's timetable is old enough to warn about, else null. */
+  oldSince: string | null;
 }
 
 export interface StopRow {
@@ -49,9 +52,19 @@ export interface StationRow {
 const DEMO_SOURCE_PREFIX = "skrim-demo";
 const isDemo = (sourceId: unknown) => String(sourceId ?? "").startsWith(DEMO_SOURCE_PREFIX);
 
+/** The source's "YYYY-MM" when it is more than RAIL_OLD_DATA_MONTHS old. */
+export function oldSince(version: unknown, nowMs = Date.now()): string | null {
+  const m = /^(\d{4})-(\d{2})/.exec(String(version ?? ""));
+  if (!m) return null;
+  const now = new Date(nowMs);
+  const age = (now.getUTCFullYear() - Number(m[1])) * 12 + (now.getUTCMonth() + 1 - Number(m[2]));
+  return age > config.rail.oldDataMonths ? `${m[1]}-${m[2]}` : null;
+}
+
 export const TRAIN_SELECT = `SELECT t.number, t.name, t.train_type, t.run_days, t.run_days_checked, t.from_code, t.to_code, t.source_id,
-       fs.name AS from_name, ts.name AS to_name
+       fs.name AS from_name, ts.name AS to_name, ds.version AS source_version
   FROM rail_trains t
+  LEFT JOIN rail_data_sources ds ON ds.id = t.source_id
   LEFT JOIN rail_stations fs ON fs.code = t.from_code
   LEFT JOIN rail_stations ts ON ts.code = t.to_code`;
 
@@ -67,6 +80,7 @@ export function mapTrain(r: any): TrainSummary {
     fromName: r.from_name ?? null,
     toName: r.to_name ?? null,
     demo: isDemo(r.source_id),
+    oldSince: isDemo(r.source_id) ? null : oldSince(r.source_version),
   };
 }
 

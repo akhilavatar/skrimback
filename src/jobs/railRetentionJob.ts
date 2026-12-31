@@ -15,6 +15,7 @@ import { logError, logInfo } from "../logger.js";
 import { railRetention } from "../services/rail/journeyService.js";
 import { purgeShares } from "../services/rail/shareService.js";
 import { purgeReports } from "../services/rail/reportService.js";
+import { purgeTimeIssues } from "../services/rail/timeIssueService.js";
 import { purgeDelayLog } from "../services/rail/statsService.js";
 
 export async function runRailRetention(): Promise<void> {
@@ -22,7 +23,8 @@ export async function runRailRetention(): Promise<void> {
   const sharesDeleted = await purgeShares();
   const reportsDeleted = await purgeReports();
   const delaysDeleted = await purgeDelayLog();
-  if (r.pointsDeleted || r.journeysEnded || sharesDeleted || reportsDeleted || delaysDeleted) logInfo("Skrim Rail clean-up", { ...r, sharesDeleted, reportsDeleted, delaysDeleted });
+  const timeIssuesDeleted = await purgeTimeIssues();
+  if (r.pointsDeleted || r.journeysEnded || sharesDeleted || reportsDeleted || delaysDeleted || timeIssuesDeleted) logInfo("Skrim Rail clean-up", { ...r, sharesDeleted, reportsDeleted, delaysDeleted, timeIssuesDeleted });
 }
 
 export function startRailRetentionScheduler(): { stop: () => void } {
