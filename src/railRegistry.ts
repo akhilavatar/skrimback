@@ -42,6 +42,8 @@
 //   POST   /rail/trips               live-map round 6: add a trip (train, two stations, the day boarded)
 //   DELETE /rail/trips/:id           live-map round 6: remove one
 //   GET    /rail/trains/:number/stats  live-map round 7: speed between stops, and delay history from riders
+//   GET    /rail/station-game        live-map round 8: today's Station Khoj (clues so far; the answer only when over)
+//   POST   /rail/station-game/guess  live-map round 8: one guess
 // round 11: the station board rows carry the platform riders reported.
 //   GET    /rail/me                  round 12: what Skrim Rail keeps about the caller (counts, dates)
 //   DELETE /rail/me                  round 12: delete all of the caller's Skrim Rail data ({confirm:"DELETE"})
@@ -63,7 +65,7 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { addTripSchema, tripParamSchema, addReportSchema, correctionSchema, createShareSchema, deleteMineSchema, passingSchema, shareTokenParamSchema, stopParamSchema } from "./validators/railSchemas.js";
+import { stationGuessSchema, addTripSchema, tripParamSchema, addReportSchema, correctionSchema, createShareSchema, deleteMineSchema, passingSchema, shareTokenParamSchema, stopParamSchema } from "./validators/railSchemas.js";
 import { deleteMine, mySummary } from "./services/rail/privacyService.js";
 import { isRailAdmin, listCorrections, railQuality, removeCorrection, setCorrection } from "./services/rail/adminService.js";
 import { addReport, myReports, runReports } from "./services/rail/reportService.js";
@@ -77,6 +79,7 @@ import { liveMap, networkLines } from "./services/rail/liveMapService.js";
 import { trainsPassing } from "./services/rail/passingService.js";
 import { addTrip, deleteTrip, listTrips } from "./services/rail/tripService.js";
 import { recordDelay, trainStats } from "./services/rail/statsService.js";
+import { guessStation, todaysGame } from "./services/rail/stationGameService.js";
 import { dropRider, processFixes } from "./services/rail/crowdService.js";
 import { stationBoard } from "./services/rail/boardService.js";
 import { addWatch, deleteWatch, listWatches, updateWatch } from "./services/rail/watchService.js";
@@ -807,5 +810,43 @@ railRouter.get("/rail/trains/:number/stats", requireJwtAuth, (req: Request, res:
       return;
     }
     res.set("Cache-Control", "private, max-age=300").json({ success: true, stats: await trainStats(bundle) });
+  })().catch(next);
+});
+
+// ------------------------------------------------------- live-map round 8
+
+const GUESS_SAYS = {
+  no_game: [404, "There's no station puzzle today."],
+  new_day: [409, "A new day has started. Open today's puzzle."],
+  unknown_station: [400, "Pick a station from the list."],
+  over: [409, "Today's game is over."],
+  again: [409, "You already tried that station."],
+} as const;
+
+railRouter.get("/rail/station-game", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    res.set("Cache-Control", "no-store").json({ success: true, game: await todaysGame(userId) });
+  })().catch(next);
+});
+
+railRouter.post("/rail/station-game/guess", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = stationGuessSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendValidationError(res, "Pick a station from the list.");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    const r = await guessStation(userId, parsed.data.day, parsed.data.code);
+    if (r.ok === false) {
+      const [status, error] = GUESS_SAYS[r.reason];
+      res.status(status).json({ success: false, error, reason: r.reason });
+      return;
+    }
+    logAudit("rail_station_guess", { day: parsed.data.day, guesses: r.game.guesses.length, over: r.game.over, actorUserId: userId }, true);
+    res.json({ success: true, game: r.game });
   })().catch(next);
 });

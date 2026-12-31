@@ -113,3 +113,6 @@ export const passingSchema = z.object({
 export const addTripSchema = z.object({ trainNumber: trainNumberSchema, fromCode: stationCodeSchema, toCode: stationCodeSchema, boardedOn: runDateSchema })
   .refine((b) => { const d = new Date(`${b.boardedOn}T00:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(b.boardedOn); }, { message: "That isn't a real date." });
 export const tripParamSchema = z.object({ id: z.string().uuid("Unknown trip") });
+
+// live-map round 8: Station Khoj
+export const stationGuessSchema = z.object({ day: runDateSchema, code: stationCodeSchema });
