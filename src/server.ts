@@ -49,6 +49,7 @@ import { startBetaalReminderScheduler } from "./jobs/betaalReminderJob.js";
 import { startRailRetentionScheduler } from "./jobs/railRetentionJob.js";
 import { startRailAlertScheduler } from "./jobs/railAlertJob.js";
 import { seedRailDemo } from "./services/rail/demoData.js";
+import { seedRailDemoNetwork } from "./services/rail/demoNetwork.js";
 import { startBlazeReminderScheduler } from "./jobs/blazeReminderJob.js";
 import { startStaleDevicesScheduler, touchDevice } from "./jobs/staleDevicesJob.js";
 import { coinsRouter } from "./coinsRegistry.js";
@@ -4602,6 +4603,8 @@ const railAlertScheduler = startRailAlertScheduler();
 if (config.rail.demoData) {
   seedRailDemo(pool)
     .then((c) => logInfo("Skrim Rail demo train loaded", c))
+    .then(() => seedRailDemoNetwork(pool))
+    .then((c) => logInfo("Skrim Rail demo network loaded", c))
     .catch((err: unknown) => logError("Skrim Rail demo train failed to load", { message: err instanceof Error ? err.message : String(err) }));
 }
 const blazeReminderScheduler = startBlazeReminderScheduler();
