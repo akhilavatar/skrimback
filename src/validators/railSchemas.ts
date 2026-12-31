@@ -101,3 +101,10 @@ export const deleteMineSchema = z.object({ confirm: z.literal("DELETE", { errorM
 export const stopParamSchema = z.object({ number: trainNumberSchema, seq: z.coerce.number().int().min(1).max(500) });
 const minuteSchema = z.number().int().min(0).max(10080).nullable();
 export const correctionSchema = z.object({ arr: minuteSchema, dep: minuteSchema, note: z.string().trim().max(200).nullable().optional() });
+
+// live-map round 5: the place comes in the body, so it never lands in a URL or an access log
+export const passingSchema = z.object({
+  lat: z.number().min(6).max(37.5),
+  lon: z.number().min(68).max(97.5),
+  radiusKm: z.number().min(0.5).max(15).default(5),
+});
