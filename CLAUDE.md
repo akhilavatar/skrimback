@@ -166,3 +166,6 @@ against one shared server (`vitest.config.ts`).
 - Demo network: `src/services/rail/demoNetwork.ts` (made up; `RAIL_DEMO_DATA=true`, never production; station codes start `SK`).
 - `liveMapService` (all trains), `passingService` (place is never stored or logged), `tripService` (travel log),
   `statsService` (speed, delay log), `stationGameService` (the answer is only sent once the game is over).
+- Rounds 9-10: `betweenService` (trains between stations), `timeIssueService` ("This time is wrong"), `oldSince` on trains
+  (source version older than `RAIL_OLD_DATA_MONTHS`). The data.gov.in CSV (2017) imports with `--places` and `--types`;
+  real trains have no route lines until `tools/rail-import/routes.ts` is run, so map features may miss them.
