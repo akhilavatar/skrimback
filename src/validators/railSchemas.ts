@@ -108,3 +108,8 @@ export const passingSchema = z.object({
   lon: z.number().min(68).max(97.5),
   radiusKm: z.number().min(0.5).max(15).default(5),
 });
+
+// live-map round 6: the travel log
+export const addTripSchema = z.object({ trainNumber: trainNumberSchema, fromCode: stationCodeSchema, toCode: stationCodeSchema, boardedOn: runDateSchema })
+  .refine((b) => { const d = new Date(`${b.boardedOn}T00:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(b.boardedOn); }, { message: "That isn't a real date." });
+export const tripParamSchema = z.object({ id: z.string().uuid("Unknown trip") });

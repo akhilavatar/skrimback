@@ -4,7 +4,7 @@
 // mySummary: what Skrim Rail keeps about the caller (counts and dates only).
 // deleteMine: deletes all of it at the caller's own request: open journey
 // ended and dropped from the live place, raw places, journeys, reports,
-// share links (they stop working at once) and follows. Timetable data and the
+// share links (they stop working at once), follows and the travel log. Timetable data and the
 // train's combined live place (which carries no account) are not theirs.
 // -----------------------------------------------------------------------------
 import { pool } from "../../db/pool.js";
@@ -22,6 +22,8 @@ export interface RailDataSummary {
   reports: number;
   shares: number;
   follows: number;
+  /** Live-map round 6: trips in the travel log. */
+  trips: number;
   consentVersion: number | null;
   consentAt: string | null;
   pointRetentionHours: number;
@@ -36,7 +38,8 @@ export async function mySummary(userId: string): Promise<RailDataSummary> {
        (SELECT min(received_at) FROM rail_points WHERE user_id = $1) AS oldest,
        (SELECT count(*) FROM rail_reports WHERE user_id = $1)::int AS reports,
        (SELECT count(*) FROM rail_shares WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now())::int AS shares,
-       (SELECT count(*) FROM rail_watches WHERE user_id = $1 AND expires_at > now())::int AS follows`,
+       (SELECT count(*) FROM rail_watches WHERE user_id = $1 AND expires_at > now())::int AS follows,
+       (SELECT count(*) FROM rail_trips WHERE user_id = $1)::int AS trips`,
     [userId],
   );
   const open = await pool.query(`SELECT train_number, run_date FROM rail_journeys WHERE user_id = $1 AND ended_at IS NULL LIMIT 1`, [userId]);
@@ -50,6 +53,7 @@ export async function mySummary(userId: string): Promise<RailDataSummary> {
     reports: x.reports,
     shares: x.shares,
     follows: x.follows,
+    trips: x.trips,
     consentVersion: consent.rows[0]?.consent_version ?? null,
     consentAt: consent.rows[0] ? new Date(consent.rows[0].consent_at).toISOString() : null,
     pointRetentionHours: config.rail.pointRetentionHours,
@@ -57,7 +61,7 @@ export async function mySummary(userId: string): Promise<RailDataSummary> {
   };
 }
 
-export interface RailDeleteResult { journeys: number; places: number; reports: number; shares: number; follows: number }
+export interface RailDeleteResult { journeys: number; places: number; reports: number; shares: number; follows: number; trips: number }
 
 export async function deleteMine(userId: string): Promise<RailDeleteResult> {
   const open = await pool.query(`SELECT id, train_number, run_date FROM rail_journeys WHERE user_id = $1 AND ended_at IS NULL`, [userId]);
@@ -71,8 +75,9 @@ export async function deleteMine(userId: string): Promise<RailDeleteResult> {
     const reports = await client.query(`DELETE FROM rail_reports WHERE user_id = $1`, [userId]);
     const shares = await client.query(`DELETE FROM rail_shares WHERE user_id = $1`, [userId]);
     const follows = await client.query(`DELETE FROM rail_watches WHERE user_id = $1`, [userId]);
+    const trips = await client.query(`DELETE FROM rail_trips WHERE user_id = $1`, [userId]);
     await client.query("COMMIT");
-    return { journeys: journeys.rowCount ?? 0, places: places.rowCount ?? 0, reports: reports.rowCount ?? 0, shares: shares.rowCount ?? 0, follows: follows.rowCount ?? 0 };
+    return { journeys: journeys.rowCount ?? 0, places: places.rowCount ?? 0, reports: reports.rowCount ?? 0, shares: shares.rowCount ?? 0, follows: follows.rowCount ?? 0, trips: trips.rowCount ?? 0 };
   } catch (err) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw err;
