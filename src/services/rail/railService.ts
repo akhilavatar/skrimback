@@ -49,13 +49,13 @@ export interface StationRow {
 const DEMO_SOURCE_PREFIX = "skrim-demo";
 const isDemo = (sourceId: unknown) => String(sourceId ?? "").startsWith(DEMO_SOURCE_PREFIX);
 
-const TRAIN_SELECT = `SELECT t.number, t.name, t.train_type, t.run_days, t.run_days_checked, t.from_code, t.to_code, t.source_id,
+export const TRAIN_SELECT = `SELECT t.number, t.name, t.train_type, t.run_days, t.run_days_checked, t.from_code, t.to_code, t.source_id,
        fs.name AS from_name, ts.name AS to_name
   FROM rail_trains t
   LEFT JOIN rail_stations fs ON fs.code = t.from_code
   LEFT JOIN rail_stations ts ON ts.code = t.to_code`;
 
-function mapTrain(r: any): TrainSummary {
+export function mapTrain(r: any): TrainSummary {
   return {
     number: r.number,
     name: r.name,
@@ -70,7 +70,7 @@ function mapTrain(r: any): TrainSummary {
   };
 }
 
-function mapStation(r: any): StationRow {
+export function mapStation(r: any): StationRow {
   return { code: r.code, name: r.name, state: r.state ?? null, zone: r.zone ?? null, lat: r.lat ?? null, lon: r.lon ?? null, altNames: r.alt_names ?? [], demo: isDemo(r.source_id) };
 }
 

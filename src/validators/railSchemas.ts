@@ -116,3 +116,9 @@ export const tripParamSchema = z.object({ id: z.string().uuid("Unknown trip") })
 
 // live-map round 8: Station Khoj
 export const stationGuessSchema = z.object({ day: runDateSchema, code: stationCodeSchema });
+
+// trains between two stations: the date is the day the rider boards
+export const betweenQuerySchema = z
+  .object({ from: stationCodeSchema, to: stationCodeSchema, date: runDateSchema.optional() })
+  .refine((q) => q.from !== q.to, { message: "Pick two different stations." })
+  .refine((q) => { if (!q.date) return true; const d = new Date(`${q.date}T00:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(q.date); }, { message: "That isn't a real date." });
