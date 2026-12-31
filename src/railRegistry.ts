@@ -5,6 +5,7 @@
 //
 //   GET /rail/status                 round 3: on/off, data sources and counts (for "About data")
 //   GET /rail/search?q=              round 3: trains by number or name, stations by code or name
+//   GET /rail/between?from=&to=&date=  trains that call at both, in that order, boarding on that date
 //   GET /rail/trains/:number         round 3: one train and its stops (times in minutes after
 //                                    00:00 India time on the run date; see src/data/rail/time.ts)
 //   GET /rail/stations/:code         round 3: one station and every train that calls there
@@ -65,7 +66,7 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { stationGuessSchema, addTripSchema, tripParamSchema, addReportSchema, correctionSchema, createShareSchema, deleteMineSchema, passingSchema, shareTokenParamSchema, stopParamSchema } from "./validators/railSchemas.js";
+import { betweenQuerySchema, stationGuessSchema, addTripSchema, tripParamSchema, addReportSchema, correctionSchema, createShareSchema, deleteMineSchema, passingSchema, shareTokenParamSchema, stopParamSchema } from "./validators/railSchemas.js";
 import { deleteMine, mySummary } from "./services/rail/privacyService.js";
 import { isRailAdmin, listCorrections, railQuality, removeCorrection, setCorrection } from "./services/rail/adminService.js";
 import { addReport, myReports, runReports } from "./services/rail/reportService.js";
@@ -85,6 +86,7 @@ import { stationBoard } from "./services/rail/boardService.js";
 import { addWatch, deleteWatch, listWatches, updateWatch } from "./services/rail/watchService.js";
 import { createShare, listShares, openShare, revokeShare } from "./services/rail/shareService.js";
 import { addDays, istDate, runsOn } from "./data/rail/time.js";
+import { trainsBetween } from "./services/rail/betweenService.js";
 import { getRoute, getStation, getTrain, listSources, railCounts, railDemoInfo, searchRail } from "./services/rail/railService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-rail-read");
@@ -143,6 +145,25 @@ railRouter.get("/rail/search", requireJwtAuth, (req: Request, res: Response, nex
     if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
     const result = await searchRail(parsed.data.q);
     res.set("Cache-Control", "private, max-age=300").json({ success: true, ...result });
+  })().catch(next);
+});
+
+railRouter.get("/rail/between", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = betweenQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid request");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    const date = parsed.data.date ?? istDate(Date.now());
+    const result = await trainsBetween(parsed.data.from, parsed.data.to, date);
+    if (!result) {
+      res.status(404).json({ success: false, error: "We don't have that station." });
+      return;
+    }
+    res.set("Cache-Control", "private, max-age=300").json({ success: true, date, ...result });
   })().catch(next);
 });
 
