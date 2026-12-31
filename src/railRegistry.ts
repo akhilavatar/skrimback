@@ -36,6 +36,8 @@
 //                                    (never who reported), plus the caller's own reports
 //   GET    /rail/live-map            live-map round 2: every train on the move now, with its next minute
 //   GET    /rail/network             live-map round 2: the lines and end stations drawn under them
+//   POST   /rail/passing             live-map round 5: trains that just passed a place, or soon will.
+//                                    The place is used for the answer only: never stored or logged.
 // round 11: the station board rows carry the platform riders reported.
 //   GET    /rail/me                  round 12: what Skrim Rail keeps about the caller (counts, dates)
 //   DELETE /rail/me                  round 12: delete all of the caller's Skrim Rail data ({confirm:"DELETE"})
@@ -57,7 +59,7 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { addReportSchema, correctionSchema, createShareSchema, deleteMineSchema, shareTokenParamSchema, stopParamSchema } from "./validators/railSchemas.js";
+import { addReportSchema, correctionSchema, createShareSchema, deleteMineSchema, passingSchema, shareTokenParamSchema, stopParamSchema } from "./validators/railSchemas.js";
 import { deleteMine, mySummary } from "./services/rail/privacyService.js";
 import { isRailAdmin, listCorrections, railQuality, removeCorrection, setCorrection } from "./services/rail/adminService.js";
 import { addReport, myReports, runReports } from "./services/rail/reportService.js";
@@ -68,6 +70,7 @@ import { pickRunDate } from "./data/rail/estimate.js";
 import { logAudit } from "./logger.js";
 import { liveView, trainBundle } from "./services/rail/liveService.js";
 import { liveMap, networkLines } from "./services/rail/liveMapService.js";
+import { trainsPassing } from "./services/rail/passingService.js";
 import { dropRider, processFixes } from "./services/rail/crowdService.js";
 import { stationBoard } from "./services/rail/boardService.js";
 import { addWatch, deleteWatch, listWatches, updateWatch } from "./services/rail/watchService.js";
@@ -698,5 +701,22 @@ railRouter.get("/rail/network", requireJwtAuth, (req: Request, res: Response, ne
     if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
     const net = await networkLines();
     res.set("Cache-Control", "private, max-age=600").json({ success: true, ...net });
+  })().catch(next);
+});
+
+// ------------------------------------------------------- live-map round 5
+
+railRouter.post("/rail/passing", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = passingSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendValidationError(res, "Pick a place in India.");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    const { lat, lon, radiusKm } = parsed.data;
+    const r = await trainsPassing(lat, lon, radiusKm);
+    res.set("Cache-Control", "no-store").json({ success: true, ...r });
   })().catch(next);
 });
