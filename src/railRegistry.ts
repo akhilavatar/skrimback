@@ -38,6 +38,9 @@
 //   GET    /rail/network             live-map round 2: the lines and end stations drawn under them
 //   POST   /rail/passing             live-map round 5: trains that just passed a place, or soon will.
 //                                    The place is used for the answer only: never stored or logged.
+//   GET    /rail/trips               live-map round 6: the caller's own travel log
+//   POST   /rail/trips               live-map round 6: add a trip (train, two stations, the day boarded)
+//   DELETE /rail/trips/:id           live-map round 6: remove one
 // round 11: the station board rows carry the platform riders reported.
 //   GET    /rail/me                  round 12: what Skrim Rail keeps about the caller (counts, dates)
 //   DELETE /rail/me                  round 12: delete all of the caller's Skrim Rail data ({confirm:"DELETE"})
@@ -59,7 +62,7 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { addReportSchema, correctionSchema, createShareSchema, deleteMineSchema, passingSchema, shareTokenParamSchema, stopParamSchema } from "./validators/railSchemas.js";
+import { addTripSchema, tripParamSchema, addReportSchema, correctionSchema, createShareSchema, deleteMineSchema, passingSchema, shareTokenParamSchema, stopParamSchema } from "./validators/railSchemas.js";
 import { deleteMine, mySummary } from "./services/rail/privacyService.js";
 import { isRailAdmin, listCorrections, railQuality, removeCorrection, setCorrection } from "./services/rail/adminService.js";
 import { addReport, myReports, runReports } from "./services/rail/reportService.js";
@@ -71,6 +74,7 @@ import { logAudit } from "./logger.js";
 import { liveView, trainBundle } from "./services/rail/liveService.js";
 import { liveMap, networkLines } from "./services/rail/liveMapService.js";
 import { trainsPassing } from "./services/rail/passingService.js";
+import { addTrip, deleteTrip, listTrips } from "./services/rail/tripService.js";
 import { dropRider, processFixes } from "./services/rail/crowdService.js";
 import { stationBoard } from "./services/rail/boardService.js";
 import { addWatch, deleteWatch, listWatches, updateWatch } from "./services/rail/watchService.js";
@@ -718,5 +722,66 @@ railRouter.post("/rail/passing", requireJwtAuth, (req: Request, res: Response, n
     const { lat, lon, radiusKm } = parsed.data;
     const r = await trainsPassing(lat, lon, radiusKm);
     res.set("Cache-Control", "no-store").json({ success: true, ...r });
+  })().catch(next);
+});
+
+// ------------------------------------------------------- live-map round 6
+
+/** The oldest day a trip can be logged for. */
+const FIRST_TRIP_DAY = "1950-01-01";
+
+railRouter.get("/rail/trips", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    res.set("Cache-Control", "no-store").json({ success: true, trips: await listTrips(userId) });
+  })().catch(next);
+});
+
+railRouter.post("/rail/trips", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = addTripSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid trip");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    const b = parsed.data;
+    if (b.boardedOn > istDate(Date.now()) || b.boardedOn < FIRST_TRIP_DAY) {
+      sendValidationError(res, "Pick the day you boarded: today or earlier.");
+      return;
+    }
+    const bundle = await trainBundle(b.trainNumber);
+    if (!bundle) {
+      res.status(404).json({ success: false, error: "We don't have that train." });
+      return;
+    }
+    const r = await addTrip(userId, bundle, b);
+    if (r.ok === false) {
+      if (r.reason === "too_many") res.status(409).json({ success: false, error: `Your travel log is full (${config.rail.maxTrips} trips).` });
+      else sendValidationError(res, "Pick stations on this train's route, with the destination after the boarding station.");
+      return;
+    }
+    if (!r.already) logAudit("rail_trip_added", { tripId: r.trip.id, actorUserId: userId }, true);
+    res.status(r.already ? 200 : 201).json({ success: true, trip: r.trip, already: r.already });
+  })().catch(next);
+});
+
+railRouter.delete("/rail/trips/:id", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = tripParamSchema.safeParse(req.params);
+  if (!p.success) {
+    sendValidationError(res, "Invalid request");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    if (!(await deleteTrip(userId, p.data.id))) {
+      res.status(404).json({ success: false, error: "We couldn't find that trip." });
+      return;
+    }
+    logAudit("rail_trip_removed", { tripId: p.data.id, actorUserId: userId }, true);
+    res.json({ success: true });
   })().catch(next);
 });

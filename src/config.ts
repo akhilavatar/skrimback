@@ -760,6 +760,8 @@ export interface RailConfig {
   /** Live-map round 2: most trains and most route lines sent for the all-trains map. Env RAIL_LIVE_MAP_MAX_TRAINS, RAIL_LIVE_MAP_MAX_LINES. */
   liveMapMaxTrains: number;
   liveMapMaxLines: number;
+  /** Live-map round 6: most trips in one person's travel log. Env RAIL_MAX_TRIPS. */
+  maxTrips: number;
   /**
    * Round 4: the base map. A Protomaps PMTiles file of India built from
    * OpenStreetMap, on our own storage (S3/CloudFront or any HTTPS host), and
@@ -3205,6 +3207,7 @@ export const config: AppConfig = {
     readRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_RAIL_READ", 120, 60 * 1000),
     liveMapMaxTrains: Math.min(1500, parsePositiveInt(process.env.RAIL_LIVE_MAP_MAX_TRAINS, 400)),
     liveMapMaxLines: Math.min(3000, parsePositiveInt(process.env.RAIL_LIVE_MAP_MAX_LINES, 400)),
+    maxTrips: Math.min(5000, parsePositiveInt(process.env.RAIL_MAX_TRIPS, 2000)),
     mapPmtilesUrl: httpsUrlOrNull(process.env.RAIL_MAP_PMTILES_URL),
     mapGlyphsUrl: httpsUrlOrNull(process.env.RAIL_MAP_GLYPHS_URL),
     mapTerrainUrl: httpsUrlOrNull(process.env.RAIL_MAP_TERRAIN_URL),
