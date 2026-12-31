@@ -70,7 +70,7 @@ import { stationBoard } from "./services/rail/boardService.js";
 import { addWatch, deleteWatch, listWatches, updateWatch } from "./services/rail/watchService.js";
 import { createShare, listShares, openShare, revokeShare } from "./services/rail/shareService.js";
 import { addDays, istDate, runsOn } from "./data/rail/time.js";
-import { getRoute, getStation, getTrain, listSources, railCounts, searchRail } from "./services/rail/railService.js";
+import { getRoute, getStation, getTrain, listSources, railCounts, railDemoInfo, searchRail } from "./services/rail/railService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-rail-read");
 const writeLimiter = new TokenBucketRateLimiter("http-rail-write");
@@ -94,12 +94,14 @@ railRouter.get("/rail/status", requireJwtAuth, (req: Request, res: Response, nex
   const userId = req.authUser!.userId;
   (async () => {
     if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
-    const [sources, counts] = await Promise.all([listSources(), railCounts()]);
+    const [sources, counts, demo] = await Promise.all([listSources(), railCounts(), railDemoInfo()]);
     res.set("Cache-Control", "private, max-age=300").json({
       success: true,
       enabled: true,
       sources,
       counts,
+      // live-map round 1: the made-up demo network, when it is loaded (local testing only)
+      demo,
       map: {
         pmtilesUrl: config.rail.mapPmtilesUrl,
         glyphsUrl: config.rail.mapGlyphsUrl,
