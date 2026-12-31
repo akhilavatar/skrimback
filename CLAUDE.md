@@ -161,3 +161,8 @@ against one shared server (`vitest.config.ts`).
 - `npm run build` — `tsc`, must be zero errors
 - `npm run migrate:up` / `migrate:down`
 - `npm test` — `vitest run`
+
+## Skrim Rail live map (rounds 1-8)
+- Demo network: `src/services/rail/demoNetwork.ts` (made up; `RAIL_DEMO_DATA=true`, never production; station codes start `SK`).
+- `liveMapService` (all trains), `passingService` (place is never stored or logged), `tripService` (travel log),
+  `statsService` (speed, delay log), `stationGameService` (the answer is only sent once the game is over).
