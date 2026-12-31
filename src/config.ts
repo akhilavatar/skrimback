@@ -764,6 +764,10 @@ export interface RailConfig {
   maxTrips: number;
   /** Live-map round 7: days of delay history kept. Env RAIL_DELAY_LOG_DAYS. */
   delayLogDays: number;
+  /** A timetable older than this many months is shown as "old, please check". Env RAIL_OLD_DATA_MONTHS. */
+  oldDataMonths: number;
+  /** Days a "This time is wrong" note is kept. Env RAIL_TIME_ISSUE_DAYS. */
+  timeIssueDays: number;
   /**
    * Round 4: the base map. A Protomaps PMTiles file of India built from
    * OpenStreetMap, on our own storage (S3/CloudFront or any HTTPS host), and
@@ -3210,6 +3214,8 @@ export const config: AppConfig = {
     liveMapMaxTrains: Math.min(1500, parsePositiveInt(process.env.RAIL_LIVE_MAP_MAX_TRAINS, 400)),
     liveMapMaxLines: Math.min(3000, parsePositiveInt(process.env.RAIL_LIVE_MAP_MAX_LINES, 400)),
     delayLogDays: Math.min(365, parsePositiveInt(process.env.RAIL_DELAY_LOG_DAYS, 60)),
+    oldDataMonths: parsePositiveInt(process.env.RAIL_OLD_DATA_MONTHS, 12),
+    timeIssueDays: Math.min(365, parsePositiveInt(process.env.RAIL_TIME_ISSUE_DAYS, 90)),
     maxTrips: Math.min(5000, parsePositiveInt(process.env.RAIL_MAX_TRIPS, 2000)),
     mapPmtilesUrl: httpsUrlOrNull(process.env.RAIL_MAP_PMTILES_URL),
     mapGlyphsUrl: httpsUrlOrNull(process.env.RAIL_MAP_GLYPHS_URL),

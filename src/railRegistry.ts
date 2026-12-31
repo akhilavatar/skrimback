@@ -6,6 +6,7 @@
 //   GET /rail/status                 round 3: on/off, data sources and counts (for "About data")
 //   GET /rail/search?q=              round 3: trains by number or name, stations by code or name
 //   GET /rail/between?from=&to=&date=  trains that call at both, in that order, boarding on that date
+//   POST /rail/time-issues           "This time is wrong" at one stop (admins: GET /rail/admin/time-issues, DELETE /:id)
 //   GET /rail/trains/:number         round 3: one train and its stops (times in minutes after
 //                                    00:00 India time on the run date; see src/data/rail/time.ts)
 //   GET /rail/stations/:code         round 3: one station and every train that calls there
@@ -66,7 +67,7 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { betweenQuerySchema, stationGuessSchema, addTripSchema, tripParamSchema, addReportSchema, correctionSchema, createShareSchema, deleteMineSchema, passingSchema, shareTokenParamSchema, stopParamSchema } from "./validators/railSchemas.js";
+import { timeIssueSchema, timeIssueParamSchema, betweenQuerySchema, stationGuessSchema, addTripSchema, tripParamSchema, addReportSchema, correctionSchema, createShareSchema, deleteMineSchema, passingSchema, shareTokenParamSchema, stopParamSchema } from "./validators/railSchemas.js";
 import { deleteMine, mySummary } from "./services/rail/privacyService.js";
 import { isRailAdmin, listCorrections, railQuality, removeCorrection, setCorrection } from "./services/rail/adminService.js";
 import { addReport, myReports, runReports } from "./services/rail/reportService.js";
@@ -86,6 +87,7 @@ import { stationBoard } from "./services/rail/boardService.js";
 import { addWatch, deleteWatch, listWatches, updateWatch } from "./services/rail/watchService.js";
 import { createShare, listShares, openShare, revokeShare } from "./services/rail/shareService.js";
 import { addDays, istDate, runsOn } from "./data/rail/time.js";
+import { addTimeIssue, clearTimeIssue, listTimeIssues } from "./services/rail/timeIssueService.js";
 import { trainsBetween } from "./services/rail/betweenService.js";
 import { getRoute, getStation, getTrain, listSources, railCounts, railDemoInfo, searchRail } from "./services/rail/railService.js";
 
@@ -713,6 +715,53 @@ railRouter.delete("/rail/admin/trains/:number/stops/:seq", requireJwtAuth, (req:
     }
     logAudit("rail_stop_correction_removed", { trainNumber: p.data.number, seq: p.data.seq, actorUserId: userId }, true);
     res.json({ success: true, corrections: await listCorrections(p.data.number) });
+  })().catch(next);
+});
+
+// ------------------------------------------------------ "This time is wrong"
+
+railRouter.post("/rail/time-issues", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const parsed = timeIssueSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendValidationError(res, parsed.error.issues[0]?.message ?? "Invalid note");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await reportsLimiter.consume(userId, config.rail.reportsRateLimit))) return tooMany(res);
+    const b = parsed.data;
+    if ((await addTimeIssue(userId, b.trainNumber, b.stationCode, b.note || null)) === "no_stop") {
+      res.status(404).json({ success: false, error: "That train has no such stop." });
+      return;
+    }
+    logAudit("rail_time_issue_added", { trainNumber: b.trainNumber, stationCode: b.stationCode, actorUserId: userId }, true);
+    res.status(201).json({ success: true });
+  })().catch(next);
+});
+
+railRouter.get("/rail/admin/time-issues", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  if (!adminOnly(req, res)) return;
+  (async () => {
+    res.set("Cache-Control", "no-store").json({ success: true, issues: await listTimeIssues() });
+  })().catch(next);
+});
+
+railRouter.delete("/rail/admin/time-issues/:id", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  if (!adminOnly(req, res)) return;
+  const p = timeIssueParamSchema.safeParse(req.params);
+  if (!p.success) {
+    sendValidationError(res, "Invalid request");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await writeLimiter.consume(userId, config.rail.writeRateLimit))) return tooMany(res);
+    if (!(await clearTimeIssue(p.data.id))) {
+      res.status(404).json({ success: false, error: "That note is already gone." });
+      return;
+    }
+    logAudit("rail_time_issue_cleared", { issueId: p.data.id, actorUserId: userId }, true);
+    res.json({ success: true, issues: await listTimeIssues() });
   })().catch(next);
 });
 

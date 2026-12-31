@@ -162,6 +162,28 @@ export function readGovCsv(text: string): { dataset: RailDataset; issues: Datase
 }
 
 /** Clock times (0–1439) in stop order, first arrival and last departure dropped, to running minutes with day roll-over. */
+/** datameet's short train types in plain words. */
+const TYPE_WORDS: Record<string, string> = {
+  Pass: 'Passenger', Exp: 'Express', SF: 'Superfast', MEMU: 'MEMU', DEMU: 'DEMU', Mail: 'Mail', Raj: 'Rajdhani', Shtb: 'Shatabdi',
+  JShtb: 'Jan Shatabdi', Drnt: 'Duronto', SKr: 'Sampark Kranti', GR: 'Garib Rath', Toy: 'Toy train', Hyd: 'Local', Del: 'Local', Klkt: 'Local',
+};
+
+/** Fills the type of trains that have none, from a datameet trains.json (matched on the number without leading zeros). */
+export function fillTypes(ds: RailDataset, trains: { features?: Array<{ properties?: Record<string, unknown> | null }> }): number {
+  const bare = (n: string) => n.replace(/^0+/, '');
+  const byNo = new Map<string, string>();
+  for (const f of trains.features ?? []) {
+    const type = TYPE_WORDS[String(f.properties?.type ?? '')];
+    if (type) byNo.set(bare(String(f.properties?.number ?? '')), type);
+  }
+  let filled = 0;
+  for (const t of ds.trains) {
+    const type = byNo.get(bare(t.number));
+    if (!t.type && type) { t.type = type; filled++; }
+  }
+  return filled;
+}
+
 export function rollOver(rows: Array<{ code: string; arr: number | null; dep: number | null; km: number | null }>): RailStop[] {
   let offset = 0;
   let last = -1;

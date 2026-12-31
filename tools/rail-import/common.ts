@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import pg from "pg";
-import { checkDataset, readDatameet, readGovCsv, readOwnJson, type DatasetIssue, type RailDataset } from "../../src/data/rail/dataset.js";
+import { checkDataset, fillTypes, readDatameet, readGovCsv, readOwnJson, type DatasetIssue, type RailDataset } from "../../src/data/rail/dataset.js";
 import type { ConnectsLikeAPool, DataSourceInput } from "../../src/services/rail/importService.js";
 
 export function arg(name: string): string | undefined {
@@ -55,6 +55,9 @@ export function readTimetable(): { dataset: RailDataset; issues: DatasetIssue[];
       if (e && (s.lat === null || s.lon === null)) { s.lat = e.lat; s.lon = e.lon; }
     }
   }
+  // --types: a datameet trains.json whose train types fill trains that have none
+  const typesFile = arg("types");
+  if (typesFile) fillTypes(read.dataset, JSON.parse(readFileSync(typesFile, "utf8")));
   const checked = checkDataset(read.dataset);
   const fatal = read.issues.some((i) => i.code === "missing_column" || i.code === "empty");
   return { dataset: checked.dataset, issues: [...read.issues, ...checked.issues], dropped: checked.dropped, dir, fatal };
