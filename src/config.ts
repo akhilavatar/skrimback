@@ -1215,8 +1215,6 @@ export interface GamesRewardConfig {
   bulletDailyCoinLimit: number;
   /** Ghat Road Rider: the most coins its solo levels pay one player in one India day. Env GAMES_RIDE_DAILY_COIN_LIMIT, default 2,000. */
   rideDailyCoinLimit: number;
-  /** Auto Wala: the most coins its solo levels pay one player in one India day. Env GAMES_AUTO_DAILY_COIN_LIMIT, default 2,000. */
-  autoDailyCoinLimit: number;
   /** Chandrayaan Rover Run: the most coins its solo levels pay one player in one India day. Env GAMES_ROVER_DAILY_COIN_LIMIT, default 2,000. */
   roverDailyCoinLimit: number;
   /** Local Train Rush: coins for the first checked win of the daily rush (inside the daily limit). Env GAMES_TRAIN_DAILY_RUSH_COINS, default 120. */
@@ -1225,8 +1223,6 @@ export interface GamesRewardConfig {
   bulletDailyLineCoins: number;
   /** coins for the first won Ghat Road Rider daily ride of the day, inside its daily limit. Env GAMES_RIDE_DAILY_RIDE_COINS, default 120. */
   rideDailyRideCoins: number;
-  /** coins for the first won Auto Wala daily shift of the day, inside its daily limit. Env GAMES_AUTO_DAILY_SHIFT_COINS, default 120. */
-  autoDailyShiftCoins: number;
   /** coins for the first Chandrayaan Rover Run daily drive of the day, inside its daily limit. Env GAMES_ROVER_DAILY_DRIVE_COINS, default 120. */
   roverDailyDriveCoins: number;
   /** Vikram aur Betaal: coins for answering the daily riddle right, before the streak bonus. Env GAMES_BETAAL_RIDDLE_COINS, default 50. */
@@ -3395,12 +3391,10 @@ export const config: AppConfig = {
     trainDailyCoinLimit: parsePositiveInt(process.env.GAMES_TRAIN_DAILY_COIN_LIMIT, 2_000),
     bulletDailyCoinLimit: parsePositiveInt(process.env.GAMES_BULLET_DAILY_COIN_LIMIT, 2_000),
     rideDailyCoinLimit: parsePositiveInt(process.env.GAMES_RIDE_DAILY_COIN_LIMIT, 2_000),
-    autoDailyCoinLimit: parsePositiveInt(process.env.GAMES_AUTO_DAILY_COIN_LIMIT, 2_000),
     roverDailyCoinLimit: parsePositiveInt(process.env.GAMES_ROVER_DAILY_COIN_LIMIT, 2_000),
     trainDailyRushCoins: parsePositiveInt(process.env.GAMES_TRAIN_DAILY_RUSH_COINS, 120),
     bulletDailyLineCoins: parsePositiveInt(process.env.GAMES_BULLET_DAILY_LINE_COINS, 120),
     rideDailyRideCoins: parsePositiveInt(process.env.GAMES_RIDE_DAILY_RIDE_COINS, 120),
-    autoDailyShiftCoins: parsePositiveInt(process.env.GAMES_AUTO_DAILY_SHIFT_COINS, 120),
     roverDailyDriveCoins: parsePositiveInt(process.env.GAMES_ROVER_DAILY_DRIVE_COINS, 120),
     betaalRiddleCoins: parsePositiveInt(process.env.GAMES_BETAAL_RIDDLE_COINS, 50),
     betaalStartDate: /^\d{4}-\d{2}-\d{2}$/.test(process.env.BETAAL_START_DATE ?? "") ? process.env.BETAAL_START_DATE! : "2027-01-01",

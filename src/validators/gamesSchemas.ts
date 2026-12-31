@@ -38,8 +38,8 @@ export const GAME_TYPES = [
   // Local Train Rush (a station, the daily rush, the weekly challenge).
   "train_play", "train_daily", "train_weekly",
   // The arcade games (a level, the daily level, the weekly challenge each): Bullet Train Sprint, Ghat Road Rider,
-  // Auto Wala, Chandrayaan Rover Run.
-  "bullet_play", "bullet_daily", "bullet_weekly", "ride_play", "ride_daily", "ride_weekly", "auto_play", "auto_daily", "auto_weekly", "rover_play", "rover_daily", "rover_weekly",
+  // Chandrayaan Rover Run.
+  "bullet_play", "bullet_daily", "bullet_weekly", "ride_play", "ride_daily", "ride_weekly", "rover_play", "rover_daily", "rover_weekly",
 ] as const;
 export type GameType = (typeof GAME_TYPES)[number];
 
@@ -110,9 +110,6 @@ export const SCORE_SANITY_CEILING: Record<GameType, number> = {
   ride_play: 3_000,
   ride_daily: 3_000,
   ride_weekly: 3_000,
-  auto_play: 3_000,
-  auto_daily: 3_000,
-  auto_weekly: 3_000,
   rover_play: 3_000,
   rover_daily: 3_000,
   rover_weekly: 3_000,

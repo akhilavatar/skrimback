@@ -23,9 +23,6 @@ import { replay as replayBullet, result as bulletResult } from "../data/bullet/s
 import { REGIONS_MADE as RIDE_MADE } from "../data/dash/made.js";
 import { dailyDash as dailyRide, decode as decodeRide } from "../data/dash/daily.js";
 import { replay as replayRide, result as rideResult } from "../data/dash/sim.js";
-import { CITIES_MADE as AUTO_MADE } from "../data/auto/made.js";
-import { dailyShift, decode as decodeAuto } from "../data/auto/daily.js";
-import { replay as replayAuto, result as autoResult } from "../data/auto/sim.js";
 import { PLACES_MADE as ROVER_MADE } from "../data/rover/made.js";
 import { dailyDrive, decode as decodeRover } from "../data/rover/daily.js";
 import { replay as replayRover, result as roverResult } from "../data/rover/sim.js";
@@ -89,20 +86,6 @@ export const REPLAY_GAMES: Record<string, ReplayGame> = {
     coins: () => config.gamesReward.rideDailyRideCoins,
     limit: () => config.gamesReward.rideDailyCoinLimit,
     reason: "game_score_reward_ride",
-  },
-  auto: {
-    day: arcadeDay,
-    check(day, inputs) {
-      const codes = decodeAuto(inputs);
-      if (!codes) return null;
-      const l = dailyShift(day, AUTO_MADE);
-      const r = autoResult(l, replayAuto(l, codes));
-      return { won: r.won, score: r.score, stars: r.stars };
-    },
-    scoreType: "auto_daily",
-    coins: () => config.gamesReward.autoDailyShiftCoins,
-    limit: () => config.gamesReward.autoDailyCoinLimit,
-    reason: "game_score_reward_auto",
   },
   rover: {
     day: arcadeDay,

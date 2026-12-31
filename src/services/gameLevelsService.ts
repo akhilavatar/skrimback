@@ -43,7 +43,6 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number; maxSaveChars?: numb
   // The arcade games: 10 parts of 1,000 levels each, one progress row per part.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`bullet_l${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`ride_r${i + 1}`, { maxLevel: 1_000 }])),
-  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`auto_c${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`rover_r${i + 1}`, { maxLevel: 1_000 }])),
 };
 
@@ -135,7 +134,6 @@ export function trainLineOf(level: number): { progressId: string; line: number; 
 export const NINE_GAMES = [
   { key: "bullet", part: "bullet_l", name: "Bullet Train Sprint", word: "station" },
   { key: "ride", part: "ride_r", name: "Ghat Road Rider", word: "ride" },
-  { key: "auto", part: "auto_c", name: "Auto Wala", word: "trip" },
   { key: "rover", part: "rover_r", name: "Chandrayaan Rover Run", word: "drive" },
 ] as const;
 export const NINE_SIZE = 1_000;
