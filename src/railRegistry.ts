@@ -41,6 +41,7 @@
 //   GET    /rail/trips               live-map round 6: the caller's own travel log
 //   POST   /rail/trips               live-map round 6: add a trip (train, two stations, the day boarded)
 //   DELETE /rail/trips/:id           live-map round 6: remove one
+//   GET    /rail/trains/:number/stats  live-map round 7: speed between stops, and delay history from riders
 // round 11: the station board rows carry the platform riders reported.
 //   GET    /rail/me                  round 12: what Skrim Rail keeps about the caller (counts, dates)
 //   DELETE /rail/me                  round 12: delete all of the caller's Skrim Rail data ({confirm:"DELETE"})
@@ -70,11 +71,12 @@ import { resolveCellPoints } from "./services/rail/cellService.js";
 import { addWatchSchema, boardQuerySchema, endJourneySchema, updateWatchSchema, watchParamSchema, journeyParamSchema, liveQuerySchema, pointsBodySchema, railSearchQuerySchema, startJourneySchema, stationParamSchema, trainParamSchema } from "./validators/railSchemas.js";
 import { activeJourney, addPoints, endJourney, startJourney } from "./services/rail/journeyService.js";
 import { pickRunDate } from "./data/rail/estimate.js";
-import { logAudit } from "./logger.js";
+import { logAudit, logError } from "./logger.js";
 import { liveView, trainBundle } from "./services/rail/liveService.js";
 import { liveMap, networkLines } from "./services/rail/liveMapService.js";
 import { trainsPassing } from "./services/rail/passingService.js";
 import { addTrip, deleteTrip, listTrips } from "./services/rail/tripService.js";
+import { recordDelay, trainStats } from "./services/rail/statsService.js";
 import { dropRider, processFixes } from "./services/rail/crowdService.js";
 import { stationBoard } from "./services/rail/boardService.js";
 import { addWatch, deleteWatch, listWatches, updateWatch } from "./services/rail/watchService.js";
@@ -304,6 +306,8 @@ railRouter.post("/rail/journeys/:id/points", requireJwtAuth, (req: Request, res:
     }
     const bundle = await trainBundle(r.journey.trainNumber);
     const crowd = bundle ? await processFixes(bundle, r.stored) : { accepted: 0, rejected: r.stored.length, ignoredRider: false };
+    // live-map round 7: note the delay when this puts the train at a station (a miss here must not lose the rider's upload)
+    if (bundle && crowd.accepted > 0) await recordDelay(bundle, r.journey.runDate).catch((err: unknown) => logError("Skrim Rail delay note failed", { message: err instanceof Error ? err.message : String(err) }));
     logAudit("rail_points_received", { journeyId: r.journey.id, stored: r.stored.length, dropped: r.dropped + resolved.unknownCells, unknownCells: resolved.unknownCells, accepted: crowd.accepted, rejected: crowd.rejected, actorUserId: userId }, true);
     res.json({ success: true, stored: r.stored.length, dropped: r.dropped + resolved.unknownCells, accepted: crowd.accepted, rejected: crowd.rejected });
   })().catch(next);
@@ -783,5 +787,25 @@ railRouter.delete("/rail/trips/:id", requireJwtAuth, (req: Request, res: Respons
     }
     logAudit("rail_trip_removed", { tripId: p.data.id, actorUserId: userId }, true);
     res.json({ success: true });
+  })().catch(next);
+});
+
+// ------------------------------------------------------- live-map round 7
+
+railRouter.get("/rail/trains/:number/stats", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = trainParamSchema.safeParse(req.params);
+  if (!p.success) {
+    sendValidationError(res, p.error.issues[0]?.message ?? "Invalid train number");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    const bundle = await trainBundle(p.data.number);
+    if (!bundle) {
+      res.status(404).json({ success: false, error: "We don't have that train." });
+      return;
+    }
+    res.set("Cache-Control", "private, max-age=300").json({ success: true, stats: await trainStats(bundle) });
   })().catch(next);
 });

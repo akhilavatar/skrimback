@@ -20,6 +20,7 @@
 // -----------------------------------------------------------------------------
 import { checkDataset, type RailDataset, type RailStation, type RailStop, type RailTrain } from "../../data/rail/dataset.js";
 import { cumulativeKm, haversineKm, type LonLat } from "../../data/rail/geo.js";
+import { addDays, istDate } from "../../data/rail/time.js";
 import { writeDataset, writeRoutes, type ConnectsLikeAPool, type DataSourceInput } from "./importService.js";
 
 /** The demo train and station the app offers first. */
@@ -230,6 +231,38 @@ export function railDemoNetwork(): { dataset: RailDataset; routes: DemoRoute[] }
   return { dataset: { stations, trains: built.map((b) => b.train) }, routes: built.map((b) => b.route) };
 }
 
+/** Days of made-up delay history given to each demo train. */
+const DEMO_DELAY_DAYS = 14;
+
+/** A made-up delay that builds up along the way and is the same every time it's worked out. */
+export function demoDelay(train: string, runDate: string, stop: number): number {
+  let h = 2166136261;
+  for (const c of `${train}|${runDate}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+  const lateness = (h % 100) / 100; // how bad this run is, 0 to 1
+  const wobble = ((h >>> (stop % 24)) & 7) - 3;
+  return Math.max(-3, Math.round(lateness * lateness * 4 * stop) + wobble);
+}
+
+async function writeDemoDelays(db: ConnectsLikeAPool, trains: RailTrain[], nowMs: number): Promise<void> {
+  const rows: Array<[string, string, string, number]> = [];
+  for (const t of trains) {
+    for (let d = 2; d < DEMO_DELAY_DAYS + 2; d++) {
+      const date = addDays(istDate(nowMs), -d);
+      t.stops.forEach((s, i) => { if (i) rows.push([t.number, date, s.code, demoDelay(t.number, date, i)]); });
+    }
+  }
+  const client = await db.connect();
+  try {
+    await client.query(
+      `INSERT INTO rail_delay_log (train_number, run_date, station_code, delay_min, source)
+       SELECT *, 'demo' FROM unnest($1::text[], $2::date[], $3::text[], $4::int[]) ON CONFLICT DO NOTHING`,
+      [rows.map((r) => r[0]), rows.map((r) => r[1]), rows.map((r) => r[2]), rows.map((r) => r[3])],
+    );
+  } finally {
+    client.release();
+  }
+}
+
 /** Writes the demo network. Safe to run on every start: it replaces only its own trains. */
 export async function seedRailDemoNetwork(db: ConnectsLikeAPool): Promise<{ trains: number; stops: number; stations: number }> {
   const { dataset, routes } = railDemoNetwork();
@@ -237,5 +270,6 @@ export async function seedRailDemoNetwork(db: ConnectsLikeAPool): Promise<{ trai
   if (checked.dropped.trains || checked.dropped.stations) throw new Error("The Skrim Rail demo network failed its own checks");
   const counts = await writeDataset(db, checked.dataset, RAIL_DEMO_NETWORK_SOURCE);
   await writeRoutes(db, routes.map((r) => ({ trainNumber: r.trainNumber, route: { points: r.points, stopKm: r.stopKm, lengthKm: r.lengthKm, kind: "mixed" as const } })), RAIL_DEMO_NETWORK_SOURCE);
+  await writeDemoDelays(db, checked.dataset.trains, Date.now());
   return counts;
 }
