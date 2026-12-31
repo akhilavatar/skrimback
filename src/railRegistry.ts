@@ -34,6 +34,8 @@
 //                                    departed, crowd); one of each per account, run and station
 //   GET    /rail/trains/:number/reports?date=  round 11: the run's reports summed up per station
 //                                    (never who reported), plus the caller's own reports
+//   GET    /rail/live-map            live-map round 2: every train on the move now, with its next minute
+//   GET    /rail/network             live-map round 2: the lines and end stations drawn under them
 // round 11: the station board rows carry the platform riders reported.
 //   GET    /rail/me                  round 12: what Skrim Rail keeps about the caller (counts, dates)
 //   DELETE /rail/me                  round 12: delete all of the caller's Skrim Rail data ({confirm:"DELETE"})
@@ -65,6 +67,7 @@ import { activeJourney, addPoints, endJourney, startJourney } from "./services/r
 import { pickRunDate } from "./data/rail/estimate.js";
 import { logAudit } from "./logger.js";
 import { liveView, trainBundle } from "./services/rail/liveService.js";
+import { liveMap, networkLines } from "./services/rail/liveMapService.js";
 import { dropRider, processFixes } from "./services/rail/crowdService.js";
 import { stationBoard } from "./services/rail/boardService.js";
 import { addWatch, deleteWatch, listWatches, updateWatch } from "./services/rail/watchService.js";
@@ -675,5 +678,25 @@ railRouter.delete("/rail/admin/trains/:number/stops/:seq", requireJwtAuth, (req:
     }
     logAudit("rail_stop_correction_removed", { trainNumber: p.data.number, seq: p.data.seq, actorUserId: userId }, true);
     res.json({ success: true, corrections: await listCorrections(p.data.number) });
+  })().catch(next);
+});
+
+// ------------------------------------------------------- live-map round 2
+
+railRouter.get("/rail/live-map", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    const map = await liveMap();
+    res.set("Cache-Control", "private, max-age=10").json({ success: true, ...map });
+  })().catch(next);
+});
+
+railRouter.get("/rail/network", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await readLimiter.consume(userId, config.rail.readRateLimit))) return tooMany(res);
+    const net = await networkLines();
+    res.set("Cache-Control", "private, max-age=600").json({ success: true, ...net });
   })().catch(next);
 });

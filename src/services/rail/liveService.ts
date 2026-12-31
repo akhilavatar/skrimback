@@ -49,7 +49,7 @@ export interface TrainBundle {
 }
 
 const CACHE_MS = 5 * 60_000;
-const MAX_CACHED = 500;
+const MAX_CACHED = Math.max(500, config.rail.liveMapMaxTrains + 200); // the live map needs all of its trains kept
 const cache = new Map<string, { at: number; bundle: TrainBundle | null }>();
 
 export async function trainBundle(number: string, nowMs = Date.now()): Promise<TrainBundle | null> {
