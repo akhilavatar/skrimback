@@ -1,6 +1,6 @@
 // -----------------------------------------------------------------------------
 // PART 174 — the arcade games, round 0: Bullet Train Sprint, Ghat Road Rider,
-// Auto Wala and Chandrayaan Rover Run (Gaadi Park Karo, Indus Seal Decoder, Chai
+// and Chandrayaan Rover Run (Auto Wala, Gaadi Park Karo, Indus Seal Decoder, Chai
 // Tapri Tycoon, Gaganyaan Docking and Bharat 2047 City Builder were removed).
 // Each game's score types save, the daily types are refused (the server
 // writes them after replaying a run), progress is kept per part of 1,000
@@ -36,13 +36,14 @@ describe("Part 174 — the arcade games, round 0", () => {
   });
 
   it("knows the arcade games and maps overall levels to parts of 1,000", () => {
-    expect(NINE_GAMES.map((g) => g.key)).toEqual(["bullet", "ride", "auto", "rover"]);
+    expect(NINE_GAMES.map((g) => g.key)).toEqual(["bullet", "ride", "rover"]);
     expect(ninePartOf("bullet", 1)).toEqual({ progressId: "bullet_l1", part: 1, localLevel: 1 });
     expect(ninePartOf("rover", 10_000)).toEqual({ progressId: "rover_r10", part: 10, localLevel: 1_000 });
     expect(ninePartOf("city", 1)).toBeNull();
     expect(ninePartOf("ride", 1_001)).toEqual({ progressId: "ride_r2", part: 2, localLevel: 1 });
     expect(ninePartOf("plate", 1)).toBeNull();
-    expect(nineKeyOf("auto_weekly")).toBe("auto");
+    expect(nineKeyOf("rover_weekly")).toBe("rover");
+    expect(nineKeyOf("auto_weekly")).toBeNull();
     expect(nineKeyOf("park_weekly")).toBeNull();
     expect(nineKeyOf("indus_play")).toBeNull();
     expect(nineKeyOf("plate_play")).toBeNull();
@@ -78,7 +79,7 @@ describe("Part 174 — the arcade games, round 0", () => {
     const ride = await play("ride_play", { score: 80, level: 1, won: true }, d);
     expect(ride.j.coinsAwarded).toBe(0);
     expect(ride.j.limitReached).toBe(true);
-    const auto = await play("auto_play", { score: 80, level: 1, won: true }, d);
-    expect(auto.j.coinsAwarded).toBe(levelCoinReward(1));
+    const rover = await play("rover_play", { score: 80, level: 1, won: true }, d);
+    expect(rover.j.coinsAwarded).toBe(levelCoinReward(1));
   });
 });
