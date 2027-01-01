@@ -8,6 +8,8 @@
 //   PUT    /veil/decoy-pin          { pin | null, currentPin? }
 //   PUT    /veil/settings           { settings }   (small JSON object)
 //   PUT    /veil/identity           { name | null, avatar | null }   Veil name + built-in avatar (round 4)
+//   POST   /veil/opened             real unlock happened: restarts the safety-wipe clock (round 5)
+//   PUT    /veil/safety-wipe        { days: 3 | 7 | 14 | 30 | null }   (round 5)
 // -----------------------------------------------------------------------------
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
@@ -17,7 +19,7 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { logAudit } from "./logger.js";
-import { getVeilAccount, saveVeilIdentity, saveVeilSettings, setDecoyPin, setRealPin, verifyVeilPin, VEIL_AVATAR_IDS } from "./services/veilAccountService.js";
+import { getVeilAccount, markVeilOpened, saveVeilIdentity, saveVeilSettings, setDecoyPin, setRealPin, setVeilSafetyWipe, verifyVeilPin, VEIL_AVATAR_IDS, VEIL_WIPE_DAY_CHOICES } from "./services/veilAccountService.js";
 import { findAdultWord } from "./services/creatorGames/gameCheck.js";
 
 const verifyLimiter = new TokenBucketRateLimiter("http-veil-pin-verify");
@@ -98,4 +100,23 @@ veilAccountRouter.put("/veil/identity", requireJwtAuth, wrap(async (req, res) =>
   await saveVeilIdentity(me(req), name, name ? body.data.avatar : null);
   logAudit("veil_identity_set", { actorUserId: me(req), cleared: !name }, true);
   res.json({ success: true, veilName: name, veilAvatar: name ? body.data.avatar : null });
+}));
+
+// Connect & Veil round 5: safety wipe. The app calls /veil/opened after a
+// real unlock (never the decoy). If the wipe is on and Veil isn't opened for
+// that many days, src/jobs/veilSafetyWipeJob.ts clears Veil.
+veilAccountRouter.post("/veil/opened", requireJwtAuth, wrap(async (req, res) => {
+  if (!(await writeLimiter.consume(me(req), config.veilAccountRateLimits.write))) { tooMany(res); return; }
+  await markVeilOpened(me(req));
+  res.json({ success: true });
+}));
+
+veilAccountRouter.put("/veil/safety-wipe", requireJwtAuth, wrap(async (req, res) => {
+  const days = z.union([z.literal(VEIL_WIPE_DAY_CHOICES[0]), z.literal(VEIL_WIPE_DAY_CHOICES[1]), z.literal(VEIL_WIPE_DAY_CHOICES[2]), z.literal(VEIL_WIPE_DAY_CHOICES[3])]);
+  const body = z.object({ days: days.nullable() }).safeParse(req.body);
+  if (!body.success) { sendValidationError(res, "Pick 3, 7, 14 or 30 days, or off"); return; }
+  if (!(await writeLimiter.consume(me(req), config.veilAccountRateLimits.write))) { tooMany(res); return; }
+  await setVeilSafetyWipe(me(req), body.data.days);
+  logAudit("veil_safety_wipe_set", { actorUserId: me(req), days: body.data.days }, true);
+  res.json({ success: true, wipeAfterDays: body.data.days });
 }));

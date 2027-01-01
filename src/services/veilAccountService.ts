@@ -29,17 +29,25 @@ async function pinMatches(pin: string, stored: string | null): Promise<boolean> 
   return got.length === expected.length && timingSafeEqual(got, expected);
 }
 
-interface VeilAccountRow { user_id: string; pin_hash: string | null; decoy_hash: string | null; settings: unknown; settings_updated_at: Date | null; veil_name?: string | null; veil_avatar?: string | null }
+interface VeilAccountRow { user_id: string; pin_hash: string | null; decoy_hash: string | null; settings: unknown; settings_updated_at: Date | null; veil_name?: string | null; veil_avatar?: string | null; wipe_after_days?: number | null; last_opened_at?: Date | null }
 
 async function getRow(userId: string): Promise<VeilAccountRow | undefined> {
   return (await pool.query<VeilAccountRow>(`SELECT * FROM veil_accounts WHERE user_id = $1`, [userId])).rows[0];
 }
 
-export interface VeilAccountView { hasPin: boolean; hasDecoy: boolean; settings: unknown; settingsUpdatedAt: string | null; veilName: string | null; veilAvatar: string | null }
+export interface VeilAccountView { hasPin: boolean; hasDecoy: boolean; settings: unknown; settingsUpdatedAt: string | null; veilName: string | null; veilAvatar: string | null;
+  /** Round 5: safety wipe after this many days without opening Veil (null = off). */
+  wipeAfterDays: number | null;
+  /** Round 5: when the server last cleared this Veil (a safety wipe), so each phone clears its own copy. */
+  lastWipedAt: string | null;
+}
 
 export async function getVeilAccount(userId: string): Promise<VeilAccountView> {
   const row = await getRow(userId);
+  const wiped = (await pool.query<{ wiped_at: Date }>(`SELECT wiped_at FROM veil_wipes WHERE user_id = $1`, [userId])).rows[0];
   return {
+    wipeAfterDays: row?.wipe_after_days ?? null,
+    lastWipedAt: wiped ? new Date(wiped.wiped_at).toISOString() : null,
     hasPin: !!row?.pin_hash,
     hasDecoy: !!row?.decoy_hash,
     settings: row?.settings ?? null,
@@ -138,4 +146,46 @@ export async function saveVeilSettings(userId: string, settings: unknown): Promi
 
 export async function deleteVeilAccount(userId: string): Promise<void> {
   await pool.query(`DELETE FROM veil_accounts WHERE user_id = $1`, [userId]);
+}
+
+// -----------------------------------------------------------------------------
+// Connect & Veil round 5: safety wipe.
+// -----------------------------------------------------------------------------
+
+/** The choices people can pick (days without opening Veil). */
+export const VEIL_WIPE_DAY_CHOICES = [3, 7, 14, 30] as const;
+
+/** Veil was opened with the real PIN or passkey (never the decoy): restarts the safety-wipe clock. */
+export async function markVeilOpened(userId: string): Promise<void> {
+  await pool.query(`UPDATE veil_accounts SET last_opened_at = now() WHERE user_id = $1`, [userId]);
+}
+
+/** Turns the safety wipe on (days) or off (null). Turning it on also starts the clock now. */
+export async function setVeilSafetyWipe(userId: string, days: number | null): Promise<void> {
+  await pool.query(
+    `INSERT INTO veil_accounts (user_id, wipe_after_days, last_opened_at, updated_at) VALUES ($1, $2, now(), now())
+     ON CONFLICT (user_id) DO UPDATE SET wipe_after_days = EXCLUDED.wipe_after_days, last_opened_at = now(), updated_at = now()`,
+    [userId, days],
+  );
+}
+
+/** People whose safety wipe is due: turned on, and Veil not opened for that many days. */
+export async function listDueVeilWipes(limit: number): Promise<string[]> {
+  const r = await pool.query<{ user_id: string }>(
+    `SELECT user_id FROM veil_accounts
+     WHERE wipe_after_days IS NOT NULL
+       AND COALESCE(last_opened_at, updated_at) < now() - make_interval(days => wipe_after_days)
+     ORDER BY COALESCE(last_opened_at, updated_at)
+     LIMIT $1`,
+    [limit],
+  );
+  return r.rows.map((x) => x.user_id);
+}
+
+/** Remembers that this Veil was wiped now (kept after the veil_accounts row is gone). */
+export async function recordVeilWipe(userId: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO veil_wipes (user_id, wiped_at) VALUES ($1, now()) ON CONFLICT (user_id) DO UPDATE SET wiped_at = now()`,
+    [userId],
+  );
 }
