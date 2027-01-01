@@ -10,6 +10,13 @@ import { buildChart } from "../src/services/jyotish/chartService.js";
 import { catalogEntry } from "../src/services/jyotish/textCatalog.js";
 import { moreReports } from "../src/services/jyotish/reportsMore.js";
 import { builtInTexts } from "../src/services/jyotish/starterService.js";
+// Built-in texts are cached per language and filtered by the catalogue, and test
+// files share modules here, so register every Ask catalogue group first.
+import "../src/services/jyotish/ask.js";
+import "../src/services/jyotish/askRules.js";
+import "../src/services/jyotish/askMatch.js";
+import "../src/services/jyotish/reportsMore.js";
+import "../src/services/jyotish/pairMatch.js";
 
 const base = { date: "1990-05-15", time: "10:30", timeAccuracy: "exact" as const, latitude: 17.385, longitude: 78.4867, timeZone: "Asia/Kolkata", nodeType: "mean" as const };
 

@@ -6,6 +6,10 @@
 //   GET /jyotish/profiles/:id/more-reports    round 6: divisional chart readings,
 //        Saturn, family, life purpose, next five years, planet returns, and
 //        yantra / pooja / temple for the planets that need support
+//   POST /jyotish/match/pair { aProfileId, bProfileId, kind }   round 6b:
+//        friendship, business or emotional match of two of the caller's profiles
+//   POST /jyotish/numerology/match { nameA, nameB, dateA?, dateB?, system }
+//        round 6b: name match by numbers
 //   POST /jyotish/ask/match { text, lang }    round 5: the closest catalogue
 //        questions to a typed question, or a kind note for a question we never
 //        answer (death, self-harm, diagnosis, a baby's sex, betting)
@@ -19,7 +23,8 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { askMatchBodySchema, askParamSchema } from "./validators/jyotishSchemas.js";
+import { askMatchBodySchema, askParamSchema, nameMatchBodySchema, pairMatchBodySchema } from "./validators/jyotishSchemas.js";
+import { nameMatch, pairMatch } from "./services/jyotish/pairMatch.js";
 import { matchQuestion } from "./services/jyotish/askMatch.js";
 import { moreReports } from "./services/jyotish/reportsMore.js";
 import { profileIdParamSchema } from "./validators/jyotishSchemas.js";
@@ -103,5 +108,51 @@ jyotishAskRouter.get("/jyotish/profiles/:id/more-reports", requireJwtAuth, (req:
       return;
     }
     res.json({ success: true, reports: moreReports(chart, new Date(), config.jyotish.defaultNodeType), timeAccuracy: chart.birth.timeAccuracy });
+  })().catch(next);
+});
+
+jyotishAskRouter.post("/jyotish/match/pair", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const b = pairMatchBodySchema.safeParse(req.body);
+  if (!b.success) {
+    sendValidationError(res, b.error.issues[0]?.message ?? "Invalid request");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await limiter.consume(userId, config.jyotish.askRateLimit))) return tooMany(res);
+    const [pa, pb] = await Promise.all([getProfile(userId, b.data.aProfileId), getProfile(userId, b.data.bProfileId)]);
+    if (!pa || !pb) {
+      res.status(404).json({ success: false, error: "We couldn't find that profile." });
+      return;
+    }
+    const ca = chartForProfile(pa, config.jyotish.defaultNodeType);
+    const cb = chartForProfile(pb, config.jyotish.defaultNodeType);
+    if (!ca || !cb) {
+      sendValidationError(res, "A profile's birth details need checking.");
+      return;
+    }
+    res.json({
+      success: true,
+      a: { id: pa.id, name: pa.name, timeAccuracy: ca.birth.timeAccuracy },
+      b: { id: pb.id, name: pb.name, timeAccuracy: cb.birth.timeAccuracy },
+      match: pairMatch(ca, cb, b.data.kind),
+    });
+  })().catch(next);
+});
+
+jyotishAskRouter.post("/jyotish/numerology/match", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const b = nameMatchBodySchema.safeParse(req.body);
+  if (!b.success) {
+    sendValidationError(res, b.error.issues[0]?.message ?? "Invalid request");
+    return;
+  }
+  (async () => {
+    if (!(await limiter.consume(req.authUser!.userId, config.jyotish.askRateLimit))) return tooMany(res);
+    const m = nameMatch(b.data.nameA, b.data.nameB, b.data.system, b.data.dateA, b.data.dateB);
+    if (!m) {
+      sendValidationError(res, "Please write both names in English letters.");
+      return;
+    }
+    res.json({ success: true, match: m });
   })().catch(next);
 });
