@@ -7,6 +7,7 @@
 //   PUT    /veil/pin                { pin, currentPin? }   currentPin needed once a PIN exists
 //   PUT    /veil/decoy-pin          { pin | null, currentPin? }
 //   PUT    /veil/settings           { settings }   (small JSON object)
+//   PUT    /veil/identity           { name | null, avatar | null }   Veil name + built-in avatar (round 4)
 // -----------------------------------------------------------------------------
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
@@ -16,7 +17,8 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { logAudit } from "./logger.js";
-import { getVeilAccount, saveVeilSettings, setDecoyPin, setRealPin, verifyVeilPin } from "./services/veilAccountService.js";
+import { getVeilAccount, saveVeilIdentity, saveVeilSettings, setDecoyPin, setRealPin, verifyVeilPin, VEIL_AVATAR_IDS } from "./services/veilAccountService.js";
+import { findAdultWord } from "./services/creatorGames/gameCheck.js";
 
 const verifyLimiter = new TokenBucketRateLimiter("http-veil-pin-verify");
 const writeLimiter = new TokenBucketRateLimiter("http-veil-account-write");
@@ -79,4 +81,21 @@ veilAccountRouter.put("/veil/settings", requireJwtAuth, wrap(async (req, res) =>
   if (JSON.stringify(body.data.settings).length > 4000) { sendValidationError(res, "Settings are too large"); return; }
   if (!(await writeLimiter.consume(me(req), config.veilAccountRateLimits.write))) { tooMany(res); return; }
   res.json({ success: true, settingsUpdatedAt: await saveVeilSettings(me(req), body.data.settings) });
+}));
+
+// Connect & Veil round 4: your Veil name (2-24 letters, numbers, spaces, . _ -)
+// and a built-in avatar. Inside Veil, people see these instead of your real
+// name and photo. null clears it (Veil then shows your real profile again).
+const VEIL_NAME = z.string().trim().min(2, "Use at least 2 characters").max(24, "Use 24 characters or fewer")
+  .regex(/^[\p{L}\p{N} ._-]+$/u, "Use letters, numbers, spaces, dots, dashes or underscores");
+
+veilAccountRouter.put("/veil/identity", requireJwtAuth, wrap(async (req, res) => {
+  const body = z.object({ name: VEIL_NAME.nullable(), avatar: z.enum(VEIL_AVATAR_IDS).nullable() }).safeParse(req.body);
+  if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid request body"); return; }
+  if (body.data.name && findAdultWord(body.data.name)) { sendValidationError(res, "Please pick a different Veil name."); return; }
+  if (!(await writeLimiter.consume(me(req), config.veilAccountRateLimits.write))) { tooMany(res); return; }
+  const name = body.data.name ? body.data.name.replace(/\s+/g, " ") : null;
+  await saveVeilIdentity(me(req), name, name ? body.data.avatar : null);
+  logAudit("veil_identity_set", { actorUserId: me(req), cleared: !name }, true);
+  res.json({ success: true, veilName: name, veilAvatar: name ? body.data.avatar : null });
 }));

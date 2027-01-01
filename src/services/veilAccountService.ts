@@ -29,13 +29,13 @@ async function pinMatches(pin: string, stored: string | null): Promise<boolean> 
   return got.length === expected.length && timingSafeEqual(got, expected);
 }
 
-interface VeilAccountRow { user_id: string; pin_hash: string | null; decoy_hash: string | null; settings: unknown; settings_updated_at: Date | null }
+interface VeilAccountRow { user_id: string; pin_hash: string | null; decoy_hash: string | null; settings: unknown; settings_updated_at: Date | null; veil_name?: string | null; veil_avatar?: string | null }
 
 async function getRow(userId: string): Promise<VeilAccountRow | undefined> {
   return (await pool.query<VeilAccountRow>(`SELECT * FROM veil_accounts WHERE user_id = $1`, [userId])).rows[0];
 }
 
-export interface VeilAccountView { hasPin: boolean; hasDecoy: boolean; settings: unknown; settingsUpdatedAt: string | null }
+export interface VeilAccountView { hasPin: boolean; hasDecoy: boolean; settings: unknown; settingsUpdatedAt: string | null; veilName: string | null; veilAvatar: string | null }
 
 export async function getVeilAccount(userId: string): Promise<VeilAccountView> {
   const row = await getRow(userId);
@@ -44,7 +44,37 @@ export async function getVeilAccount(userId: string): Promise<VeilAccountView> {
     hasDecoy: !!row?.decoy_hash,
     settings: row?.settings ?? null,
     settingsUpdatedAt: row?.settings_updated_at ? new Date(row.settings_updated_at).toISOString() : null,
+    veilName: row?.veil_name ?? null,
+    veilAvatar: row?.veil_avatar ?? null,
   };
+}
+
+// -----------------------------------------------------------------------------
+// Connect & Veil round 4: Veil name and avatar.
+// -----------------------------------------------------------------------------
+
+/** Built-in Veil avatars (the app draws them; nothing is uploaded). */
+export const VEIL_AVATAR_IDS = ["fox", "owl", "cat", "wolf", "moon", "star", "leaf", "wave", "flame", "ghost", "mask", "comet"] as const;
+
+/** Saves (or clears, with null) your Veil name and avatar. */
+export async function saveVeilIdentity(userId: string, name: string | null, avatar: string | null): Promise<void> {
+  await pool.query(
+    `INSERT INTO veil_accounts (user_id, veil_name, veil_avatar, updated_at) VALUES ($1, $2, $3, now())
+     ON CONFLICT (user_id) DO UPDATE SET veil_name = EXCLUDED.veil_name, veil_avatar = EXCLUDED.veil_avatar, updated_at = now()`,
+    [userId, name, avatar],
+  );
+}
+
+/** Veil names and avatars for these people (only those who set a name). */
+export async function veilIdentities(userIds: string[]): Promise<Map<string, { name: string; avatar: string | null }>> {
+  const map = new Map<string, { name: string; avatar: string | null }>();
+  if (!userIds.length) return map;
+  const r = await pool.query<{ user_id: string; veil_name: string | null; veil_avatar: string | null }>(
+    `SELECT user_id, veil_name, veil_avatar FROM veil_accounts WHERE user_id = ANY($1) AND veil_name IS NOT NULL`,
+    [Array.from(new Set(userIds))],
+  );
+  for (const row of r.rows) if (row.veil_name) map.set(row.user_id, { name: row.veil_name, avatar: row.veil_avatar });
+  return map;
 }
 
 /** Connect & Veil round 3: did this person turn on "Alerts when the app is closed" (settings.signals.closedAppAlerts)? Off by default. */

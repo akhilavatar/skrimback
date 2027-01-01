@@ -26,6 +26,7 @@
 import { pool } from "../db/pool.js";
 import { pushToUser } from "../redis/userNotify.js";
 import { maybeQuietVeilPush } from "./veilQuietPush.js";
+import { veilIdentities } from "./veilAccountService.js";
 import { getLocalSocketsInRoom } from "../redis/roomState.js";
 import { deleteVeilAccount } from "./veilAccountService.js";
 import { PostgresRoomAuthorizationService } from "./authorizationService.js";
@@ -242,7 +243,13 @@ export async function listPendingSent(userId: string): Promise<VeilInviteRow[]> 
 }
 
 /** Name/photo of the other person on an invite (so the app can show who it's from). */
-export interface VeilCounterpart { userId: string; username: string | null; displayName: string | null; avatarUrl: string | null }
+export interface VeilCounterpart {
+  userId: string; username: string | null; displayName: string | null; avatarUrl: string | null;
+  /** Connect & Veil round 4: set when this is the person's Veil name (then username/avatarUrl are null). */
+  veilName?: boolean;
+  /** Connect & Veil round 4: built-in Veil avatar id (the app draws it). */
+  veilAvatar?: string | null;
+}
 
 export async function counterpartProfiles(userIds: string[]): Promise<Map<string, VeilCounterpart>> {
   const map = new Map<string, VeilCounterpart>();
@@ -253,6 +260,20 @@ export async function counterpartProfiles(userIds: string[]): Promise<Map<string
   );
   for (const row of r.rows) map.set(row.user_id, { userId: row.user_id, username: row.username, displayName: row.display_name, avatarUrl: row.avatar_url });
   return map;
+}
+
+/**
+ * Connect & Veil round 4: inside Veil (connected chats), a person who set a
+ * Veil name shows only that name and their built-in Veil avatar — never
+ * their real username, name or photo. Invites still show the real profile,
+ * so nobody gets an invite from someone they can't recognise.
+ */
+export async function veilCounterparts(userIds: string[]): Promise<Map<string, VeilCounterpart>> {
+  const [profiles, identities] = await Promise.all([counterpartProfiles(userIds), veilIdentities(userIds)]);
+  for (const [userId, id] of identities) {
+    profiles.set(userId, { userId, username: null, displayName: id.name, avatarUrl: null, veilName: true, veilAvatar: id.avatar });
+  }
+  return profiles;
 }
 
 export interface VeilConnection { inviteId: string; roomId: string; connectedAt: string; counterpart: VeilCounterpart }
@@ -273,7 +294,7 @@ export async function listVeilConnections(userId: string): Promise<VeilConnectio
     [userId],
   );
   const others = r.rows.map((x) => (x.sender_user_id === userId ? x.recipient_user_id : x.sender_user_id));
-  const profiles = await counterpartProfiles(others);
+  const profiles = await veilCounterparts(others);
   return r.rows
     .map((x, i) => ({
       inviteId: x.id,
@@ -429,7 +450,7 @@ export async function respondToVeilInvite(inviteId: string, callerId: string, ac
   await roomAuthorizationService.ensureMutualAdHocRoom(roomId, updated.senderUserId, updated.recipientUserId);
   activeCache.delete(roomId);
 
-  void (async () => pushToUser(updated.senderUserId, { type: "veil-invite-accepted", invite: { ...updated, counterpart: (await counterpartProfiles([updated.recipientUserId])).get(updated.recipientUserId) ?? null }, roomId }))().catch((err: unknown) => {
+  void (async () => pushToUser(updated.senderUserId, { type: "veil-invite-accepted", invite: { ...updated, counterpart: (await veilCounterparts([updated.recipientUserId])).get(updated.recipientUserId) ?? null }, roomId }))().catch((err: unknown) => {
     logError("Failed to push live veil-invite-accepted", {
       inviteId,
       senderId: updated.senderUserId,
