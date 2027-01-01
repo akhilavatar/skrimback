@@ -21,6 +21,9 @@
 // - After the last spin the top score wins; "play again" keeps `wins`.
 // - Leaving: in the lobby you just leave (host passes on); during a game
 //   you're out and the others carry on (alone = game over).
+// - Written questions (Jan 2027): players can add their own truths and dares
+//   to the room (truthdareParty/roomQuestions.ts); a choose then deals one of
+//   them half the time while any are left. Deleted when the room closes.
 // No coins or scores are paid for party games.
 // -----------------------------------------------------------------------------
 import { randomInt, randomUUID } from "node:crypto";
@@ -29,6 +32,10 @@ import { pool } from "../db/pool.js";
 import { castVote, checkLeft, chicken, choose, done, newFriendsGame, tick, type Ev, type State } from "./truthdareParty/engine.js";
 import { getBank, MODE_IDS } from "./truthdareParty/bank.js";
 import type { Mode } from "./truthdareParty/modes.js";
+import {
+  CUSTOM_ID_BASE, addRoomQuestion, deleteOldRoomQuestions, deleteRoomQuestions, listRoomQuestions, removeRoomQuestion, reportRoomQuestion, unusedRoomPrompts,
+  type RoomQuestion,
+} from "./truthdareParty/roomQuestions.js";
 
 export const PARTY_MAX = 8;
 export const ROUND_CHOICES = [10, 15, 20];
@@ -59,7 +66,7 @@ export interface PartyView {
   roomId: string; code: string; hostId: string; status: RoomRow["status"]; version: number; updatedAt: string;
   players: { userId: string; name: string; seat: number; left: boolean }[];
   me: number;
-  game: (Omit<State, "seed" | "events" | "cfg" | "players" | "order" | "ch" | "used"> & { players: PublicPlayer[]; theme: string; rounds: number; games: number; wins: number[] }) | null;
+  game: (Omit<State, "seed" | "events" | "cfg" | "players" | "order" | "ch" | "used"> & { players: PublicPlayer[]; theme: string; rounds: number; games: number; wins: number[]; promptWritten: boolean }) | null;
   events: Ev[]; evTotal: number;
 }
 
@@ -77,6 +84,8 @@ function view(room: RoomRow, players: PlayerRow[], me: string): PartyView {
       votes: voting ? votes.map((v, i) => (i === meIdx || v < 0 ? v : 2)) : votes,
       players: gp.map((p) => { const { skill: _k, ...pub } = p; void _k; return pub; }),
       theme: st.theme, rounds: st.rounds, games: st.games, wins: st.wins,
+      // Jan 2027: the prompt on show was written by a player (it can be reported).
+      promptWritten: !!st.game.prompt && st.game.prompt.id >= CUSTOM_ID_BASE,
     };
   }
   return {
@@ -108,6 +117,9 @@ function newCode() { let s = ""; for (let i = 0; i < 6; i++) s += CODE_CHARS[ran
 export async function createParty(userId: string, name: string): Promise<PartyView> {
   return tx(async (c) => {
     await c.query(`UPDATE truthdare_party_rooms SET status='ended', updated_at=now() WHERE host_id=$1 AND status='lobby'`, [userId]);
+    await c.query(`DELETE FROM truthdare_party_questions q USING truthdare_party_rooms r WHERE q.room_id = r.id AND r.host_id = $1 AND r.status = 'ended'
+                    AND NOT EXISTS (SELECT 1 FROM truthdare_party_players p WHERE p.room_id = r.id AND p.left_at IS NULL)`, [userId]);
+    await deleteOldRoomQuestions(c);
     for (let attempt = 0; attempt < 5; attempt++) {
       const id = randomUUID(), code = newCode();
       const ins = await c.query(`INSERT INTO truthdare_party_rooms (id, code, host_id) VALUES ($1,$2,$3) ON CONFLICT (code) DO NOTHING RETURNING id`, [id, code, userId]);
@@ -253,7 +265,12 @@ export async function actParty(roomId: string, userId: string, a: PartyAction): 
     catchUp(st);
     if (st.game.turn !== a.turn) throw new PartyError(409, "Too late — that turn is over.");
     let ok = false;
-    const bank = getBank();
+    let bank = getBank();
+    // Jan 2027: while the room has written questions left, half the choices deal one of them.
+    if (a.action === "choose" && st.game.phase === "choose") {
+      const written = await unusedRoomPrompts(c, roomId, a.kind, st.theme as Mode, st.game.used);
+      if (written.length > 0 && randomInt(2) === 0) bank = written;
+    }
     step(st, (s) => {
       if (a.action === "choose") ok = choose(s, me, a.kind, bank);
       else if (a.action === "done") ok = done(s, me);
@@ -276,8 +293,10 @@ export async function leaveParty(roomId: string, userId: string): Promise<void> 
     const rest = players.filter((p) => p.user_id !== userId && !p.left_at).sort((a, b) => a.seat - b.seat);
     if (room.status === "lobby" || !room.state) {
       await c.query(`DELETE FROM truthdare_party_players WHERE room_id=$1 AND user_id=$2`, [roomId, userId]);
-      if (!rest.length) await c.query(`UPDATE truthdare_party_rooms SET status='ended', version=version+1, updated_at=now() WHERE id=$1`, [roomId]);
-      else await c.query(`UPDATE truthdare_party_rooms SET host_id=$2, version=version+1, updated_at=now() WHERE id=$1`, [roomId, room.host_id === userId ? rest[0].user_id : room.host_id]);
+      if (!rest.length) {
+        await c.query(`UPDATE truthdare_party_rooms SET status='ended', version=version+1, updated_at=now() WHERE id=$1`, [roomId]);
+        await deleteRoomQuestions(c, roomId); // Jan 2027: the room closed
+      } else await c.query(`UPDATE truthdare_party_rooms SET host_id=$2, version=version+1, updated_at=now() WHERE id=$1`, [roomId, room.host_id === userId ? rest[0].user_id : room.host_id]);
       return;
     }
     await c.query(`UPDATE truthdare_party_players SET left_at=now() WHERE room_id=$1 AND user_id=$2`, [roomId, userId]);
@@ -288,5 +307,39 @@ export async function leaveParty(roomId: string, userId: string): Promise<void> 
     if (idx >= 0 && running(st)) step(st, (s) => { s.players[idx].left = true; checkLeft(s); });
     tally(st, wasRunning);
     await save(c, room, st, running(st) ? "playing" : "ended");
+    if (!rest.length) await deleteRoomQuestions(c, roomId); // Jan 2027: everyone has left
   });
+}
+
+// ---- Jan 2027: questions the players write themselves -------------------------
+
+async function memberOf(c: Pick<PoolClient, "query">, roomId: string, userId: string): Promise<void> {
+  const { players } = await load(c, roomId);
+  if (!players.some((p) => p.user_id === userId && !p.left_at)) throw new PartyError(403, "You are not in this room.");
+}
+
+export async function getRoomQuestions(roomId: string, userId: string): Promise<{ mine: RoomQuestion[]; total: number }> {
+  await memberOf(pool, roomId, userId);
+  return listRoomQuestions(pool, roomId, userId);
+}
+
+export async function addRoomQuestionFor(roomId: string, userId: string, kind: "T" | "D", text: string): Promise<{ mine: RoomQuestion[]; total: number }> {
+  await memberOf(pool, roomId, userId);
+  const out = await addRoomQuestion(pool, roomId, userId, kind, text);
+  if (!out.ok) throw new PartyError(400, out.reason);
+  return listRoomQuestions(pool, roomId, userId);
+}
+
+export async function removeRoomQuestionFor(roomId: string, userId: string, questionId: number): Promise<{ mine: RoomQuestion[]; total: number }> {
+  await memberOf(pool, roomId, userId);
+  if (!(await removeRoomQuestion(pool, roomId, userId, questionId))) throw new PartyError(404, "Question not found.");
+  return listRoomQuestions(pool, roomId, userId);
+}
+
+/** Report a written question that came up: it and its writer's other questions in the room are removed. */
+export async function reportRoomPrompt(roomId: string, userId: string, promptId: number): Promise<{ authorUserId: string }> {
+  await memberOf(pool, roomId, userId);
+  const author = await reportRoomQuestion(pool, roomId, promptId);
+  if (!author) throw new PartyError(404, "That question can't be reported (it may already be gone).");
+  return { authorUserId: author };
 }

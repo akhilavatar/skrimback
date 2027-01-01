@@ -180,3 +180,8 @@ against one shared server (`vitest.config.ts`).
   each phone's moves (any JSON ≤ `COUPLES_GAMES_MAX_MOVE_BYTES`) are passed on in order: push `couples-move`, and
   `GET /couples-sessions/:id/moves?after=` to catch up. Moves are game data (not E2E) and are deleted on leave.
   gameRef is a live Couples creator game with two_player online|both, or `skrim:knowme` / `skrim:drawguess`.
+- Truth or Dare rooms (Jan 2027): players write their own truths and dares (`truthdareParty/roomQuestions.ts`,
+  table `truthdare_party_questions`, routes `/party/truthdare/:roomId/questions` and `/report`). Checked with the
+  creator games' adult words; half the choices deal a written one while any are left (prompt ids ≥ 10,000,000,000,
+  view field `game.promptWritten`); a report removes that writer's questions in the room; deleted when the room
+  closes or after a day. 16 Spicy cards were added to the Couples bank (fingerprint -752361474).
