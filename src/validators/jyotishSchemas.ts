@@ -424,3 +424,29 @@ export const chakraDateQuerySchema = z.object({
   /** A day (YYYY-MM-DD) to look at; today when left out. */
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").optional(),
 });
+
+// ---- Palmistry round P1 (Jan 2027): saved answers, never a photo ----
+
+const palmOpt = <T extends readonly [string, ...string[]]>(values: T) => z.enum(values).nullable().default(null);
+export const palmAnswersSchema = z.object({
+  hand: z.enum(["left", "right"]),
+  source: z.enum(["photo", "quiz"]),
+  measures: z
+    .object({
+      palmRatio: z.number().min(0.6).max(2.2),
+      fingerRatio: z.number().min(0.4).max(1.4),
+      indexRing: z.number().min(0.7).max(1.3),
+    })
+    .nullable()
+    .default(null),
+  shape: palmOpt(["earth", "air", "fire", "water"] as const),
+  life: palmOpt(["long_deep", "short", "faint", "broken", "chained", "double"] as const),
+  head: palmOpt(["straight", "curved", "sloping", "short", "forked"] as const),
+  heart: palmOpt(["curved_up", "straight", "short", "long_to_index", "broken"] as const),
+  fate: palmOpt(["none", "strong", "from_life", "from_moon", "broken"] as const),
+  sun: palmOpt(["none", "present", "strong"] as const),
+  marriage: palmOpt(["none", "clear", "several"] as const),
+  fingers: palmOpt(["index_long", "equal", "ring_long"] as const),
+  thumb: palmOpt(["long", "medium", "short"] as const),
+  mounts: z.array(z.enum(["jupiter", "saturn", "apollo", "mercury", "venus", "moon", "mars"])).max(3).default([]).transform((m) => [...new Set(m)]),
+}).strict();
