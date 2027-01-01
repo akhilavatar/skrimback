@@ -9,7 +9,11 @@ import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { catalogEntry, textCatalog } from "../src/services/jyotish/textCatalog.js";
-import { STARTER } from "../src/services/jyotish/starter/en.js";
+import { STARTER as GENERATED } from "../src/services/jyotish/starter/en.js";
+import { extraTexts } from "../src/services/jyotish/starter/extra.js";
+
+// Jan 2027: hand-written modules (Ask Jyotish Mitra and later) join the generated English pack.
+const STARTER = [...GENERATED, ...extraTexts("en")];
 import { starterPack } from "../src/services/jyotish/starterService.js";
 
 beforeAll(async () => {
