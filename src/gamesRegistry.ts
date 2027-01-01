@@ -96,7 +96,7 @@ gamesRouter.post("/games/:gameType/submit-score", requireJwtAuth, (req: Request,
     return;
   }
   const { gameType } = paramsParsed.data;
-  const { sessionToken, score, level, won } = bodyParsed.data;
+  const { sessionToken, score, level, won, pack } = bodyParsed.data;
   const userId = req.authUser!.userId;
 
   (async () => {
@@ -107,7 +107,7 @@ gamesRouter.post("/games/:gameType/submit-score", requireJwtAuth, (req: Request,
       return;
     }
 
-    const result = await submitScore(userId, gameType, sessionToken, score, { level, won });
+    const result = await submitScore(userId, gameType, sessionToken, score, { level, won, pack });
 
     if (result.outcome === "not_found") {
       gamesRequestsTotal.inc({ action: "submit_score", outcome: "not_found" });

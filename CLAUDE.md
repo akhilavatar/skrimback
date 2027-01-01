@@ -185,3 +185,7 @@ against one shared server (`vitest.config.ts`).
   creator games' adult words; half the choices deal a written one while any are left (prompt ids ≥ 10,000,000,000,
   view field `game.promptWritten`); a report removes that writer's questions in the room; deleted when the room
   closes or after a day. 16 Spicy cards were added to the Couples bank (fingerprint -752361474).
+- Truth or Dare levels per pack (Jan 2027): LEVEL_GAMES has `truthdare` (Fun + Family) plus `truthdare_fun`,
+  `_friends`, `_family`, `_couples`; submit-score takes an optional `pack` and pays that pack's level coins from
+  its own progress row (coins in every pack). `truthdare_couples` progress, saves and coins need an 18+ date of
+  birth. The engine copy gained `PACK_SALT` / per-pack eased levels and Spot's 1 s miss cost (fingerprint unchanged).
