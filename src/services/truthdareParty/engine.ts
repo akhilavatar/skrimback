@@ -9,7 +9,7 @@
  * choose TRUTH (answer a question from the Fun/Family packs — honour system,
  * +40) or DARE: a mini challenge the game can check itself (+100, up to +50
  * more for doing it well):
- *   taps      — tap N times before the timer runs out
+ *   spot      — find the one emoji that's different, grid after grid
  *   memory    — remember a row of emojis, then tap them back in order
  *   quick     — quick-fire maths / odd-one-out questions against the clock
  *   reaction  — tap the moment the light turns green (too early = fail)
@@ -25,7 +25,7 @@
  * vote passes. The bottle picks whoever has had the fewest turns.
  */
 import type { Kind, Mode, P } from './bank.js';
-import { WORDS, GROUPS, MEMORY_EMOJIS } from './challenges.js';
+import { WORDS, GROUPS, MEMORY_EMOJIS, SPOT_PAIRS } from './challenges.js';
 import { EASED_LEVELS } from './levelFixes.js';
 
 export const MAX_LEVEL = 10_000;
@@ -52,8 +52,8 @@ export function rng(seed: number) { const o = { seed: seed >>> 0 }; return () =>
 // ---------------------------------------------------------------- levels
 
 export type Goal = 'dares' | 'streak' | 'score' | 'boss';
-export type ChType = 'taps' | 'memory' | 'quick' | 'reaction' | 'scramble';
-export const CH_TYPES: ChType[] = ['taps', 'memory', 'quick', 'reaction', 'scramble'];
+export type ChType = 'spot' | 'memory' | 'quick' | 'reaction' | 'scramble';
+export const CH_TYPES: ChType[] = ['spot', 'memory', 'quick', 'reaction', 'scramble'];
 export interface LevelConfig {
   level: number; goal: Goal; tough: boolean; superTough: boolean; breather: boolean; eased: boolean;
   n: number;          // spins in the level
@@ -81,7 +81,7 @@ export function levelConfig(level: number): LevelConfig {
   const bots = goal === 'boss' ? 2 : Math.min(4, 2 + Math.floor(t * 3));
   const n = mine * 2 + (goal === 'boss' ? 0 : bots - 1);
   // challenge kinds unlock one by one
-  const types: ChType[] = ['taps', 'memory', ...(L >= 3 ? ['quick' as ChType] : []), ...(L >= 6 ? ['reaction' as ChType] : []), ...(L >= 9 ? ['scramble' as ChType] : [])];
+  const types: ChType[] = ['spot', 'memory', ...(L >= 3 ? ['quick' as ChType] : []), ...(L >= 6 ? ['reaction' as ChType] : []), ...(L >= 9 ? ['scramble' as ChType] : [])];
   let hearts = tough || superTough ? 2 : 3, skips = L <= 3 ? 3 : 2;
   let need = goal === 'dares' ? Math.max(2, Math.round(mine * (0.5 + 0.1 * t))) : goal === 'streak' ? Math.min(mine, 2 + Math.round(2 * t) + (tough ? 1 : 0)) : 0;
   if (L <= 3) need = 2;
@@ -107,8 +107,8 @@ export interface Challenge {
   t: number;          // seconds since the challenge started (negative = 3-2-1 intro)
   limit: number;
   done: boolean; ok: boolean; bonus: number;
-  // taps
-  need?: number; taps?: number;
+  // spot: one grid per round, odds[k] is the odd emoji's place in grids[k]
+  grids?: string[][]; odds?: number[]; gi?: number;
   // memory
   seq?: string[]; options?: string[]; showFor?: number; picks?: number[];
   // quick
@@ -124,7 +124,19 @@ function shuffled<T>(a: T[], r: () => number): T[] { const b = [...a]; for (let 
 /** A fresh challenge of `type` for difficulty `t` (0–1). */
 export function makeChallenge(type: ChType, t: number, r: () => number): Challenge {
   const base = { type, t: -CH_INTRO, done: false, ok: false, bonus: 0 };
-  if (type === 'taps') return { ...base, limit: 6, need: Math.min(38, Math.round(14 + 22 * t)), taps: 0 };
+  if (type === 'spot') {
+    // Grids grow 9 → 12 → 16 with difficulty; look-alike pairs come in as it gets harder.
+    const rounds = 3 + Math.round(2 * t), size = t < 0.3 ? 9 : t < 0.65 ? 12 : 16;
+    const grids: string[][] = [], odds: number[] = [];
+    for (let k = 0; k < rounds; k++) {
+      let main: string, odd: string;
+      if (r() < 0.25 + 0.6 * t) { const p = SPOT_PAIRS[Math.floor(r() * SPOT_PAIRS.length)]; [main, odd] = r() < 0.5 ? [p[0], p[1]] : [p[1], p[0]]; }
+      else { main = MEMORY_EMOJIS[Math.floor(r() * MEMORY_EMOJIS.length)]; do { odd = MEMORY_EMOJIS[Math.floor(r() * MEMORY_EMOJIS.length)]; } while (odd === main); }
+      const at = Math.floor(r() * size);
+      grids.push(Array.from({ length: size }, (_, i) => (i === at ? odd : main))); odds.push(at);
+    }
+    return { ...base, limit: Math.round(rounds * (3.6 - 1.0 * t) * 10) / 10 + 1, grids, odds, gi: 0 };
+  }
   if (type === 'memory') {
     const k = Math.min(7, 3 + Math.round(3.5 * t));
     const seq = Array.from({ length: k }, () => MEMORY_EMOJIS[Math.floor(r() * MEMORY_EMOJIS.length)]);
@@ -169,15 +181,13 @@ function finishCh(c: Challenge, ok: boolean) {
   c.done = true; c.ok = ok;
   if (!ok) { c.bonus = 0; return; }
   const left = Math.max(0, 1 - Math.max(0, c.t) / c.limit);
-  if (c.type === 'taps') c.bonus = Math.min(DARE_BONUS, Math.round(((c.taps! - c.need!) / Math.max(1, c.need!)) * 100) + 10);
-  else if (c.type === 'reaction') { const avg = c.times!.reduce((a, x) => a + x, 0) / c.times!.length; c.bonus = Math.round(DARE_BONUS * Math.max(0, 1 - avg / c.maxMs!)); }
+  if (c.type === 'reaction') { const avg = c.times!.reduce((a, x) => a + x, 0) / c.times!.length; c.bonus = Math.round(DARE_BONUS * Math.max(0, 1 - avg / c.maxMs!)); }
   else c.bonus = Math.round(DARE_BONUS * left);
 }
 
-/** Tap (taps challenge, or the reaction light). */
+/** Tap the reaction light. */
 export function chTap(c: Challenge) {
   if (c.done || c.t < 0) return false;
-  if (c.type === 'taps') { c.taps!++; return true; }
   if (c.type === 'reaction') {
     if (c.t < c.greenAt!) { c.early = true; finishCh(c, false); return true; }
     const ms = Math.round((c.t - c.greenAt!) * 1000);
@@ -189,7 +199,7 @@ export function chTap(c: Challenge) {
   }
   return false;
 }
-/** Pick option `i` (memory / quick). */
+/** Pick option `i` (memory / quick / spot: the grid cell). */
 export function chPick(c: Challenge, i: number) {
   if (c.done || c.t < 0) return false;
   if (c.type === 'memory') {
@@ -198,6 +208,12 @@ export function chPick(c: Challenge, i: number) {
     c.picks!.push(i);
     if (c.options![i] !== want) finishCh(c, false);
     else if (c.picks!.length >= c.seq!.length) finishCh(c, true);
+    return true;
+  }
+  if (c.type === 'spot') {
+    if (i !== c.odds![c.gi!]) { finishCh(c, false); return true; }
+    c.gi!++;
+    if (c.gi! >= c.grids!.length) finishCh(c, true);
     return true;
   }
   if (c.type === 'quick') {
@@ -227,7 +243,7 @@ export function chTick(c: Challenge, dt: number) {
   c.t += dt;
   if (c.t < 0) return;
   if (c.type === 'reaction' && c.t - c.greenAt! > c.maxMs! / 1000) { c.times!.push(Math.round((c.t - c.greenAt!) * 1000)); finishCh(c, false); return; }
-  if (c.t >= c.limit) finishCh(c, c.type === 'taps' ? c.taps! >= c.need! : false);
+  if (c.t >= c.limit) finishCh(c, false);
 }
 
 // ---------------------------------------------------------------- state
