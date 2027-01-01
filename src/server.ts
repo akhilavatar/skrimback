@@ -89,6 +89,7 @@ import { gameLevelsRouter } from "./gameLevelsRegistry.js";
 import { betaalRouter } from "./betaalRegistry.js";
 import { replayDailyRouter } from "./replayDailyRegistry.js";
 import { creatorGamesRouter } from "./creatorGamesRegistry.js";
+import { couplesGamesRouter } from "./couplesGamesRegistry.js";
 import { railRouter } from "./railRegistry.js";
 import { nativePushRouter } from "./nativePushRegistry.js";
 import { mountCreatorGameFiles } from "./creatorGameFilesServe.js";
@@ -4265,6 +4266,7 @@ app.use(betaalRouter);
 app.use(replayDailyRouter);
 // Creator round 4: creator-made games (upload; review comes in round 6).
 app.use(creatorGamesRouter);
+app.use(couplesGamesRouter); // Couples games round 2: online play
 // Skrim Rail (train tracker): on by default; every /rail route is 404 when RAIL_ENABLED=false.
 app.use(railRouter);
 app.use(nativePushRouter);
