@@ -7,7 +7,8 @@
 //   GET  /jyotish/vastu                               the Vastu direction guide
 //   POST /jyotish/vastu/home { kind, cells, … }       (Jan 2027) a whole home on
 //        the compass grid: score, band, findings and remedies; with a
-//        profileId (round 3), also whether the home suits that person
+//        profileId (round 3), also whether the home suits that person; with
+//        detail (round 4), rooms drawn to scale: 16 zones and door padas
 //   GET  /jyotish/profiles/:id/pancha-pakshi          the birth bird
 //
 // Nothing is stored; names and dates are never logged.
@@ -24,6 +25,7 @@ import { drawTarot } from "./services/jyotish/tarot.js";
 import { DIRECTIONS, VASTU } from "./services/jyotish/vastu.js";
 import { readHome } from "./services/jyotish/vastuHome.js";
 import { homeFit } from "./services/jyotish/vastuFit.js";
+import { drawingToLayout, readDrawing } from "./services/jyotish/vastuDetail.js";
 import { birthBird } from "./services/jyotish/panchaPakshi.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
 
@@ -71,7 +73,11 @@ jyotishOtherRouter.post("/jyotish/vastu/home", requireJwtAuth, (req: Request, re
   (async () => {
     const userId = req.authUser!.userId;
     if (!(await limiter.consume(userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
-    const { profileId, ...layout } = b.data;
+    const { profileId, detail, ...given } = b.data;
+    // A drawing replaces the grid: its rooms and cuts become the grid's cells and missing boxes.
+    const rest = { kind: given.kind, doorFacing: given.doorFacing, habits: given.habits, plot: given.plot, lengthFt: given.lengthFt, widthFt: given.widthFt };
+    const reading = detail ? readDrawing(detail, rest) : readHome(given);
+    const layout = detail ? drawingToLayout(detail, rest).layout : given;
     let fit = null;
     if (profileId) {
       const profile = await getProfile(userId, profileId);
@@ -95,7 +101,7 @@ jyotishOtherRouter.post("/jyotish/vastu/home", requireJwtAuth, (req: Request, re
         });
       }
     }
-    res.json({ success: true, home: readHome(layout), fit });
+    res.json({ success: true, home: reading, fit });
   })().catch(next);
 });
 
