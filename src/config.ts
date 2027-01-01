@@ -1984,6 +1984,11 @@ const envSchema = z
     // it clears per run (default 50).
     VEIL_SAFETY_WIPE_INTERVAL_MINUTES: z.string().optional(),
     VEIL_SAFETY_WIPE_BATCH: z.string().optional(),
+    // Connect & Veil round 6: a Veil photo file is deleted from storage when
+    // its timer ends and never later than this many days (default 7); the
+    // cleanup runs every VEIL_PHOTO_CLEANUP_MINUTES (default 10).
+    VEIL_PHOTO_MAX_DAYS: z.string().optional(),
+    VEIL_PHOTO_CLEANUP_MINUTES: z.string().optional(),
 
     // See VeilWebauthnRateLimitConfig doc comment above.
     RATE_LIMIT_VEIL_WEBAUTHN_REGISTER_OPTIONS_MAX: z.string().optional(),
@@ -2802,6 +2807,9 @@ export interface AppConfig {
   veilQuietPushCooldownSeconds: number;
   /** Connect & Veil round 5: safety-wipe job interval (minutes) and batch size. */
   veilSafetyWipe: { intervalMinutes: number; batch: number };
+  /** Connect & Veil round 6: longest a Veil photo file is kept (days), and how often old ones are deleted (minutes). */
+  veilPhotoMaxDays: number;
+  veilPhotoCleanupMinutes: number;
   /** POST /veil/webauthn/register/{options,verify}, POST /veil/webauthn/authenticate/{options,verify}, GET /veil/webauthn/{credentials,unlock-status}, DELETE /veil/webauthn/credentials/:id route rate limits (see VeilWebauthnRateLimitConfig doc comment). */
   veilWebauthnRateLimits: VeilWebauthnRateLimitConfig;
   /** PATCH /veil/panic-lock-settings, POST /veil/panic-lock/trigger route rate limits (see VeilPanicLockRateLimitConfig doc comment). */
@@ -3405,6 +3413,8 @@ export const config: AppConfig = {
     intervalMinutes: parsePositiveInt(env.VEIL_SAFETY_WIPE_INTERVAL_MINUTES, 60),
     batch: parsePositiveInt(env.VEIL_SAFETY_WIPE_BATCH, 50),
   },
+  veilPhotoMaxDays: parsePositiveInt(env.VEIL_PHOTO_MAX_DAYS, 7),
+  veilPhotoCleanupMinutes: parsePositiveInt(env.VEIL_PHOTO_CLEANUP_MINUTES, 10),
 
   // Feature: real WebAuthn biometric unlock for Veil — see
   // VeilWebauthnRateLimitConfig's doc comment for the full magnitude

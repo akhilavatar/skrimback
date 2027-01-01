@@ -10,6 +10,8 @@
 //   PUT    /veil/identity           { name | null, avatar | null }   Veil name + built-in avatar (round 4)
 //   POST   /veil/opened             real unlock happened: restarts the safety-wipe clock (round 5)
 //   PUT    /veil/safety-wipe        { days: 3 | 7 | 14 | 30 | null }   (round 5)
+//   POST   /veil/photos             { url, deleteAfterSeconds? }   register your uploaded Veil photo (round 6)
+//   POST   /veil/photos/delete      { url }   delete your Veil photo file now (round 6)
 // -----------------------------------------------------------------------------
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
@@ -21,6 +23,7 @@ import { sendValidationError } from "./utils/httpResponse.js";
 import { logAudit } from "./logger.js";
 import { getVeilAccount, markVeilOpened, saveVeilIdentity, saveVeilSettings, setDecoyPin, setRealPin, setVeilSafetyWipe, verifyVeilPin, VEIL_AVATAR_IDS, VEIL_WIPE_DAY_CHOICES } from "./services/veilAccountService.js";
 import { findAdultWord } from "./services/creatorGames/gameCheck.js";
+import { deleteVeilPhoto, ownVeilPhotoKey, registerVeilPhoto } from "./services/veilPhotosService.js";
 
 const verifyLimiter = new TokenBucketRateLimiter("http-veil-pin-verify");
 const writeLimiter = new TokenBucketRateLimiter("http-veil-account-write");
@@ -119,4 +122,28 @@ veilAccountRouter.put("/veil/safety-wipe", requireJwtAuth, wrap(async (req, res)
   await setVeilSafetyWipe(me(req), body.data.days);
   logAudit("veil_safety_wipe_set", { actorUserId: me(req), days: body.data.days }, true);
   res.json({ success: true, wipeAfterDays: body.data.days });
+}));
+
+// Connect & Veil round 6: Veil photo files (encrypted on the phone). Only the
+// person who uploaded a file can register or delete it; anything else is a 404.
+veilAccountRouter.post("/veil/photos", requireJwtAuth, wrap(async (req, res) => {
+  const body = z.object({ url: z.string().url().max(2048), deleteAfterSeconds: z.number().int().positive().max(31_536_000).nullable().optional() }).safeParse(req.body);
+  if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid request body"); return; }
+  if (!(await writeLimiter.consume(me(req), config.veilAccountRateLimits.write))) { tooMany(res); return; }
+  const key = ownVeilPhotoKey(body.data.url, me(req));
+  if (!key) { res.status(404).json({ success: false, error: "Photo not found" }); return; }
+  const deleteAfter = await registerVeilPhoto(me(req), key, body.data.deleteAfterSeconds ?? null);
+  logAudit("veil_photo_registered", { actorUserId: me(req) }, true);
+  res.json({ success: true, deleteAfter });
+}));
+
+veilAccountRouter.post("/veil/photos/delete", requireJwtAuth, wrap(async (req, res) => {
+  const body = z.object({ url: z.string().url().max(2048) }).safeParse(req.body);
+  if (!body.success) { sendValidationError(res, body.error.issues[0]?.message ?? "Invalid request body"); return; }
+  if (!(await writeLimiter.consume(me(req), config.veilAccountRateLimits.write))) { tooMany(res); return; }
+  const key = ownVeilPhotoKey(body.data.url, me(req));
+  if (!key) { res.status(404).json({ success: false, error: "Photo not found" }); return; }
+  await deleteVeilPhoto(me(req), key);
+  logAudit("veil_photo_deleted", { actorUserId: me(req) }, true);
+  res.json({ success: true });
 }));
