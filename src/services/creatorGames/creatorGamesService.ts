@@ -14,9 +14,24 @@ import { readZip, ZipRejectedError } from "./zipReader.js";
 import { contentTypeFor, deleteGameFiles, playUrlFor, putGameFile, versionPrefix } from "./gameFiles.js";
 import { createNotification } from "../notificationsService.js";
 import { autoCheckEnabled, checkGameVersion } from "./gameCheck.js";
+import { isAdult } from "../truthdarePartyService.js";
 
-export const GAME_CATEGORIES = ["casual", "puzzle", "action", "arcade", "racing", "sports", "strategy", "word", "quiz", "adventure", "kids", "other"] as const;
+export const GAME_CATEGORIES = ["casual", "puzzle", "action", "arcade", "racing", "sports", "strategy", "word", "quiz", "adventure", "kids", "other", "couples"] as const;
 export type GameCategory = (typeof GAME_CATEGORIES)[number];
+
+// Couples games round 1: how many people a game is for (creator_games.two_player).
+export const TWO_PLAYER_MODES = ["none", "same_phone", "online", "both"] as const;
+export type TwoPlayerMode = (typeof TWO_PLAYER_MODES)[number];
+
+/**
+ * Couples games (round 1). category = 'couples' puts a game in the Couples
+ * tab under Games, and only there (Discover's general list leaves them out).
+ * Only accounts that are 18+ by their date of birth see or open them (the
+ * same check as Truth or Dare's Couples pack). Every version waits for a
+ * reviewer while CREATOR_GAMES_COUPLES_ALWAYS_REVIEW is on (the default).
+ */
+export const COUPLES_CATEGORY = "couples";
+export const COUPLES_REVIEW_NOTE = "Couples games are always checked by a reviewer before they go live.";
 export type GameStatus = "draft" | "in_review" | "live" | "rejected" | "hidden";
 export type VersionStatus = "in_review" | "approved" | "rejected" | "superseded";
 
@@ -29,6 +44,8 @@ export interface GameRow {
   orientation: string;
   cover_url: string | null;
   status: GameStatus;
+  /** Couples round 1 (older rows before the migration read as undefined → "none"). */
+  two_player?: TwoPlayerMode;
   live_version_id: string | null;
   review_note: string | null;
   plays_count: number;
@@ -85,6 +102,8 @@ export interface ClientGame {
   orientation: string;
   coverUrl: string | null;
   status: GameStatus;
+  /** Couples round 1: none · same_phone · online · both. */
+  twoPlayer: TwoPlayerMode;
   reviewNote: string | null;
   plays: number;
   likes: number;
@@ -131,6 +150,7 @@ export function toClientGame(g: GameRow, viewerUserId: string, liveVersion: Vers
     // web link isn't shown (it would load an unchecked outside picture).
     coverUrl: liveVersion?.cover_file ? playUrlFor(liveVersion.storage_prefix, liveVersion.cover_file) : null,
     status: g.status,
+    twoPlayer: g.two_player ?? "none",
     reviewNote: isOwner ? g.review_note : null,
     plays: g.plays_count,
     likes: g.likes_count,
@@ -146,7 +166,7 @@ export function toClientGame(g: GameRow, viewerUserId: string, liveVersion: Vers
 
 export type GameOutcome<T> = { outcome: "ok"; value: T } | { outcome: "not_found" } | { outcome: "invalid"; reason: string } | { outcome: "limit"; reason: string };
 
-export interface CreateGameInput { title: string; description?: string; category?: GameCategory; orientation?: "any" | "portrait" | "landscape"; coverUrl?: string | null }
+export interface CreateGameInput { title: string; description?: string; category?: GameCategory; orientation?: "any" | "portrait" | "landscape"; coverUrl?: string | null; twoPlayer?: TwoPlayerMode }
 export type UpdateGameInput = Partial<CreateGameInput>;
 
 async function getVersion(versionId: string | null): Promise<VersionRow | null> {
@@ -163,6 +183,13 @@ async function listVersions(gameId: string): Promise<VersionRow[]> {
 export async function getGameRow(gameId: string): Promise<GameRow | null> {
   const r = await pool.query<GameRow>(`SELECT * FROM creator_games WHERE game_id = $1`, [gameId]);
   return r.rows[0] ?? null;
+}
+
+/** Couples round 1: a Couples game is only for 18+ accounts (its owner and reviewers can always open it). */
+export async function canSeeCouplesGame(viewerUserId: string, g: Pick<GameRow, "category" | "owner_user_id">): Promise<boolean> {
+  if (g.category !== COUPLES_CATEGORY) return true;
+  if (g.owner_user_id === viewerUserId || isGameReviewer(viewerUserId)) return true;
+  return isAdult(viewerUserId);
 }
 
 // Round 9: a creator whose games were removed after reports several times
@@ -192,14 +219,23 @@ export async function createGame(ownerUserId: string, input: CreateGameInput): P
     return { outcome: "limit", reason: `You can have up to ${config.creatorGames.maxGamesPerUser} games. Delete one to make another.` };
   }
   const r = await pool.query<GameRow>(
-    `INSERT INTO creator_games (owner_user_id, title, description, category, orientation, cover_url)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-    [ownerUserId, input.title, input.description ?? "", input.category ?? "casual", input.orientation ?? "any", input.coverUrl ?? null],
+    `INSERT INTO creator_games (owner_user_id, title, description, category, orientation, cover_url, two_player)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [ownerUserId, input.title, input.description ?? "", input.category ?? "casual", input.orientation ?? "any", input.coverUrl ?? null, input.twoPlayer ?? "none"],
   );
   return { outcome: "ok", value: toClientGame(r.rows[0], ownerUserId, null, []) };
 }
 
 export async function updateGame(ownerUserId: string, gameId: string, patch: UpdateGameInput): Promise<GameOutcome<ClientGame>> {
+  // Couples round 1: a game people can already play can't move into Couples,
+  // because Couples games are checked by a reviewer before they go live.
+  if (patch.category === COUPLES_CATEGORY) {
+    const current = await getGameRow(gameId);
+    if (!current || current.owner_user_id !== ownerUserId) return { outcome: "not_found" };
+    if (current.category !== COUPLES_CATEGORY && (current.status === "live" || current.status === "hidden" || current.live_version_id)) {
+      return { outcome: "invalid", reason: "A game that's already live can't move into Couples. Make a new Couples game, so a reviewer can check it first." };
+    }
+  }
   const r = await pool.query<GameRow>(
     `UPDATE creator_games SET
         title = COALESCE($3, title),
@@ -207,9 +243,10 @@ export async function updateGame(ownerUserId: string, gameId: string, patch: Upd
         category = COALESCE($5, category),
         orientation = COALESCE($6, orientation),
         cover_url = CASE WHEN $7::boolean THEN $8 ELSE cover_url END,
+        two_player = COALESCE($9, two_player),
         updated_at = now()
       WHERE game_id = $1 AND owner_user_id = $2 RETURNING *`,
-    [gameId, ownerUserId, patch.title ?? null, patch.description ?? null, patch.category ?? null, patch.orientation ?? null, patch.coverUrl !== undefined, patch.coverUrl ?? null],
+    [gameId, ownerUserId, patch.title ?? null, patch.description ?? null, patch.category ?? null, patch.orientation ?? null, patch.coverUrl !== undefined, patch.coverUrl ?? null, patch.twoPlayer ?? null],
   );
   const g = r.rows[0];
   if (!g) return { outcome: "not_found" };
@@ -239,6 +276,7 @@ export async function getGameForViewer(viewerUserId: string, gameId: string): Pr
   if (!g) return null;
   const isOwner = g.owner_user_id === viewerUserId;
   if (!isOwner && g.status !== "live") return null;
+  if (!isOwner && !(await canSeeCouplesGame(viewerUserId, g))) return null;
   const live = await getVersion(g.live_version_id);
   return toClientGame(g, viewerUserId, live, isOwner ? await listVersions(gameId) : undefined);
 }
@@ -288,6 +326,15 @@ export async function uploadVersion(ownerUserId: string, gameId: string, zip: Bu
     if (check.result === "blocked") return { outcome: "invalid", reason: check.note };
     checkResult = check.result;
     checkNote = check.note;
+  }
+  // Couples round 1: a Couples game never goes live on the automatic check alone.
+  if (g.category === COUPLES_CATEGORY && config.creatorGames.couplesAlwaysReview) {
+    if (checkResult === "clean" || checkResult === null) {
+      checkResult = checkResult === null ? null : "unsure";
+      checkNote = COUPLES_REVIEW_NOTE;
+    } else if (checkNote && !checkNote.includes(COUPLES_REVIEW_NOTE)) {
+      checkNote = `${checkNote} ${COUPLES_REVIEW_NOTE}`;
+    }
   }
   const goLive = checkResult === "clean";
   // Round 10: a cover picture at the top of the zip becomes the game's picture.
@@ -378,6 +425,7 @@ export async function startPlay(userId: string, gameId: string): Promise<GameOut
   if (!g) return { outcome: "not_found" };
   const isOwner = g.owner_user_id === userId;
   if (!isOwner && g.status !== "live") return { outcome: "not_found" };
+  if (!isOwner && !(await canSeeCouplesGame(userId, g))) return { outcome: "not_found" };
   const recent = await pool.query(
     `SELECT 1 FROM creator_game_plays WHERE game_id = $1 AND user_id = $2 AND started_at > now() - make_interval(mins => $3) LIMIT 1`,
     [gameId, userId, PLAY_COUNT_WINDOW_MINUTES],
@@ -726,6 +774,9 @@ export interface ListLiveGamesInput { sort: "popular" | "new"; category?: string
 export async function listLiveGames(viewerUserId: string, input: ListLiveGamesInput): Promise<DiscoverGame[]> {
   const params: unknown[] = [viewerUserId];
   const where = [`g.status = 'live'`, `g.live_version_id IS NOT NULL`, NOT_BLOCKED_SQL];
+  // Couples round 1: Couples games only show in the Couples tab, and only to 18+ accounts.
+  if (input.category === COUPLES_CATEGORY && !(await isAdult(viewerUserId))) return [];
+  if (!input.category) where.push(`g.category <> '${COUPLES_CATEGORY}'`);
   if (input.category) { params.push(input.category); where.push(`g.category = $${params.length}`); }
   if (input.q) { params.push(`%${input.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`); where.push(`(g.title ILIKE $${params.length} OR g.description ILIKE $${params.length})`); }
   params.push(input.limit, input.offset);

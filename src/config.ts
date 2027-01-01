@@ -729,6 +729,12 @@ export interface CreatorGamesConfig {
   writeRateLimit: RateLimitRule;
   uploadRateLimit: RateLimitRule;
   playRateLimit: RateLimitRule;
+  /**
+   * Couples games round 1: every version of a Couples game waits for a
+   * reviewer, even when the automatic check finds nothing. Env
+   * CREATOR_GAMES_COUPLES_ALWAYS_REVIEW, default true.
+   */
+  couplesAlwaysReview: boolean;
 }
 
 // -----------------------------------------------------------------------------
@@ -3197,6 +3203,7 @@ export const config: AppConfig = {
     writeRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_WRITE", 30, 60 * 1000),
     uploadRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_UPLOAD", 10, 60 * 60 * 1000),
     playRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_PLAY", 120, 60 * 1000),
+    couplesAlwaysReview: boolFromEnv(process.env.CREATOR_GAMES_COUPLES_ALWAYS_REVIEW, true),
   },
 
   // 3D round V1: Vyapora 360° spin (see VyaporaSpinConfig).
