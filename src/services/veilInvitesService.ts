@@ -25,6 +25,7 @@
 
 import { pool } from "../db/pool.js";
 import { pushToUser } from "../redis/userNotify.js";
+import { maybeQuietVeilPush } from "./veilQuietPush.js";
 import { getLocalSocketsInRoom } from "../redis/roomState.js";
 import { deleteVeilAccount } from "./veilAccountService.js";
 import { PostgresRoomAuthorizationService } from "./authorizationService.js";
@@ -204,6 +205,8 @@ export async function createVeilInvite(senderId: string, recipientId: string): P
   // repo. A separate presence pre-check (e.g. getPresence) would be
   // redundant here — pushToUser already makes that determination
   // internally.
+  // Connect & Veil round 3: app closed + setting on → one push saying only "Skrim".
+  void maybeQuietVeilPush(recipientId);
   void (async () => pushToUser(recipientId, { type: "veil-invite-received", invite: { ...invite, counterpart: (await counterpartProfiles([invite.senderUserId])).get(invite.senderUserId) ?? null } }))().catch((err: unknown) => {
     logError("Failed to push live veil-invite-received", {
       senderId,

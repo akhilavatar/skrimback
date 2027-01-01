@@ -1975,6 +1975,10 @@ const envSchema = z
     // session — main-app is expected to re-check/re-prompt well before
     // this actually expires during normal Veil usage.
     VEIL_UNLOCK_TOKEN_TTL_SECONDS: z.string().optional(),
+    // Connect & Veil round 3: at most one quiet "Skrim" push per person in
+    // this many seconds for Veil messages/invites while their app is closed
+    // (only for people who turned the setting on). Default 300.
+    VEIL_QUIET_PUSH_COOLDOWN_SECONDS: z.string().optional(),
 
     // See VeilWebauthnRateLimitConfig doc comment above.
     RATE_LIMIT_VEIL_WEBAUTHN_REGISTER_OPTIONS_MAX: z.string().optional(),
@@ -2789,6 +2793,8 @@ export interface AppConfig {
   veilWebauthnChallengeTtlSeconds: number;
   /** How long a successful WebAuthn authentication keeps Veil unlocked (seconds) — see the env schema's VEIL_UNLOCK_TOKEN_TTL_SECONDS doc comment. */
   veilUnlockTokenTtlSeconds: number;
+  /** Connect & Veil round 3: cooldown for the quiet "Skrim" push (VEIL_QUIET_PUSH_COOLDOWN_SECONDS). */
+  veilQuietPushCooldownSeconds: number;
   /** POST /veil/webauthn/register/{options,verify}, POST /veil/webauthn/authenticate/{options,verify}, GET /veil/webauthn/{credentials,unlock-status}, DELETE /veil/webauthn/credentials/:id route rate limits (see VeilWebauthnRateLimitConfig doc comment). */
   veilWebauthnRateLimits: VeilWebauthnRateLimitConfig;
   /** PATCH /veil/panic-lock-settings, POST /veil/panic-lock/trigger route rate limits (see VeilPanicLockRateLimitConfig doc comment). */
@@ -3387,6 +3393,7 @@ export const config: AppConfig = {
   webauthn: buildWebauthnConfig(env),
   veilWebauthnChallengeTtlSeconds: parsePositiveInt(env.VEIL_WEBAUTHN_CHALLENGE_TTL_SECONDS, 300),
   veilUnlockTokenTtlSeconds: parsePositiveInt(env.VEIL_UNLOCK_TOKEN_TTL_SECONDS, 60),
+  veilQuietPushCooldownSeconds: parsePositiveInt(env.VEIL_QUIET_PUSH_COOLDOWN_SECONDS, 300),
 
   // Feature: real WebAuthn biometric unlock for Veil — see
   // VeilWebauthnRateLimitConfig's doc comment for the full magnitude
