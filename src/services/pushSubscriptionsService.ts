@@ -311,3 +311,36 @@ export async function deliverWebPush(notification: Notification): Promise<void> 
     }),
   );
 }
+
+/**
+ * Connect & Veil round 3: a quiet push that says only "Skrim". Used for Veil
+ * when the person's app is closed and they turned on "Alerts when the app is
+ * closed". It carries no name, no text, no Veil word and no ids, so a lock
+ * screen shows nothing about Veil. Same send / self-clean rules as
+ * deliverWebPush; never throws.
+ */
+export async function deliverQuietPush(recipientUserId: string): Promise<void> {
+  const result = await pool.query<PushSubscriptionDbRow>(`SELECT * FROM push_subscriptions WHERE user_id = $1`, [recipientUserId]);
+  if (result.rows.length === 0) return;
+  const payload = { title: "Skrim", body: "You have a new notification.", tag: "skrim-quiet", data: { type: "quiet" } };
+  await Promise.all(
+    result.rows.map(async (row) => {
+      const target: WebPushSubscriptionTarget = { endpoint: row.endpoint, p256dhKey: row.p256dh_key, authKey: row.auth_key };
+      const sendResult = await sendWebPush(target, payload);
+      if (sendResult.outcome === "success") {
+        webPushDeliveryTotal.inc({ outcome: "success" });
+        await pool.query(`UPDATE push_subscriptions SET last_used_at = now() WHERE id = $1`, [row.id]).catch(() => {});
+        return;
+      }
+      if (sendResult.outcome === "expired") {
+        webPushDeliveryTotal.inc({ outcome: "expired" });
+        await pool.query(`DELETE FROM push_subscriptions WHERE id = $1`, [row.id]).catch(() => {});
+        return;
+      }
+      webPushDeliveryTotal.inc({ outcome: "error" });
+      logError("Quiet Web Push delivery failed (subscription left in place)", { subscriptionId: row.id, message: sendResult.message });
+    }),
+  ).catch((err: unknown) => {
+    logError("Quiet Web Push failed", { message: err instanceof Error ? err.message : String(err) });
+  });
+}

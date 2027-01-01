@@ -47,6 +47,13 @@ export async function getVeilAccount(userId: string): Promise<VeilAccountView> {
   };
 }
 
+/** Connect & Veil round 3: did this person turn on "Alerts when the app is closed" (settings.signals.closedAppAlerts)? Off by default. */
+export async function wantsClosedAppVeilAlerts(userId: string): Promise<boolean> {
+  const row = await getRow(userId);
+  const settings = row?.settings as { signals?: { closedAppAlerts?: unknown } } | null | undefined;
+  return settings?.signals?.closedAppAlerts === true;
+}
+
 export type VeilPinMatch = "real" | "decoy" | null;
 
 export async function verifyVeilPin(userId: string, pin: string): Promise<VeilPinMatch> {

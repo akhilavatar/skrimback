@@ -141,6 +141,7 @@ import {
   hasRoleInRoom,
 } from "./redis/roomState.js";
 import { isVeilRoomActive, veilPeerFromRoom, veilRoomId } from "./services/veilInvitesService.js";
+import { maybeQuietVeilPush } from "./services/veilQuietPush.js";
 import { setRoomEvictionHandler } from "./redis/roomEviction.js";
 import { markRemovedFromRoom } from "./redis/roomModeration.js";
 import { canManageStreamChat, listStreamManagerIds } from "./services/streamAuthorizationService.js";
@@ -1780,6 +1781,8 @@ async function maybeSignalVeilMessage(roomId: string, senderUserId: string): Pro
     const fresh = await redis.set(`veil-msg-signal:${roomId}:${peer}`, "1", "EX", 30, "NX");
     if (fresh !== "OK") return;
     await pushToUser(peer, { type: "veil-message-waiting", roomId });
+    // Connect & Veil round 3: app closed + setting on → one push saying only "Skrim".
+    void maybeQuietVeilPush(peer);
   } catch (err) {
     logError("Failed to send Veil message signal", { message: err instanceof Error ? err.message : String(err) });
   }
