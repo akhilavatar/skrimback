@@ -52,6 +52,6 @@ jyotishAskRouter.get("/jyotish/profiles/:id/ask/:qid", requireJwtAuth, (req: Req
       sendValidationError(res, "This profile's birth details need checking.");
       return;
     }
-    res.json({ success: true, answer: answerQuestion(chart, p.data.qid), timeAccuracy: chart.birth.timeAccuracy });
+    res.json({ success: true, answer: answerQuestion(chart, p.data.qid, new Date(), config.jyotish.defaultNodeType), timeAccuracy: chart.birth.timeAccuracy });
   })().catch(next);
 });

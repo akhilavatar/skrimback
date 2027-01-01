@@ -134,6 +134,14 @@ export const ASK_EN: StarterText[] = [
   t("ask.care.health", "Not medical advice", "This is the traditional astrological reading only. It can't diagnose or treat anything. Please see a doctor for any health concern."),
   t("ask.care.money", "Not financial advice", "These are traditional tendencies, not investment or financial advice. Plan money decisions carefully and take professional advice where needed."),
   t("ask.care.exams", "Effort decides", "A chart can show supportive periods, but preparation, effort and opportunity decide results. No reading promises a job, a seat or a result."),
+  // Round 2: time windows.
+  t("ask.window.how", "How the windows are found", "A window is a stretch of time when the planets ruling this question's houses run your dasha (Mahadasha and Antardasha), often with Jupiter supporting the main house. It shows when things are traditionally more likely to move, not a fixed date."),
+  t("ask.window.strong", "A strong window", "Both the running periods and the planets' movement support this area. Tradition sees these as the best times to act."),
+  t("ask.window.good", "A good window", "The running periods support this area. A good time to put in effort."),
+  t("ask.window.care", "A period to approach with care", "The running periods and Saturn's movement ask for more patience here. Plan ahead, go slowly and look after yourself; it is not a bad-luck sentence."),
+  t("ask.window.none", "No clear window in these years", "No period in these years stands out for this question. That doesn't mean nothing will happen: your own effort and the rest of your chart still matter."),
+  t("ask.window.jupiter", "Jupiter helps", "Jupiter moves over or looks at the main house of this question for part of this window, which tradition sees as opening doors."),
+  t("ask.window.saturn", "Saturn asks for patience", "Saturn presses on the main house of this question for much of this window. Things can still move, with more time and steady effort."),
   ...AREAS.map(([id, title, simple]) => t(`ask.area.${id}`, title, simple)),
   ...Q.map(([id, title, simple]) => t(`ask.q.${id}`, title, simple)),
 ];
