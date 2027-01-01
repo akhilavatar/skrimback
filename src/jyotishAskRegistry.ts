@@ -3,6 +3,9 @@
 //
 //   GET /jyotish/ask/questions                the 11 areas and 98 questions
 //   GET /jyotish/profiles/:id/ask/:qid        one question answered for a profile
+//   GET /jyotish/profiles/:id/more-reports    round 6: divisional chart readings,
+//        Saturn, family, life purpose, next five years, planet returns, and
+//        yantra / pooja / temple for the planets that need support
 //   POST /jyotish/ask/match { text, lang }    round 5: the closest catalogue
 //        questions to a typed question, or a kind note for a question we never
 //        answer (death, self-harm, diagnosis, a baby's sex, betting)
@@ -18,6 +21,8 @@ import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
 import { askMatchBodySchema, askParamSchema } from "./validators/jyotishSchemas.js";
 import { matchQuestion } from "./services/jyotish/askMatch.js";
+import { moreReports } from "./services/jyotish/reportsMore.js";
+import { profileIdParamSchema } from "./validators/jyotishSchemas.js";
 import { getPublishedTexts } from "./services/jyotish/textService.js";
 import { answerQuestion, ASK_AREAS, ASK_QUESTIONS, askQuestion } from "./services/jyotish/ask.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
@@ -75,5 +80,28 @@ jyotishAskRouter.post("/jyotish/ask/match", requireJwtAuth, (req: Request, res: 
     const texts = await getPublishedTexts(TITLE_KEYS, b.data.lang);
     const titles = new Map(ASK_QUESTIONS.map((q) => [q.id, [q.label, texts[`ask.q.${q.id}`]?.title].filter((x): x is string => !!x)]));
     res.json({ success: true, match: matchQuestion(b.data.text, titles) });
+  })().catch(next);
+});
+
+jyotishAskRouter.get("/jyotish/profiles/:id/more-reports", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const p = profileIdParamSchema.safeParse(req.params);
+  if (!p.success) {
+    sendValidationError(res, "Invalid profile");
+    return;
+  }
+  const userId = req.authUser!.userId;
+  (async () => {
+    if (!(await limiter.consume(userId, config.jyotish.askRateLimit))) return tooMany(res);
+    const profile = await getProfile(userId, p.data.id);
+    if (!profile) {
+      res.status(404).json({ success: false, error: "We couldn't find that profile." });
+      return;
+    }
+    const chart = chartForProfile(profile, config.jyotish.defaultNodeType);
+    if (!chart) {
+      sendValidationError(res, "This profile's birth details need checking.");
+      return;
+    }
+    res.json({ success: true, reports: moreReports(chart, new Date(), config.jyotish.defaultNodeType), timeAccuracy: chart.birth.timeAccuracy });
   })().catch(next);
 });
