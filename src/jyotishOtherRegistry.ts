@@ -6,7 +6,8 @@
 //   POST /jyotish/tarot { spread }                    a fresh draw
 //   GET  /jyotish/vastu                               the Vastu direction guide
 //   POST /jyotish/vastu/home { kind, cells, … }       (Jan 2027) a whole home on
-//        the compass grid: score, band, findings and remedies
+//        the compass grid: score, band, findings and remedies; with a
+//        profileId (round 3), also whether the home suits that person
 //   GET  /jyotish/profiles/:id/pancha-pakshi          the birth bird
 //
 // Nothing is stored; names and dates are never logged.
@@ -22,6 +23,7 @@ import { numerology } from "./services/jyotish/numerology.js";
 import { drawTarot } from "./services/jyotish/tarot.js";
 import { DIRECTIONS, VASTU } from "./services/jyotish/vastu.js";
 import { readHome } from "./services/jyotish/vastuHome.js";
+import { homeFit } from "./services/jyotish/vastuFit.js";
 import { birthBird } from "./services/jyotish/panchaPakshi.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
 
@@ -67,8 +69,33 @@ jyotishOtherRouter.post("/jyotish/vastu/home", requireJwtAuth, (req: Request, re
     return;
   }
   (async () => {
-    if (!(await limiter.consume(req.authUser!.userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
-    res.json({ success: true, home: readHome(b.data) });
+    const userId = req.authUser!.userId;
+    if (!(await limiter.consume(userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
+    const { profileId, ...layout } = b.data;
+    let fit = null;
+    if (profileId) {
+      const profile = await getProfile(userId, profileId);
+      if (!profile) {
+        res.status(404).json({ success: false, error: "We couldn't find that profile." });
+        return;
+      }
+      const chart = chartForProfile(profile, config.jyotish.defaultNodeType);
+      const moon = chart?.grahas.find((g) => g.id === "moon");
+      if (chart && moon) {
+        fit = homeFit({
+          lagnaRashi: chart.summary.lagnaRashi,
+          moonRashi: chart.summary.moonRashi,
+          moonLongitude: moon.longitude,
+          birthUtc: new Date(chart.birth.utc),
+          birthNakshatra: chart.summary.birthNakshatra,
+          name: profile.name,
+          home: layout,
+          atMs: Date.now(),
+          aayadiOn: config.jyotish.vastuAayadi,
+        });
+      }
+    }
+    res.json({ success: true, home: readHome(layout), fit });
   })().catch(next);
 });
 
