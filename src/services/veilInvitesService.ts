@@ -27,6 +27,7 @@ import { pool } from "../db/pool.js";
 import { pushToUser } from "../redis/userNotify.js";
 import { maybeQuietVeilPush } from "./veilQuietPush.js";
 import { veilIdentities, recordVeilWipe } from "./veilAccountService.js";
+import { deleteAllVeilPhotosOf } from "./veilPhotosService.js";
 import { getLocalSocketsInRoom } from "../redis/roomState.js";
 import { deleteVeilAccount } from "./veilAccountService.js";
 import { PostgresRoomAuthorizationService } from "./authorizationService.js";
@@ -377,6 +378,8 @@ export async function clearAllVeilData(userId: string): Promise<{ chatsEnded: nu
   );
   await pool.query(`DELETE FROM message_inbox WHERE recipient_user_id = $1 AND room_id LIKE 'veil-%'`, [userId]);
   await deleteVeilAccount(userId);
+  // Connect & Veil round 6: your Veil photo files go too.
+  await deleteAllVeilPhotosOf(userId);
   // Connect & Veil round 5: remember the clear, so your other phones delete their own Veil copy too.
   await recordVeilWipe(userId);
   return { chatsEnded, invitesCancelled: inv.rowCount ?? 0 };

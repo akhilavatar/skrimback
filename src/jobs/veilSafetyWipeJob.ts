@@ -17,6 +17,7 @@ import { logAudit, logError, logInfo } from "../logger.js";
 import { pushToUser } from "../redis/userNotify.js";
 import { listDueVeilWipes } from "../services/veilAccountService.js";
 import { clearAllVeilData } from "../services/veilInvitesService.js";
+import { deleteDueVeilPhotos } from "../services/veilPhotosService.js";
 
 export async function runVeilSafetyWipe(): Promise<number> {
   const due = await listDueVeilWipes(config.veilSafetyWipe.batch);
@@ -35,11 +36,21 @@ export async function runVeilSafetyWipe(): Promise<number> {
   return done;
 }
 
+/** Connect & Veil round 6: deletes Veil photo files whose time is up (timer ended, or the 7-day limit). */
+export async function runVeilPhotoCleanup(): Promise<number> {
+  const n = await deleteDueVeilPhotos(500);
+  if (n) logInfo("Old Veil photos deleted", { count: n });
+  return n;
+}
+
 export function startVeilSafetyWipeScheduler(): { stop: () => void } {
   const run = () => { runVeilSafetyWipe().catch((err: unknown) => logError("Veil safety wipe job failed", { message: err instanceof Error ? err.message : String(err) })); };
   const first = setTimeout(run, 2 * 60_000);
   first.unref();
   const interval = setInterval(run, config.veilSafetyWipe.intervalMinutes * 60_000);
   interval.unref();
-  return { stop: () => { clearTimeout(first); clearInterval(interval); } };
+  const runPhotos = () => { runVeilPhotoCleanup().catch((err: unknown) => logError("Veil photo cleanup failed", { message: err instanceof Error ? err.message : String(err) })); };
+  const photoInterval = setInterval(runPhotos, config.veilPhotoCleanupMinutes * 60_000);
+  photoInterval.unref();
+  return { stop: () => { clearTimeout(first); clearInterval(interval); clearInterval(photoInterval); } };
 }
