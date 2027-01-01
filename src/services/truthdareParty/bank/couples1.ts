@@ -894,4 +894,20 @@ D|2|Make a wish for your relationship out loud like blowing out birthday candles
 D|2|Tell your partner one fun thing you want to eat or do on your next date.
 D|2|Write your partner a thank-you poem of 4 lines and read it with feeling.
 D|2|Say how your partner makes your heart feel using only song titles.
+T|2|What do you think is your partner's best-looking feature?
+T|2|What is something romantic you have always wanted to try with your partner?
+T|2|Have you ever sent your partner a message that was meant for someone else? What did it say?
+T|2|What is your dreamiest idea of a perfect date with your partner?
+T|2|What is your favourite memory from one of your dates together?
+T|2|Did you ever exaggerate anything to impress your partner in the early days?
+T|2|Where was your first kiss with your partner, and how did it feel?
+T|2|What is one little secret about yourself you are ready to tell your partner now?
+T|2|What was the very first thing that attracted you to your partner?
+D|2|Give your partner a kiss on the cheek.
+D|2|Give your partner a warm, dramatic 10-second hug.
+D|2|Whisper a sweet secret about yourself in your partner's ear.
+D|2|Do a slow, dramatic model walk across the room just for your partner.
+D|2|Serenade your partner with a love song for 30 seconds.
+D|2|Let your partner style your hair any way they like for the rest of the game.
+D|2|Talk to your partner in a dramatic filmy whisper for the next two rounds.
 `;
