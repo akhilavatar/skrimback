@@ -5,13 +5,15 @@
 import type { StarterText } from "./types.js";
 import { ASK_EN } from "./askEn.js";
 import { ASK_INDIC } from "./askIndic.js";
+import { ASK_RULES_EN } from "./askRulesEn.js";
+import { ASK_RULES_INDIC } from "./askRulesIndic.js";
 
 const EXTRA: Record<string, StarterText[][]> = {
-  en: [ASK_EN],
-  hi: [ASK_INDIC.hi],
-  te: [ASK_INDIC.te],
-  ta: [ASK_INDIC.ta],
-  kn: [ASK_INDIC.kn],
+  en: [ASK_EN, ASK_RULES_EN],
+  hi: [ASK_INDIC.hi, ASK_RULES_INDIC.hi],
+  te: [ASK_INDIC.te, ASK_RULES_INDIC.te],
+  ta: [ASK_INDIC.ta, ASK_RULES_INDIC.ta],
+  kn: [ASK_INDIC.kn, ASK_RULES_INDIC.kn],
 };
 
 /** The extra built-in texts of a language (empty when it has none). */
