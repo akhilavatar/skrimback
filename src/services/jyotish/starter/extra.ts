@@ -10,13 +10,14 @@ import { ASK_RULES_INDIC } from "./askRulesIndic.js";
 import { ASK_MATCH_TEXTS } from "./askMatchTexts.js";
 import { MORE_REPORTS_TEXTS } from "./moreReportsTexts.js";
 import { PAIR_MATCH_TEXTS } from "./pairMatchTexts.js";
+import { PALM_TEXTS } from "./palmTexts.js";
 
 const EXTRA: Record<string, StarterText[][]> = {
-  en: [ASK_EN, ASK_RULES_EN, ASK_MATCH_TEXTS.en, MORE_REPORTS_TEXTS.en, PAIR_MATCH_TEXTS.en],
-  hi: [ASK_INDIC.hi, ASK_RULES_INDIC.hi, ASK_MATCH_TEXTS.hi, MORE_REPORTS_TEXTS.hi, PAIR_MATCH_TEXTS.hi],
-  te: [ASK_INDIC.te, ASK_RULES_INDIC.te, ASK_MATCH_TEXTS.te, MORE_REPORTS_TEXTS.te, PAIR_MATCH_TEXTS.te],
-  ta: [ASK_INDIC.ta, ASK_RULES_INDIC.ta, ASK_MATCH_TEXTS.ta, MORE_REPORTS_TEXTS.ta, PAIR_MATCH_TEXTS.ta],
-  kn: [ASK_INDIC.kn, ASK_RULES_INDIC.kn, ASK_MATCH_TEXTS.kn, MORE_REPORTS_TEXTS.kn, PAIR_MATCH_TEXTS.kn],
+  en: [ASK_EN, ASK_RULES_EN, ASK_MATCH_TEXTS.en, MORE_REPORTS_TEXTS.en, PAIR_MATCH_TEXTS.en, PALM_TEXTS.en],
+  hi: [ASK_INDIC.hi, ASK_RULES_INDIC.hi, ASK_MATCH_TEXTS.hi, MORE_REPORTS_TEXTS.hi, PAIR_MATCH_TEXTS.hi, PALM_TEXTS.hi],
+  te: [ASK_INDIC.te, ASK_RULES_INDIC.te, ASK_MATCH_TEXTS.te, MORE_REPORTS_TEXTS.te, PAIR_MATCH_TEXTS.te, PALM_TEXTS.te],
+  ta: [ASK_INDIC.ta, ASK_RULES_INDIC.ta, ASK_MATCH_TEXTS.ta, MORE_REPORTS_TEXTS.ta, PAIR_MATCH_TEXTS.ta, PALM_TEXTS.ta],
+  kn: [ASK_INDIC.kn, ASK_RULES_INDIC.kn, ASK_MATCH_TEXTS.kn, MORE_REPORTS_TEXTS.kn, PAIR_MATCH_TEXTS.kn, PALM_TEXTS.kn],
 };
 
 /** The extra built-in texts of a language (empty when it has none). */
