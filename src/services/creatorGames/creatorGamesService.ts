@@ -16,7 +16,13 @@ import { createNotification } from "../notificationsService.js";
 import { autoCheckEnabled, checkGameVersion } from "./gameCheck.js";
 import { isAdult } from "../truthdarePartyService.js";
 
-export const GAME_CATEGORIES = ["casual", "puzzle", "action", "arcade", "racing", "sports", "strategy", "word", "quiz", "adventure", "kids", "other", "couples"] as const;
+/**
+ * Kinds of creator game (Jan 2027): the same as Discover's Games filters
+ * (Indian, Classic, Social, Couples, Puzzle). Older kinds were moved by
+ * migration 1747900000000: puzzle, word and quiz to puzzle, the rest to classic.
+ */
+export const GAME_CATEGORIES = ["indian", "classic", "social", "puzzle", "couples"] as const;
+export const DEFAULT_GAME_CATEGORY = "classic";
 export type GameCategory = (typeof GAME_CATEGORIES)[number];
 
 // Couples games round 1: how many people a game is for (creator_games.two_player).
@@ -221,7 +227,7 @@ export async function createGame(ownerUserId: string, input: CreateGameInput): P
   const r = await pool.query<GameRow>(
     `INSERT INTO creator_games (owner_user_id, title, description, category, orientation, cover_url, two_player)
      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-    [ownerUserId, input.title, input.description ?? "", input.category ?? "casual", input.orientation ?? "any", input.coverUrl ?? null, input.twoPlayer ?? "none"],
+    [ownerUserId, input.title, input.description ?? "", input.category ?? DEFAULT_GAME_CATEGORY, input.orientation ?? "any", input.coverUrl ?? null, input.twoPlayer ?? "none"],
   );
   return { outcome: "ok", value: toClientGame(r.rows[0], ownerUserId, null, []) };
 }

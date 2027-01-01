@@ -47,7 +47,7 @@ describe("Part 147 — creator games in Discover", () => {
     expect(list.j.games[0]).toMatchObject({ creator: { displayName: "Game Maker" }, likedByMe: false });
     expect(list.j.games[0].playUrl).toBeTruthy();
     expect((await http("GET", `/creator-games?category=puzzle&q=${tag}`, fan)).j.games).toHaveLength(1);
-    expect((await http("GET", `/creator-games?category=racing&q=${tag}`, fan)).j.games).toHaveLength(0);
+    expect((await http("GET", `/creator-games?category=social&q=${tag}`, fan)).j.games).toHaveLength(0);
     expect((await http("GET", `/creator-games?sort=sideways`, fan)).status).toBe(400);
     expect(draftId).toBeTruthy();
   });
