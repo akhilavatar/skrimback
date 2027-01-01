@@ -64,7 +64,7 @@ describe("Part 144 — creator games: make and upload", () => {
   afterAll(async () => { await pool.query("DELETE FROM creator_games WHERE owner_user_id LIKE 'p144-%'"); });
 
   it("any account makes a game, uploads a version, and only the owner sees it", async () => {
-    const made = await http("POST", "/creator-games", owner, { title: "Tap Tap", description: "Tap fast", category: "arcade", orientation: "portrait" });
+    const made = await http("POST", "/creator-games", owner, { title: "Tap Tap", description: "Tap fast", category: "classic", orientation: "portrait" });
     expect(made.status).toBe(201);
     expect(made.j.game).toMatchObject({ title: "Tap Tap", status: "draft", isOwner: true, playUrl: null });
     const id = made.j.game.gameId;
