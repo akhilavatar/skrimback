@@ -97,6 +97,21 @@ class DeviceNotRegisteredError extends Error {
   }
 }
 
+/**
+ * Safety numbers round 1: thrown when a device that is already active tries
+ * to swap its identity keys. A device keeps the keys it registered with; new
+ * keys mean a new device (new deviceId), which other devices of the account
+ * hear about (new_device_sign_in) and which changes that person's safety
+ * number in every chat. Without this a stolen login could quietly put its
+ * own keys under an existing device id.
+ */
+class IdentityKeyChangedError extends Error {
+  constructor(public readonly deviceId: string) {
+    super(`Device '${deviceId}' already has different identity keys`);
+    this.name = "IdentityKeyChangedError";
+  }
+}
+
 // Default validity window for a freshly (re)submitted signed prekey, and
 // how long a just-rotated-away key stays acceptable afterwards. Not env
 // vars: these are key-management POLICY constants, not deployment config —
@@ -186,14 +201,20 @@ function rowToBundle(row: {
  * bookkeeping only applies to POST /keys/rotate, see rotateSignedPrekey
  * below).
  */
-async function setBundle(userId: string, deviceId: string, bundle: StoredBundle): Promise<void> {
+async function setBundle(
+  userId: string,
+  deviceId: string,
+  bundle: StoredBundle,
+  opts: { allowIdentityChange?: boolean } = {},
+): Promise<void> {
   await ensureLegacyDevice(userId, deviceId);
 
   const now = new Date();
   const expiresAt = new Date(now.getTime() + SIGNED_PREKEY_VALIDITY_MS);
 
+  let written: number;
   try {
-    await pool.query(
+    const result = await pool.query(
       `INSERT INTO prekey_bundles (
          user_id, device_id, identity_public_key, signing_identity_public_key,
          signed_prekey, signed_prekey_signature, one_time_prekeys,
@@ -209,7 +230,10 @@ async function setBundle(userId: string, deviceId: string, bundle: StoredBundle)
          signed_prekey_created_at = EXCLUDED.signed_prekey_created_at,
          signed_prekey_expires_at = EXCLUDED.signed_prekey_expires_at,
          signed_prekey_grace_period_ends_at = NULL,
-         updated_at = now()`,
+         updated_at = now()
+       WHERE $10::boolean
+          OR (prekey_bundles.identity_public_key = EXCLUDED.identity_public_key
+              AND prekey_bundles.signing_identity_public_key = EXCLUDED.signing_identity_public_key)`,
       [
         userId,
         deviceId,
@@ -220,12 +244,15 @@ async function setBundle(userId: string, deviceId: string, bundle: StoredBundle)
         JSON.stringify(bundle.oneTimePrekeys),
         now,
         expiresAt,
+        opts.allowIdentityChange === true,
       ],
     );
+    written = result.rowCount ?? 0;
   } catch (err) {
     if (isForeignKeyViolation(err)) throw new DeviceNotRegisteredError(deviceId);
     throw err;
   }
+  if (written === 0) throw new IdentityKeyChangedError(deviceId);
 }
 
 /**
@@ -428,6 +455,9 @@ async function listDevices(
 interface PeerDeviceRow {
   device_id: string;
   status: DeviceRow["status"];
+  /** Safety numbers round 1: public keys only (never secret), null if the device has no bundle yet. */
+  signing_identity_public_key: string | null;
+  identity_public_key: string | null;
 }
 
 /**
@@ -461,9 +491,11 @@ const MAX_PEER_DEVICES = 100;
 
 async function listActiveDevices(userId: string): Promise<PeerDeviceRow[]> {
   const result = await pool.query<PeerDeviceRow>(
-    `SELECT device_id, status FROM devices
-     WHERE user_id = $1 AND status = 'active'
-     ORDER BY registered_at DESC
+    `SELECT d.device_id, d.status, b.signing_identity_public_key, b.identity_public_key
+     FROM devices d
+     LEFT JOIN prekey_bundles b ON b.user_id = d.user_id AND b.device_id = d.device_id
+     WHERE d.user_id = $1 AND d.status = 'active'
+     ORDER BY d.registered_at DESC
      LIMIT $2`,
     [userId, MAX_PEER_DEVICES],
   );
@@ -644,6 +676,10 @@ function sendKeyValidationError(res: Response, issue: { path: (string | number)[
 
 /** Shared handling for the "wrote to a device_id that isn't registered" case. */
 function handleDeviceNotRegistered(err: unknown, res: Response, next: NextFunction): void {
+  if (err instanceof IdentityKeyChangedError) {
+    res.status(409).json({ success: false, code: "IDENTITY_KEY_CHANGED", error: err.message });
+    return;
+  }
   if (err instanceof DeviceNotRegisteredError) {
     res.status(400).json({
       success: false,
@@ -884,7 +920,25 @@ keyRegistryRouter.post(
         signedPreKeySignature: signedPrekey.signature,
         oneTimePrekeys,
       };
-      await setBundle(userId, deviceId, storedBundle);
+      // Safety numbers round 1: an ACTIVE device can't swap its identity
+      // keys. A first registration, or a device coming back after it was
+      // signed out (isNew, which also sends the new-device notice), may
+      // bring new keys.
+      try {
+        await setBundle(userId, deviceId, storedBundle, { allowIdentityChange: device.isNew });
+      } catch (err) {
+        if (err instanceof IdentityKeyChangedError) {
+          logWarn("devices/register identity key change refused", { userId, deviceId });
+          await logDeviceAudit(userId, deviceId, "identity_key_change_refused", userId, {});
+          res.status(409).json({
+            success: false,
+            code: "IDENTITY_KEY_CHANGED",
+            error: "This device already has other keys. Sign in again as a new device.",
+          });
+          return;
+        }
+        throw err;
+      }
       // Keep the simpler public_keys table (pre-E1) populated too, for
       // callers still using GET /key/:userId — it tracks this device's
       // signing identity key.
@@ -1092,7 +1146,15 @@ keyRegistryRouter.get(
         res.json({
           success: true,
           userId,
-          devices: devices.map((d) => ({ deviceId: d.device_id, status: d.status })),
+          // Safety numbers round 1: each device's PUBLIC identity keys, so
+          // the app can work out a chat's safety number from one request.
+          // The same keys are already public through GET /keys/bundle/:userId.
+          devices: devices.map((d) => ({
+            deviceId: d.device_id,
+            status: d.status,
+            signingIdentityPublicKey: d.signing_identity_public_key,
+            identityPublicKey: d.identity_public_key,
+          })),
         });
       })
       .catch(next);
