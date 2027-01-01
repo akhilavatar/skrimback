@@ -35,7 +35,7 @@ import { getBalance, creditCoins } from "./coinsService.js";
 import type { CoinBalance } from "./coinsService.js";
 import { awardPulseScore } from "./userStatsService.js";
 import { SCORE_SANITY_CEILING } from "../validators/gamesSchemas.js";
-import { awaazWorldOf, betaalTreeOf, gullyOf, trainLineOf, ninePartOf, NINE_GAMES, scamWorldOf, vanaraKingdomOf } from "./gameLevelsService.js";
+import { awaazWorldOf, betaalTreeOf, gullyOf, isAdultAccount, trainLineOf, ninePartOf, NINE_GAMES, scamWorldOf, truthdarePackProgressId, vanaraKingdomOf, type TruthdarePack } from "./gameLevelsService.js";
 import type { GameType } from "../validators/gamesSchemas.js";
 
 // -----------------------------------------------------------------------------
@@ -270,7 +270,7 @@ export async function submitScore(
   gameType: GameType,
   sessionToken: string,
   score: number,
-  levelInfo: { level?: number; won?: boolean } = {},
+  levelInfo: { level?: number; won?: boolean; pack?: TruthdarePack } = {},
 ): Promise<SubmitScoreOutcome> {
   const ceiling = SCORE_SANITY_CEILING[gameType];
   if (score > ceiling) {
@@ -310,7 +310,10 @@ export async function submitScore(
     : gameType === "gully_play" && levelInfo.level !== undefined ? gullyOf(levelInfo.level)
     : gameType === "train_play" && levelInfo.level !== undefined ? trainLineOf(levelInfo.level)
     : nineKeyOf(gameType) && gameType.endsWith("_play") && levelInfo.level !== undefined ? ninePartOf(nineKeyOf(gameType)!, levelInfo.level) : null;
-  const progressId = awaaz ? awaaz.progressId : LEVEL_PROGRESS_ID[gameType];
+  // Truth or Dare (Jan 2027): each solo question pack has its own levels, so its own progress row and coins.
+  const progressId = awaaz ? awaaz.progressId
+    : gameType === "truthdare" ? truthdarePackProgressId(levelInfo.pack)
+    : LEVEL_PROGRESS_ID[gameType];
   const rewardLevel = awaaz ? awaaz.localLevel : levelInfo.level;
   if (levelInfo.level !== undefined && rewardLevel !== undefined && progressId) {
     // A level the player hasn't reached yet pays nothing (the phone can't skip ahead).
@@ -319,9 +322,12 @@ export async function submitScore(
       [userId, progressId],
     );
     const highest = prog.rows[0]?.highest_level ?? 0;
-    coinsAwarded = levelInfo.won === true && rewardLevel <= highest + 1 ? levelCoinReward(rewardLevel) : 0;
+    // The Couples levels are 18+ only: a younger account (or one with no date of birth) earns nothing there.
+    const adultOnlyBlocked = progressId === "truthdare_couples" && !(await isAdultAccount(userId));
+    coinsAwarded = levelInfo.won === true && rewardLevel <= highest + 1 && !adultOnlyBlocked ? levelCoinReward(rewardLevel) : 0;
     limitReached = false;
-    rewardRule = levelInfo.won === true
+    rewardRule = adultOnlyBlocked ? "The Couples levels are 18+ only."
+      : levelInfo.won === true
       ? (rewardLevel <= highest + 1 ? "Each level you clear pays coins, more for higher levels." : "Clear the levels before this one to earn coins here.")
       : "Win the level to earn its coins.";
   }

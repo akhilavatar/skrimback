@@ -28,6 +28,9 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number; maxSaveChars?: numb
   emoji_guess: { maxLevel: 10_000 },
   bluff: { maxLevel: 10_000 },
   truthdare: { maxLevel: 10_000 },
+  // Truth or Dare (Jan 2027): each solo question pack has its own levels. "truthdare" is Fun + Family
+  // (the original levels); Couples is 18+ only.
+  truthdare_fun: { maxLevel: 10_000 }, truthdare_friends: { maxLevel: 10_000 }, truthdare_family: { maxLevel: 10_000 }, truthdare_couples: { maxLevel: 10_000 },
   // Awaaz Uchhal: 10 worlds of 1,000 levels, one progress row per world.
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`awaaz_w${i + 1}`, { maxLevel: 1_000 }])),
   // Vanara Veer: 10 kingdoms of 1,000 levels, one progress row per kingdom.
@@ -45,6 +48,27 @@ export const LEVEL_GAMES: Record<string, { maxLevel: number; maxSaveChars?: numb
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`ride_r${i + 1}`, { maxLevel: 1_000 }])),
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`rover_r${i + 1}`, { maxLevel: 1_000 }])),
 };
+
+/** Truth or Dare's solo question packs; each has its own level progress (Fun + Family = "mixed" = "truthdare"). */
+export const TRUTHDARE_PACKS = ["mixed", "fun", "friends", "family", "couples"] as const;
+export type TruthdarePack = (typeof TRUTHDARE_PACKS)[number];
+/** The progress id of a Truth or Dare pack's levels. */
+export function truthdarePackProgressId(pack: TruthdarePack | undefined): string {
+  return !pack || pack === "mixed" ? "truthdare" : `truthdare_${pack}`;
+}
+/** The Couples levels are for accounts that are 18+ by their date of birth (the same rule as the Couples pack in rooms). */
+const ADULT_ONLY_LEVELS = new Set(["truthdare_couples"]);
+export async function isAdultAccount(userId: string): Promise<boolean> {
+  const r = await pool.query<{ age: number | null }>(
+    `SELECT CASE WHEN date_of_birth IS NULL THEN NULL ELSE EXTRACT(YEAR FROM age(current_date, date_of_birth))::int END AS age FROM users WHERE user_id = $1`, [userId]);
+  const a = r.rows[0]?.age;
+  return a !== null && a !== undefined && a >= 18;
+}
+async function assertAllowed(userId: string, gameType: string): Promise<void> {
+  if (ADULT_ONLY_LEVELS.has(gameType) && !(await isAdultAccount(userId))) {
+    throw new LevelError(403, "The Couples levels are 18+ only. Add your date of birth in your profile (you must be 18 or over).");
+  }
+}
 
 /** Awaaz Uchhal: levels 1 to 10,000 in worlds of 1,000. */
 export const AWAAZ_WORLD_SIZE = 1_000;
@@ -173,6 +197,7 @@ export async function completeLevel(userId: string, gameType: string, level: num
   if (!game) throw new LevelError(404, "Unknown game.");
   if (!Number.isInteger(level) || level < 1 || level > game.maxLevel) throw new LevelError(400, "Invalid level.");
   if (![1, 2, 3].includes(stars)) throw new LevelError(400, "Invalid stars.");
+  await assertAllowed(userId, gameType);
   // Awaaz Uchhal: world 2 and later open only after level 100 of the world before.
   const world = awaazWorldNumber(gameType);
   if (world > 1) {
@@ -274,6 +299,7 @@ export async function putSave(userId: string, gameType: string, level: number, s
   if (!state || typeof state !== "object" || Array.isArray(state)) throw new LevelError(400, "Invalid state.");
   const text = JSON.stringify(state);
   if (text.length > (game.maxSaveChars ?? MAX_SAVE_CHARS)) throw new LevelError(413, "Saved game is too big.");
+  await assertAllowed(userId, gameType);
   const p = await getProgress(userId, gameType);
   if (level > p.highestLevel + 1) throw new LevelError(409, `Finish level ${p.highestLevel + 1} first.`);
   await pool.query(

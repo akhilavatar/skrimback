@@ -128,6 +128,8 @@ export const submitScoreSchema = z.object({
   // the coins are then the fixed reward for that level (0 for a lost level).
   level: z.number().int().min(1).max(10_000).optional(),
   won: z.boolean().optional(),
+  // Truth or Dare (Jan 2027): the solo question pack, whose levels have their own progress and coins.
+  pack: z.enum(["mixed", "fun", "friends", "family", "couples"]).optional(),
 });
 
 export const leaderboardQuerySchema = z.object({

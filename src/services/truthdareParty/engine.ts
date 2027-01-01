@@ -9,7 +9,7 @@
  * choose TRUTH (answer a question from the Fun/Family packs — honour system,
  * +40) or DARE: a mini challenge the game can check itself (+100, up to +50
  * more for doing it well):
- *   spot      — find the one emoji that's different, grid after grid
+ *   spot      — find the one emoji that's different, grid after grid (a wrong tap costs a second)
  *   memory    — remember a row of emojis, then tap them back in order
  *   quick     — quick-fire maths / odd-one-out questions against the clock
  *   reaction  — tap the moment the light turns green (too early = fail)
@@ -26,10 +26,11 @@
  */
 import type { Kind, Mode, P } from './bank.js';
 import { WORDS, GROUPS, MEMORY_EMOJIS, SPOT_PAIRS } from './challenges.js';
-import { EASED_LEVELS } from './levelFixes.js';
+import { EASED_BY_PACK, EASED_LEVELS } from './levelFixes.js';
 
 export const MAX_LEVEL = 10_000;
-const EASED = new Set(EASED_LEVELS);
+/** Levels made easier after the test player's sweep, per solo pack (Fun + Family = the original list). */
+const EASED: Record<string, Set<number>> = { mixed: new Set(EASED_LEVELS), ...Object.fromEntries(Object.entries(EASED_BY_PACK).map(([k, v]) => [k, new Set(v)])) };
 export const SPIN_TIME = 2.6, RESULT_TIME = 2.6, CH_INTRO = 1.5;
 export const TRUTH_PTS = 40, DARE_PTS = 100, DARE_BONUS = 50, CHICKEN_PTS = -20;
 export const FRIEND_TRUTH = 100, FRIEND_DARE = 150, FRIEND_CHICKEN = -20, FRIEND_SKIPS = 3;
@@ -66,14 +67,18 @@ export interface LevelConfig {
   types: ChType[];    // challenge kinds this level can deal
   botSkill: number;
   friends?: boolean; mode?: Mode;
+  /** solo: whose levels these are (missing = Fun + Family, the original levels) */
+  pack?: SoloPack;
 }
 
-export function levelConfig(level: number): LevelConfig {
+/** `pack`: each solo pack has its own 10,000 levels — the same difficulty curve with its own goals and bots (Fun + Family keeps the original levels). */
+export function levelConfig(level: number, pack: SoloPack = 'mixed'): LevelConfig {
   const L = Math.max(1, Math.min(MAX_LEVEL, Math.floor(level)));
+  const salt = PACK_SALT[pack] ?? 0;
   const t = Math.min(1, Math.log10(L) / 4);
   const superTough = L % 50 === 0, tough = !superTough && L % 10 === 0, breather = !tough && !superTough && L % 5 === 0 && L > 5;
-  const eased = EASED.has(L);
-  const r = rng(hash(L, 3301));
+  const eased = (EASED[pack] ?? EASED.mixed).has(L);
+  const r = rng(hash(L, 3301 + salt));
   let goal: Goal = 'dares';
   if (superTough) goal = 'boss';
   else if (L >= 4 && !breather) { const x = r(); goal = x < 0.4 ? 'dares' : x < 0.65 ? 'streak' : 'score'; }
@@ -89,7 +94,9 @@ export function levelConfig(level: number): LevelConfig {
   let botSkill = 0.5 + 0.3 * t + (tough ? 0.04 : 0) + (goal === 'boss' ? 0.1 : 0) - (breather ? 0.08 : 0);
   let tt = Math.min(1, t + (tough ? 0.08 : 0) + (superTough ? 0.1 : 0) - (breather ? 0.12 : 0));
   if (eased) { hearts += 1; skips += 1; need = Math.max(need ? 1 : 0, need - 1); target = Math.round((target * 0.65) / 50) * 50; botSkill -= 0.15; tt = Math.max(0, tt - 0.12); }
-  return { level: L, goal, tough, superTough, breather, eased, n, mine, bots, hearts, skips, need, target, t: Math.max(0, tt), types, botSkill: Math.max(0.3, Math.min(0.92, botSkill)) };
+  const cfg: LevelConfig = { level: L, goal, tough, superTough, breather, eased, n, mine, bots, hearts, skips, need, target, t: Math.max(0, tt), types, botSkill: Math.max(0.3, Math.min(0.92, botSkill)) };
+  if (salt) cfg.pack = pack;
+  return cfg;
 }
 
 export const GOAL_TEXT: Record<Goal, (c: LevelConfig) => string> = {
@@ -108,7 +115,7 @@ export interface Challenge {
   limit: number;
   done: boolean; ok: boolean; bonus: number;
   // spot: one grid per round, odds[k] is the odd emoji's place in grids[k]
-  grids?: string[][]; odds?: number[]; gi?: number;
+  grids?: string[][]; odds?: number[]; gi?: number; misses?: number;
   // memory
   seq?: string[]; options?: string[]; showFor?: number; picks?: number[];
   // quick
@@ -118,6 +125,9 @@ export interface Challenge {
   // scramble
   word?: string; letters?: string[]; slots?: number[];
 }
+
+/** Seconds a wrong tap costs in Spot the odd one. */
+export const SPOT_MISS_COST = 1;
 
 function shuffled<T>(a: T[], r: () => number): T[] { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; }
 
@@ -135,7 +145,7 @@ export function makeChallenge(type: ChType, t: number, r: () => number): Challen
       const at = Math.floor(r() * size);
       grids.push(Array.from({ length: size }, (_, i) => (i === at ? odd : main))); odds.push(at);
     }
-    return { ...base, limit: Math.round(rounds * (3.6 - 1.0 * t) * 10) / 10 + 1, grids, odds, gi: 0 };
+    return { ...base, limit: Math.round(rounds * (3.6 - 1.0 * t) * 10) / 10 + 1, grids, odds, gi: 0, misses: 0 };
   }
   if (type === 'memory') {
     const k = Math.min(7, 3 + Math.round(3.5 * t));
@@ -211,7 +221,8 @@ export function chPick(c: Challenge, i: number) {
     return true;
   }
   if (c.type === 'spot') {
-    if (i !== c.odds![c.gi!]) { finishCh(c, false); return true; }
+    // A wrong cell costs a second (like a wrong word in scramble, you keep trying while time lasts).
+    if (i !== c.odds![c.gi!]) { c.misses = (c.misses ?? 0) + 1; c.t = Math.min(c.limit, c.t + SPOT_MISS_COST); if (c.t >= c.limit) finishCh(c, false); return true; }
     c.gi!++;
     if (c.gi! >= c.grids!.length) finishCh(c, true);
     return true;
@@ -294,7 +305,7 @@ export const BOSS_NAMES = ['The Dare Devil', 'Baahu-Dare-li', 'Captain Chicken-N
 export function botNames(cfg: LevelConfig): string[] {
   const out: string[] = [];
   if (cfg.goal === 'boss') out.push(BOSS_NAMES[Math.floor(cfg.level / 50) % BOSS_NAMES.length]);
-  const s = hash(cfg.level, 515) % BOTS.length;
+  const s = hash(cfg.level, 515 + (PACK_SALT[cfg.pack ?? 'mixed'] ?? 0)) % BOTS.length;
   for (let i = 0; out.length < cfg.bots; i++) out.push(BOTS[(s + i * 5) % BOTS.length]);
   return out;
 }
@@ -307,6 +318,8 @@ const live = (s: State) => s.players.map((p, i) => ({ p, i })).filter((x) => !x.
 /** Which prompts a solo game uses for truths: "mixed" = Fun + Family (the default), or one pack. Couples is only offered to 18+ accounts (the screen asks the server). */
 export type SoloPack = 'mixed' | Mode;
 export const SOLO_PACKS: SoloPack[] = ['mixed', 'fun', 'friends', 'family', 'couples'];
+/** Mixed into a level's seeds so each pack gets its own goals, bots and spins (0 = the original levels). */
+export const PACK_SALT: Record<SoloPack, number> = { mixed: 0, fun: 1117, friends: 2237, family: 3347, couples: 4457 };
 /** Truths for solo play (the default mix: Fun + Family). */
 export function soloTruths(bank: P[]) { return bank.filter((p) => p.kind === 'T' && (p.mode === 'fun' || p.mode === 'family')); }
 
@@ -317,8 +330,8 @@ function blank(level: number, cfg: LevelConfig, seed: number, players: Player[])
 
 /** A fresh solo level. */
 export function newGame(level: number, attempt: number, you = 'You', pack: SoloPack = 'mixed'): State {
-  const cfg = levelConfig(level);
-  const seed = hash(level, attempt, 4049);
+  const cfg = levelConfig(level, pack);
+  const seed = hash(level, attempt, 4049 + (PACK_SALT[pack] ?? 0));
   const names = botNames(cfg);
   const players = [newPlayer(you, false), ...names.map((n, i) => newPlayer(n, true, Math.min(0.95, cfg.botSkill + (cfg.goal === 'boss' && i === 0 ? (cfg.eased ? 0.05 : 0.1) : 0) - i * 0.03)))];
   const s = blank(cfg.level, cfg, hash(seed, 3), players);
