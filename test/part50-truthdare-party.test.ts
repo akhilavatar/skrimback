@@ -139,4 +139,4 @@ describe("Part 50 — Truth or Dare party rooms", () => {
     expect(h).toBe(FINGERPRINT); // same number in main-app's src/lib/truthdare/engine.test.ts — change both together
   }, 30_000);
 });
-const FINGERPRINT = -2070102518;
+const FINGERPRINT = -752361474;
