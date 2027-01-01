@@ -17,7 +17,8 @@
 // diagnosis (see askSafety.ts for typed questions). The texts are built in
 // (starter/ask*.ts) and an editor can replace each one, like every reading.
 // -----------------------------------------------------------------------------
-import type { GrahaId } from "./astro.js";
+import type { GrahaId, NodeType } from "./astro.js";
+import { timeWindows, type AskWindow } from "./askWindows.js";
 import { analyseChart } from "./analysis.js";
 import type { BirthChart } from "./chartService.js";
 import { currentVimshottari } from "./dasha.js";
@@ -98,6 +99,8 @@ export interface AskQuestion {
   partner: boolean;
   /** Report section ids (lifeAreas REPORT_SECTIONS) to read more. */
   sections: string[];
+  /** Round 2, "when" questions: how far ahead to look and which windows to show. */
+  windows: { years: number; mode: "good" | "care"; minAge: number } | null;
 }
 
 type Row = [id: string, label: string, kind: AskKind, care: AskCare, recipe: keyof typeof RECIPES | null, extra?: { rule?: string; screen?: AskScreen; partner?: boolean; sections?: string[] }];
@@ -225,6 +228,15 @@ const ROWS: Record<AskAreaId, Row[]> = {
   ],
 };
 
+/** Round 2: questions about life events look ten years ahead, the rest five. */
+const LONG_VIEW = new Set(["love_when", "marry_when", "marry_age", "kids_when", "job_first", "money_house", "money_independent", "abroad_when", "study_complete"]);
+const CARE_VIEW = new Set(["money_hard_periods", "biz_hard_periods", "health_stress", "health_care_periods"]);
+const ADULT_ONLY = new Set(["love", "marriage", "spouse", "children"]);
+
+function windowPlan(id: string, recipe: keyof typeof RECIPES | null): AskQuestion["windows"] {
+  return { years: LONG_VIEW.has(id) ? 10 : 5, mode: CARE_VIEW.has(id) ? "care" : "good", minAge: recipe && ADULT_ONLY.has(recipe) ? 18 : 0 };
+}
+
 export const ASK_QUESTIONS: AskQuestion[] = ASK_AREAS.flatMap(({ id: area }) =>
   ROWS[area].map(([id, label, kind, care, recipe, extra]) => ({
     id,
@@ -237,6 +249,7 @@ export const ASK_QUESTIONS: AskQuestion[] = ASK_AREAS.flatMap(({ id: area }) =>
     screen: extra?.screen ?? null,
     partner: extra?.partner ?? false,
     sections: extra?.sections ?? [],
+    windows: kind === "when" ? windowPlan(id, recipe) : null,
   })),
 );
 
@@ -271,6 +284,13 @@ registerCatalogEntries({ id: "ask", label: "Ask Jyotish Mitra (questions)" }, [
   { key: "ask.partner", label: "Ask: this question needs a partner's details", hasTone: false },
   ...(["supportive", "mixed", "challenging"] as const).map((t) => ({ key: `ask.tone.${t}`, label: `Ask: the chart leans ${t}`, hasTone: false })),
   ...Object.entries(CARE_NOTE).map(([k, label]) => ({ key: `ask.care.${k}`, label: `Ask: careful note, ${label.toLowerCase()}`, hasTone: false })),
+  { key: "ask.window.how", label: "Ask: how time windows are found", hasTone: false },
+  { key: "ask.window.strong", label: "Ask: a strong window", hasTone: false },
+  { key: "ask.window.good", label: "Ask: a good window", hasTone: false },
+  { key: "ask.window.care", label: "Ask: a period to approach with care", hasTone: false },
+  { key: "ask.window.none", label: "Ask: no clear window in these years", hasTone: false },
+  { key: "ask.window.jupiter", label: "Ask: Jupiter supports this window", hasTone: false },
+  { key: "ask.window.saturn", label: "Ask: Saturn asks for patience in this window", hasTone: false },
   ...ASK_AREAS.map((a) => ({ key: `ask.area.${a.id}`, label: `Ask area: ${a.label}`, hasTone: false })),
   ...ASK_QUESTIONS.map((q) => ({ key: `ask.q.${q.id}`, label: `Question: ${q.label}`, hasTone: false })),
 ]);
@@ -279,8 +299,10 @@ export interface AskAnswer {
   question: Pick<AskQuestion, "id" | "area" | "kind" | "care" | "screen" | "partner" | "sections" | "rule">;
   /** null for questions another screen answers. */
   reading: Pick<AreaReport, "tone" | "points" | "reasons" | "karakas" | "yogas" | "activeNow"> & { houses: number[] } | null;
-  /** Round 2 fills these for "when" questions. */
-  windows: unknown[];
+  /** Round 2: for "when" questions, the windows ahead (empty when none stands out). */
+  windows: AskWindow[];
+  /** How far ahead the windows look (years), or null. */
+  windowYears: number | null;
   /** Round 3 fills this for questions with a rule. */
   rule: unknown | null;
   careNote: string | null;
@@ -289,7 +311,7 @@ export interface AskAnswer {
 }
 
 /** The answer to one catalogue question for this chart. */
-export function answerQuestion(chart: BirthChart, id: string, now = new Date()): AskAnswer | null {
+export function answerQuestion(chart: BirthChart, id: string, now = new Date(), nodeType: NodeType = "mean"): AskAnswer | null {
   const q = askQuestion(id);
   if (!q) return null;
   const note = careNote(q);
@@ -309,10 +331,20 @@ export function answerQuestion(chart: BirthChart, id: string, now = new Date()):
     for (const k of area.keys) keys.add(k);
     for (const x of area.reasons) keys.add(x.key);
   }
+  let windows: AskWindow[] = [];
+  if (q.windows && q.recipe) {
+    windows = timeWindows(chart, RECIPES[q.recipe], nodeType, { fromMs: now.getTime(), years: q.windows.years, mode: q.windows.mode, minAge: q.windows.minAge });
+    keys.add("ask.window.how");
+    keys.add(windows.length ? `ask.window.${windows[0].strength}` : "ask.window.none");
+    for (const w of windows) keys.add(`ask.window.${w.strength}`);
+    if (windows.some((w) => w.jupiter)) keys.add("ask.window.jupiter");
+    if (windows.some((w) => w.saturn)) keys.add("ask.window.saturn");
+  }
   return {
     question: { id: q.id, area: q.area, kind: q.kind, care: q.care, screen: q.screen, partner: q.partner, sections: q.sections, rule: q.rule },
     reading,
-    windows: [],
+    windows,
+    windowYears: q.windows?.years ?? null,
     rule: null,
     careNote: note,
     // Recipes that aren't report life areas (spouse, parents…) have no area.* texts.
