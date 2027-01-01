@@ -7,7 +7,7 @@
 //
 //   POST /couples-sessions                      {gameRef, conversationId} invite the other person in that chat
 //                                               (gameRef: a live Couples creator game with online play, or
-//                                               "skrim:knowme" / "skrim:drawguess"); pushes "couples-invite"
+//                                               "skrim:knowme" / "skrim:drawguess" / "skrim:truthdare" / "skrim:memory"); pushes "couples-invite"
 //   GET  /couples-sessions                      {invites, playing, sent}
 //   GET  /couples-sessions/:sessionId           the session (members only, else 404)
 //   POST /couples-sessions/:sessionId/accept    the invited person says yes; pushes "couples-session" accepted

@@ -29,6 +29,9 @@ import { COUPLES_CATEGORY, getGameRow } from "../creatorGames/creatorGamesServic
 export const SKRIM_COUPLES_GAMES: Record<string, string> = {
   knowme: "How Well Do You Know Me?",
   drawguess: "Draw and Guess",
+  // Couples round 4 (Jan 2027): Truth or Dare with your partner (Couples or Spicy), and Memory Match.
+  truthdare: "Truth or Dare: Couples",
+  memory: "Memory Match",
 };
 
 export type SessionStatus = "invited" | "playing" | "ended" | "declined";
