@@ -3,6 +3,9 @@
 //
 //   GET /jyotish/ask/questions                the 11 areas and 98 questions
 //   GET /jyotish/profiles/:id/ask/:qid        one question answered for a profile
+//   POST /jyotish/ask/match { text, lang }    round 5: the closest catalogue
+//        questions to a typed question, or a kind note for a question we never
+//        answer (death, self-harm, diagnosis, a baby's sex, betting)
 //
 // Answers are read from the stored profile's chart; nothing is stored and the
 // question is never logged.
@@ -13,7 +16,9 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { askParamSchema } from "./validators/jyotishSchemas.js";
+import { askMatchBodySchema, askParamSchema } from "./validators/jyotishSchemas.js";
+import { matchQuestion } from "./services/jyotish/askMatch.js";
+import { getPublishedTexts } from "./services/jyotish/textService.js";
 import { answerQuestion, ASK_AREAS, ASK_QUESTIONS, askQuestion } from "./services/jyotish/ask.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
 
@@ -53,5 +58,22 @@ jyotishAskRouter.get("/jyotish/profiles/:id/ask/:qid", requireJwtAuth, (req: Req
       return;
     }
     res.json({ success: true, answer: answerQuestion(chart, p.data.qid, new Date(), config.jyotish.defaultNodeType), timeAccuracy: chart.birth.timeAccuracy });
+  })().catch(next);
+});
+
+const TITLE_KEYS = ASK_QUESTIONS.map((q) => `ask.q.${q.id}`);
+
+jyotishAskRouter.post("/jyotish/ask/match", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const b = askMatchBodySchema.safeParse(req.body ?? {});
+  if (!b.success) {
+    sendValidationError(res, b.error.issues[0]?.message ?? "Invalid request");
+    return;
+  }
+  (async () => {
+    if (!(await limiter.consume(req.authUser!.userId, config.jyotish.askRateLimit))) return tooMany(res);
+    // The reader's own-language titles (approved or built in) help break ties; the text itself is never stored or logged.
+    const texts = await getPublishedTexts(TITLE_KEYS, b.data.lang);
+    const titles = new Map(ASK_QUESTIONS.map((q) => [q.id, [q.label, texts[`ask.q.${q.id}`]?.title].filter((x): x is string => !!x)]));
+    res.json({ success: true, match: matchQuestion(b.data.text, titles) });
   })().catch(next);
 });
