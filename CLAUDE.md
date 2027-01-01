@@ -175,3 +175,8 @@ against one shared server (`vitest.config.ts`).
   `creator_games.two_player` (none · same_phone · online · both). Couples games are 18+ only (date of birth, same
   `isAdult` as Truth or Dare's Couples pack) and every version waits for a reviewer
   (`CREATOR_GAMES_COUPLES_ALWAYS_REVIEW`, default true). A live game can't move into Couples.
+- Round 2: online play, `src/couplesGamesRegistry.ts` + `services/couplesGames/couplesSessionsService.ts`. Invite the
+  other person in a 1:1 chat (`couples_sessions`: invited → playing → ended/declined; host seat 0, guest seat 1), then
+  each phone's moves (any JSON ≤ `COUPLES_GAMES_MAX_MOVE_BYTES`) are passed on in order: push `couples-move`, and
+  `GET /couples-sessions/:id/moves?after=` to catch up. Moves are game data (not E2E) and are deleted on leave.
+  gameRef is a live Couples creator game with two_player online|both, or `skrim:knowme` / `skrim:drawguess`.

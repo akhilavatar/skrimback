@@ -738,6 +738,26 @@ export interface CreatorGamesConfig {
 }
 
 // -----------------------------------------------------------------------------
+// Couples games round 2 — play a Couples game with your partner online
+// (src/couplesGamesRegistry.ts). The server only passes moves between the two
+// phones; the game itself decides what a move means.
+export interface CouplesGamesConfig {
+  /** Minutes an invite waits for the partner. Env COUPLES_GAMES_INVITE_MINUTES, default 10. */
+  inviteMinutes: number;
+  /** Largest move, in bytes of JSON. Env COUPLES_GAMES_MAX_MOVE_BYTES, default 8192 (a drawing stroke fits). */
+  maxMoveBytes: number;
+  /** Most moves in one session. Env COUPLES_GAMES_MAX_MOVES, default 5000. */
+  maxMovesPerSession: number;
+  /** Most open (invited or playing) sessions one person can have. Env COUPLES_GAMES_MAX_OPEN, default 5. */
+  maxOpenSessions: number;
+  /** A playing session with no move for this many hours counts as ended. Env COUPLES_GAMES_IDLE_HOURS, default 6. */
+  idleHours: number;
+  readRateLimit: RateLimitRule;
+  writeRateLimit: RateLimitRule;
+  moveRateLimit: RateLimitRule;
+}
+
+// -----------------------------------------------------------------------------
 // 3D round V1 — Vyapora 360° spin: a seller adds 12 to 24 frames of the item
 // turning; each frame goes through the same photo check as listing photos.
 // Off by default (no photo-check cost and no spins) until VYAPORA_SPIN_ENABLED=true.
@@ -2709,6 +2729,7 @@ export interface AppConfig {
   calendarRateLimits: CalendarRateLimitConfig;
   jyotish: JyotishConfig;
   creatorGames: CreatorGamesConfig;
+  couplesGames: CouplesGamesConfig;
   rail: RailConfig;
   vyaporaSpin: VyaporaSpinConfig;
 
@@ -3204,6 +3225,18 @@ export const config: AppConfig = {
     uploadRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_UPLOAD", 10, 60 * 60 * 1000),
     playRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_CREATOR_GAMES_PLAY", 120, 60 * 1000),
     couplesAlwaysReview: boolFromEnv(process.env.CREATOR_GAMES_COUPLES_ALWAYS_REVIEW, true),
+  },
+
+  // Couples games round 2 (see CouplesGamesConfig).
+  couplesGames: {
+    inviteMinutes: parsePositiveInt(process.env.COUPLES_GAMES_INVITE_MINUTES, 10),
+    maxMoveBytes: parsePositiveInt(process.env.COUPLES_GAMES_MAX_MOVE_BYTES, 8192),
+    maxMovesPerSession: parsePositiveInt(process.env.COUPLES_GAMES_MAX_MOVES, 5000),
+    maxOpenSessions: parsePositiveInt(process.env.COUPLES_GAMES_MAX_OPEN, 5),
+    idleHours: parsePositiveInt(process.env.COUPLES_GAMES_IDLE_HOURS, 6),
+    readRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_COUPLES_GAMES_READ", 240, 60 * 1000),
+    writeRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_COUPLES_GAMES_WRITE", 30, 60 * 1000),
+    moveRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_COUPLES_GAMES_MOVE", 600, 60 * 1000),
   },
 
   // 3D round V1: Vyapora 360° spin (see VyaporaSpinConfig).
