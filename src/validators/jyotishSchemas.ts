@@ -74,6 +74,12 @@ export const langBodySchema = z.object({ lang: langSchema });
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const profileIdParamSchema = z.object({ id: z.string().regex(UUID_RE, "Invalid profile") });
 
+/** Ask Jyotish Mitra round 5: a typed question to match to the catalogue (never stored). */
+export const askMatchBodySchema = z.object({
+  text: z.string().trim().min(2, "Type a question").max(300, "That's a bit long. Try a shorter question."),
+  lang: z.string().regex(/^[a-z]{2,3}$/).default("en"),
+});
+
 /** Ask Jyotish Mitra: a profile and a catalogue question id. */
 export const askParamSchema = z.object({ id: z.string().regex(UUID_RE, "Invalid profile"), qid: z.string().regex(/^[a-z][a-z0-9_]{1,40}$/, "Unknown question") });
 
