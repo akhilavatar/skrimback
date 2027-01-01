@@ -52,6 +52,7 @@ import { seedRailDemo } from "./services/rail/demoData.js";
 import { seedRailDemoNetwork } from "./services/rail/demoNetwork.js";
 import { startBlazeReminderScheduler } from "./jobs/blazeReminderJob.js";
 import { startStaleDevicesScheduler, touchDevice } from "./jobs/staleDevicesJob.js";
+import { startVeilSafetyWipeScheduler } from "./jobs/veilSafetyWipeJob.js";
 import { coinsRouter } from "./coinsRegistry.js";
 import { userStatsRouter } from "./userStatsRegistry.js";
 import { creatorAnalyticsRouter } from "./creatorAnalyticsRegistry.js";
@@ -4614,6 +4615,8 @@ if (config.rail.demoData) {
 }
 const blazeReminderScheduler = startBlazeReminderScheduler();
 const staleDevicesScheduler = startStaleDevicesScheduler();
+// Connect & Veil round 5: Veil safety wipe.
+const veilSafetyWipeScheduler = startVeilSafetyWipeScheduler();
 
 // -----------------------------------------------------------------------------
 // Data Retention deletion job — see src/jobs/dataRetentionJob.ts's module
@@ -4660,6 +4663,7 @@ function shutdown(signal: string): void {
   railAlertScheduler.stop();
   blazeReminderScheduler.stop();
   staleDevicesScheduler.stop();
+  veilSafetyWipeScheduler.stop();
   dataRetentionScheduler.stop();
   adCampaignExpiryScheduler.stop();
 

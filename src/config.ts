@@ -1979,6 +1979,11 @@ const envSchema = z
     // this many seconds for Veil messages/invites while their app is closed
     // (only for people who turned the setting on). Default 300.
     VEIL_QUIET_PUSH_COOLDOWN_SECONDS: z.string().optional(),
+    // Connect & Veil round 5: how often the Veil safety-wipe job looks for
+    // Veils that weren't opened in time (minutes, default 60), and how many
+    // it clears per run (default 50).
+    VEIL_SAFETY_WIPE_INTERVAL_MINUTES: z.string().optional(),
+    VEIL_SAFETY_WIPE_BATCH: z.string().optional(),
 
     // See VeilWebauthnRateLimitConfig doc comment above.
     RATE_LIMIT_VEIL_WEBAUTHN_REGISTER_OPTIONS_MAX: z.string().optional(),
@@ -2795,6 +2800,8 @@ export interface AppConfig {
   veilUnlockTokenTtlSeconds: number;
   /** Connect & Veil round 3: cooldown for the quiet "Skrim" push (VEIL_QUIET_PUSH_COOLDOWN_SECONDS). */
   veilQuietPushCooldownSeconds: number;
+  /** Connect & Veil round 5: safety-wipe job interval (minutes) and batch size. */
+  veilSafetyWipe: { intervalMinutes: number; batch: number };
   /** POST /veil/webauthn/register/{options,verify}, POST /veil/webauthn/authenticate/{options,verify}, GET /veil/webauthn/{credentials,unlock-status}, DELETE /veil/webauthn/credentials/:id route rate limits (see VeilWebauthnRateLimitConfig doc comment). */
   veilWebauthnRateLimits: VeilWebauthnRateLimitConfig;
   /** PATCH /veil/panic-lock-settings, POST /veil/panic-lock/trigger route rate limits (see VeilPanicLockRateLimitConfig doc comment). */
@@ -3394,6 +3401,10 @@ export const config: AppConfig = {
   veilWebauthnChallengeTtlSeconds: parsePositiveInt(env.VEIL_WEBAUTHN_CHALLENGE_TTL_SECONDS, 300),
   veilUnlockTokenTtlSeconds: parsePositiveInt(env.VEIL_UNLOCK_TOKEN_TTL_SECONDS, 60),
   veilQuietPushCooldownSeconds: parsePositiveInt(env.VEIL_QUIET_PUSH_COOLDOWN_SECONDS, 300),
+  veilSafetyWipe: {
+    intervalMinutes: parsePositiveInt(env.VEIL_SAFETY_WIPE_INTERVAL_MINUTES, 60),
+    batch: parsePositiveInt(env.VEIL_SAFETY_WIPE_BATCH, 50),
+  },
 
   // Feature: real WebAuthn biometric unlock for Veil — see
   // VeilWebauthnRateLimitConfig's doc comment for the full magnitude
