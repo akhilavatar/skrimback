@@ -888,6 +888,8 @@ export interface JyotishConfig {
   /** Round 16: languages always offered to users, and the approved-text share (percent) that makes any other language live. */
   liveLanguages: string[];
   languageMinCoverage: number;
+  /** Ask Jyotish Mitra (Jan 2027): answers to catalogue questions, per user. */
+  askRateLimit: RateLimitRule;
 }
 
 // -----------------------------------------------------------------------------
@@ -3325,6 +3327,7 @@ export const config: AppConfig = {
     muhuratRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_MUHURAT", 6, 60 * 1000),
     liveLanguages: csv(env.JYOTISH_LIVE_LANGUAGES),
     languageMinCoverage: Math.min(100, parsePositiveInt(process.env.JYOTISH_LANGUAGE_MIN_COVERAGE, 90)),
+    askRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_ASK", 60, 60 * 1000),
   },
 
   // Not read via the zod-validated `env` object, same as every RATE_LIMIT_*

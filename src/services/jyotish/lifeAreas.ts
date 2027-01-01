@@ -94,8 +94,17 @@ export interface AreaReport {
 const ord = (n: number) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
 
 export function lifeAreas(chart: BirthChart, analysis: ChartAnalysis, current: CurrentDasha | null): AreaReport[] {
+  return LIFE_AREAS.map((a) => scoreArea(a, chart, analysis, current));
+}
+
+/**
+ * One life area's reading: the same points and reasons the report uses, for
+ * any set of houses and significators. Ask Jyotish Mitra (Jan 2027) reads each
+ * catalogue question through this with the question's own houses.
+ */
+export function scoreArea(a: AreaDef, chart: BirthChart, analysis: ChartAnalysis, current: CurrentDasha | null): AreaReport {
   const houseOf = Object.fromEntries(chart.grahas.map((g) => [g.id, g.house])) as Record<GrahaId, number>;
-  return LIFE_AREAS.map((a) => {
+  {
     const reasons: AreaReport["reasons"] = [];
     let points = 0;
     const rows = a.houses.map((h) => analysis.bhavas.find((b) => b.house === h)!);
@@ -153,7 +162,7 @@ export function lifeAreas(chart: BirthChart, analysis: ChartAnalysis, current: C
       ...yogas.map((y) => `yoga.${y}`),
     ];
     return { id: a.id, label: a.label, tone, points, reasons, houses: rows, karakas, yogas, activeNow, keys: [...new Set(keys)] };
-  });
+  }
 }
 
 /** Tithi, Nakshatra, Yoga, Karana and weekday at a moment (the birth Panchang). */

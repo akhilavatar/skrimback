@@ -16,6 +16,7 @@
 import { pool } from "../../db/pool.js";
 import { catalogEntry } from "./textCatalog.js";
 import type { StarterText } from "./starter/types.js";
+import { extraTexts } from "./starter/extra.js";
 
 /** Who the drafts are marked as written by, in the editor and the history. */
 export const STARTER_AUTHOR = "starter-draft";
@@ -36,7 +37,8 @@ export const STARTER_LANGS = Object.keys(PACKS);
 export async function starterPack(lang: string): Promise<StarterText[] | null> {
   const load = PACKS[lang];
   if (!load) return null;
-  return (await load()).STARTER;
+  // Jan 2027: hand-written modules (Ask Jyotish Mitra and later) join the generated pack.
+  return [...(await load()).STARTER, ...extraTexts(lang)];
 }
 
 export interface StarterLoadResult {
