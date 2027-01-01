@@ -226,6 +226,15 @@ export const matchBodySchema = z
   })
   .refine((b) => b.groomProfileId !== b.brideProfileId, { message: "Pick two different people", path: ["brideProfileId"] });
 
+/** Round 6b (Jan 2027): friendship, business or emotional match between two saved profiles. */
+export const pairMatchBodySchema = z
+  .object({
+    aProfileId: z.string().regex(UUID_RE, "Invalid profile"),
+    bProfileId: z.string().regex(UUID_RE, "Invalid profile"),
+    kind: z.enum(["friendship", "business", "emotional"]),
+  })
+  .refine((b) => b.aProfileId !== b.bProfileId, { message: "Pick two different people", path: ["bProfileId"] });
+
 // ---- Round 13: Muhurat and Prashna ----
 
 const bodyPlace = {
@@ -263,6 +272,18 @@ export const numerologyBodySchema = z
     system: z.enum(["chaldean", "pythagorean"]).default("chaldean"),
   })
   .refine((b) => wallClockMs(b.date, "12:00") !== null, { message: "That date doesn't exist", path: ["date"] });
+
+/** Round 6b (Jan 2027): name match; dates are optional and add the destiny numbers. */
+export const nameMatchBodySchema = z
+  .object({
+    nameA: z.string().trim().min(1).max(80),
+    nameB: z.string().trim().min(1).max(80),
+    dateA: dateSchema.optional(),
+    dateB: dateSchema.optional(),
+    system: z.enum(["chaldean", "pythagorean"]).default("chaldean"),
+  })
+  .refine((b) => !b.dateA || wallClockMs(b.dateA, "12:00") !== null, { message: "That date doesn't exist", path: ["dateA"] })
+  .refine((b) => !b.dateB || wallClockMs(b.dateB, "12:00") !== null, { message: "That date doesn't exist", path: ["dateB"] });
 
 export const tarotBodySchema = z.object({ spread: z.enum(["one", "three", "choice", "five"]).default("three") });
 
