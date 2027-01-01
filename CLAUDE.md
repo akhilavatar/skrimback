@@ -169,3 +169,9 @@ against one shared server (`vitest.config.ts`).
 - Rounds 9-10: `betweenService` (trains between stations), `timeIssueService` ("This time is wrong"), `oldSince` on trains
   (source version older than `RAIL_OLD_DATA_MONTHS`). The data.gov.in CSV (2017) imports with `--places` and `--types`;
   real trains have no route lines until `tools/rail-import/routes.ts` is run, so map features may miss them.
+
+## Couples games (rounds 1-2)
+- Round 1: creator games category `couples` (Couples tab under Games, never in the general Discover list) and
+  `creator_games.two_player` (none · same_phone · online · both). Couples games are 18+ only (date of birth, same
+  `isAdult` as Truth or Dare's Couples pack) and every version waits for a reviewer
+  (`CREATOR_GAMES_COUPLES_ALWAYS_REVIEW`, default true). A live game can't move into Couples.

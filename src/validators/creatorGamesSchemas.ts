@@ -1,6 +1,6 @@
 // Creator round 4: creator-made games — request shapes.
 import { z } from "zod";
-import { GAME_CATEGORIES, REPORT_REASONS } from "../services/creatorGames/creatorGamesService.js";
+import { GAME_CATEGORIES, REPORT_REASONS, TWO_PLAYER_MODES } from "../services/creatorGames/creatorGamesService.js";
 
 const httpsUrl = z.string().trim().max(2048).url().refine((u) => u.startsWith("https://"), { message: "Use an https:// link" });
 
@@ -10,6 +10,8 @@ export const createGameSchema = z.object({
   category: z.enum(GAME_CATEGORIES).optional(),
   orientation: z.enum(["any", "portrait", "landscape"]).optional(),
   coverUrl: httpsUrl.nullable().optional(),
+  // Couples round 1: none · same_phone · online · both.
+  twoPlayer: z.enum(TWO_PLAYER_MODES).optional(),
 });
 
 export const updateGameSchema = createGameSchema.partial().refine((v) => Object.keys(v).length > 0, { message: "Nothing to update" });
