@@ -19,6 +19,7 @@
 // -----------------------------------------------------------------------------
 import type { GrahaId, NodeType } from "./astro.js";
 import { timeWindows, type AskWindow } from "./askWindows.js";
+import { runRule, type RuleResult } from "./askRules.js";
 import { analyseChart } from "./analysis.js";
 import type { BirthChart } from "./chartService.js";
 import { currentVimshottari } from "./dasha.js";
@@ -303,8 +304,8 @@ export interface AskAnswer {
   windows: AskWindow[];
   /** How far ahead the windows look (years), or null. */
   windowYears: number | null;
-  /** Round 3 fills this for questions with a rule. */
-  rule: unknown | null;
+  /** Round 3: the specific part of the question (love or arranged, which field…). */
+  rule: RuleResult | null;
   careNote: string | null;
   /** Texts to fetch in the reader's language. */
   keys: string[];
@@ -320,9 +321,11 @@ export function answerQuestion(chart: BirthChart, id: string, now = new Date(), 
   if (q.partner) keys.add("ask.partner");
   if (chart.birth.timeAccuracy !== "exact") keys.add("ask.no_time");
   let reading: AskAnswer["reading"] = null;
-  if (q.recipe) {
+  const analysis = q.recipe || q.rule ? analyseChart(chart) : null;
+  const rule = q.rule && analysis ? runRule(q.rule, chart, analysis) : null;
+  if (rule) for (const k of rule.keys) keys.add(k);
+  if (q.recipe && analysis) {
     const r = RECIPES[q.recipe];
-    const analysis = analyseChart(chart);
     const moon = chart.grahas.find((g) => g.id === "moon")!.longitude;
     const current = currentVimshottari(moon, new Date(chart.birth.utc), now.getTime());
     const area = scoreArea({ id: r.id, label: q.label, houses: r.houses, karakas: r.karakas }, chart, analysis, current);
@@ -345,7 +348,7 @@ export function answerQuestion(chart: BirthChart, id: string, now = new Date(), 
     reading,
     windows,
     windowYears: q.windows?.years ?? null,
-    rule: null,
+    rule,
     careNote: note,
     // Recipes that aren't report life areas (spouse, parents…) have no area.* texts.
     keys: [...keys].filter((k) => catalogEntry(k)),
