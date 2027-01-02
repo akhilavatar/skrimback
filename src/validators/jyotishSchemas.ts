@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { isValidTimeZone, wallClockMs } from "../services/jyotish/birthTime.js";
 import { JYOTISH_LANGUAGE_CODES } from "../services/jyotish/languages.js";
+import { VASTU } from "../services/jyotish/vastu.js";
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD");
 const timeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, "time must be HH:MM (24-hour)");
@@ -349,6 +350,27 @@ export const facingQuerySchema = z.object({
   dir: z.enum(["N", "NE", "E", "SE", "S", "SW", "W", "NW"]),
   profileId: z.string().regex(UUID_RE, "Invalid profile").optional(),
 });
+
+/** Home Vastu check (Jan 2027): a home laid out on the compass grid. Nothing is stored. */
+const vastuDir = z.enum(["N", "NE", "E", "SE", "S", "SW", "W", "NW"]);
+const vastuRoom = z.string().refine((r) => Object.prototype.hasOwnProperty.call(VASTU, r), "Unknown part of the home");
+const vastuCell = z.array(vastuRoom).max(8, "Too many rooms in one box");
+export const vastuHomeBodySchema = z.object({
+  kind: z.enum(["flat", "house", "plot"]),
+  cells: z
+    .object({ N: vastuCell, NE: vastuCell, E: vastuCell, SE: vastuCell, S: vastuCell, SW: vastuCell, W: vastuCell, NW: vastuCell, C: vastuCell })
+    .partial()
+    .strict(),
+  missing: z.array(vastuDir).max(5, "At least four outer boxes must be part of the home").optional(),
+  doorFacing: vastuDir.optional(),
+  habits: z.object({ sleepHead: vastuDir.optional(), cookFacing: vastuDir.optional(), workFacing: vastuDir.optional() }).strict().optional(),
+  plot: z
+    .object({ higherSide: z.union([vastuDir, z.literal("flat")]).optional(), roads: z.array(z.enum(["N", "E", "S", "W"])).max(4).optional() })
+    .strict()
+    .optional(),
+  lengthFt: z.number().positive().max(2000).optional(),
+  widthFt: z.number().positive().max(2000).optional(),
+}).strict();
 
 /** The device's position, rounded to about a kilometre before use. */
 export const nearPlaceQuerySchema = z.object({

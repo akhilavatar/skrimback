@@ -26,6 +26,12 @@ export const VASTU: Record<string, { label: string; best: Direction[]; fine: Dir
   water_underground: { label: "Underground water tank or borewell", best: ["NE", "N"], fine: ["E"], avoid: ["SW", "SE", "S"] },
   water_overhead: { label: "Overhead water tank", best: ["SW", "W"], fine: ["S"], avoid: ["NE", "SE"] },
   locker: { label: "Locker or safe (opening to the north)", best: ["SW", "S"], fine: ["W"], avoid: ["NE", "SE"] },
+  // Home Vastu check (Jan 2027): more parts of a home for the room grid.
+  dining: { label: "Dining area", best: ["W"], fine: ["E", "S", "N", "NW"], avoid: ["SW"] },
+  store: { label: "Store room", best: ["SW"], fine: ["S", "W", "NW"], avoid: ["NE"] },
+  open_space: { label: "Open space or courtyard", best: ["NE", "N", "E"], fine: ["NW", "SE", "W"], avoid: ["SW"] },
+  balcony: { label: "Balcony or verandah", best: ["N", "E", "NE"], fine: ["NW", "W"], avoid: ["SW", "S"] },
+  utility: { label: "Utility or washing area", best: ["NW"], fine: ["SE", "W"], avoid: ["NE"] },
 };
 
 registerCatalogEntries({ id: "vastu", label: "Vastu" }, [

@@ -5,6 +5,8 @@
 //        numbers, harmony, lucky numbers, gentle spelling suggestions
 //   POST /jyotish/tarot { spread }                    a fresh draw
 //   GET  /jyotish/vastu                               the Vastu direction guide
+//   POST /jyotish/vastu/home { kind, cells, … }       (Jan 2027) a whole home on
+//        the compass grid: score, band, findings and remedies
 //   GET  /jyotish/profiles/:id/pancha-pakshi          the birth bird
 //
 // Nothing is stored; names and dates are never logged.
@@ -15,10 +17,11 @@ import { config } from "./config.js";
 import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { sendValidationError } from "./utils/httpResponse.js";
-import { numerologyBodySchema, profileIdParamSchema, tarotBodySchema } from "./validators/jyotishSchemas.js";
+import { numerologyBodySchema, profileIdParamSchema, tarotBodySchema, vastuHomeBodySchema } from "./validators/jyotishSchemas.js";
 import { numerology } from "./services/jyotish/numerology.js";
 import { drawTarot } from "./services/jyotish/tarot.js";
 import { DIRECTIONS, VASTU } from "./services/jyotish/vastu.js";
+import { readHome } from "./services/jyotish/vastuHome.js";
 import { birthBird } from "./services/jyotish/panchaPakshi.js";
 import { chartForProfile, getProfile } from "./services/jyotish/profileService.js";
 
@@ -54,6 +57,19 @@ jyotishOtherRouter.post("/jyotish/tarot", requireJwtAuth, (req: Request, res: Re
 
 jyotishOtherRouter.get("/jyotish/vastu", requireJwtAuth, (_req: Request, res: Response) => {
   res.set("Cache-Control", "private, max-age=86400").json({ success: true, directions: DIRECTIONS, rooms: VASTU });
+});
+
+// Home Vastu check: the layout is read, scored and forgotten. Never logged.
+jyotishOtherRouter.post("/jyotish/vastu/home", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
+  const b = vastuHomeBodySchema.safeParse(req.body);
+  if (!b.success) {
+    sendValidationError(res, b.error.issues[0]?.message ?? "Invalid home layout");
+    return;
+  }
+  (async () => {
+    if (!(await limiter.consume(req.authUser!.userId, config.jyotish.horoscopeRateLimit))) return tooMany(res);
+    res.json({ success: true, home: readHome(b.data) });
+  })().catch(next);
 });
 
 jyotishOtherRouter.get("/jyotish/profiles/:id/pancha-pakshi", requireJwtAuth, (req: Request, res: Response, next: NextFunction) => {
