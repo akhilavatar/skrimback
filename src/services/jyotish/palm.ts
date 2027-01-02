@@ -27,6 +27,9 @@ export const PALM_OPTIONS = {
 } as const;
 type Opt = typeof PALM_OPTIONS;
 export type PalmLineField = "life" | "head" | "heart" | "fate" | "sun" | "marriage";
+const LINE_FIELDS: PalmLineField[] = ["life", "head", "heart", "fate", "sun", "marriage"];
+/** Lines the phone can find on the photo by itself (round P4). */
+export const PALM_AUTO_FIELDS = ["heart", "head", "life", "fate"] as const;
 
 export interface PalmMeasures {
   /** Palm length / palm width (wrist to middle-finger base, across the knuckles). */
@@ -51,6 +54,8 @@ export interface PalmAnswers {
   fingers: Opt["fingers"][number] | null;
   thumb: Opt["thumb"][number] | null;
   mounts: Array<Opt["mounts"][number]>;
+  /** Lines the phone found on the photo (round P4); the rest were picked by the user or left empty. */
+  auto?: Array<(typeof PALM_AUTO_FIELDS)[number]>;
 }
 
 export const PALM_SECTIONS = ["nature", "mind", "love", "work", "energy"] as const;
@@ -65,6 +70,7 @@ registerCatalogEntries({ id: "palmistry", label: "Palmistry" }, [
   ...(Object.entries(PALM_OPTIONS) as Array<[keyof Opt, readonly string[]]>).flatMap(([field, values]) =>
     values.map((v) => ({ key: `palm.${field}.${v}`, label: `Palmistry: ${field} ${v.replace(/_/g, " ")}`, hasTone: false })),
   ),
+  ...LINE_FIELDS.map((f) => ({ key: `palm.general.${f}`, label: `Palmistry: ${f} line in general (not picked)`, hasTone: false })),
 ]);
 
 /** The traditional hand type from measurements: square or long palm, short or long fingers. */
@@ -89,23 +95,28 @@ export interface PalmReading {
   keys: string[];
   /** Quiz answers still empty (the app nudges to finish). */
   missing: string[];
+  /** Lines not picked, shown with their general meaning so no part is empty (round P4). */
+  general: PalmLineField[];
 }
 
 export function palmReading(a: PalmAnswers): PalmReading {
   const shape = a.shape ?? (a.measures ? shapeFromMeasures(a.measures) : null);
   const fingers = a.fingers ?? (a.measures ? fingersFromMeasures(a.measures) : null);
   const k = (field: string, v: string | null) => (v ? [`palm.${field}.${v}`] : []);
+  // A line the user was not sure about shows its general meaning, marked as general.
+  const general = LINE_FIELDS.filter((f) => !a[f]);
+  const line = (f: PalmLineField) => (a[f] ? [`palm.${f}.${a[f]}`] : [`palm.general.${f}`]);
   const sections: PalmReading["sections"] = [
     { id: "nature", keys: [...k("shape", shape), ...k("thumb", a.thumb), ...k("fingers", fingers)] },
-    { id: "mind", keys: [...k("head", a.head), ...a.mounts.filter((m) => m === "mercury" || m === "moon").map((m) => `palm.mounts.${m}`)] },
-    { id: "love", keys: [...k("heart", a.heart), ...k("marriage", a.marriage), ...a.mounts.filter((m) => m === "venus").map((m) => `palm.mounts.${m}`)] },
-    { id: "work", keys: [...k("fate", a.fate), ...k("sun", a.sun), ...a.mounts.filter((m) => m === "jupiter" || m === "saturn" || m === "apollo" || m === "mars").map((m) => `palm.mounts.${m}`)] },
-    { id: "energy", keys: [...k("life", a.life), ...(a.life ? ["palm.life_note"] : [])] },
+    { id: "mind", keys: [...line("head"), ...a.mounts.filter((m) => m === "mercury" || m === "moon").map((m) => `palm.mounts.${m}`)] },
+    { id: "love", keys: [...line("heart"), ...line("marriage"), ...a.mounts.filter((m) => m === "venus").map((m) => `palm.mounts.${m}`)] },
+    { id: "work", keys: [...line("fate"), ...line("sun"), ...a.mounts.filter((m) => m === "jupiter" || m === "saturn" || m === "apollo" || m === "mars").map((m) => `palm.mounts.${m}`)] },
+    { id: "energy", keys: [...line("life"), "palm.life_note"] },
   ];
   const missing: string[] = (["shape", "life", "head", "heart", "fate", "sun", "marriage", "thumb"] as const).filter((f) => (f === "shape" ? !shape : !a[f]));
   if (!fingers) missing.push("fingers");
   const keys = ["palm.intro", ...PALM_SECTIONS.map((s) => `palm.section.${s}`), ...sections.flatMap((s) => s.keys), "palm.privacy", "palm.disclaimer"];
-  return { shape, fingers, sections, keys: [...new Set(keys)], missing };
+  return { shape, fingers, sections, keys: [...new Set(keys)], missing, general };
 }
 
 // ---- storage (answers only, never a photo) ----
