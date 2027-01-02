@@ -495,4 +495,6 @@ export const palmAnswersSchema = z.object({
   fingers: palmOpt(["index_long", "equal", "ring_long"] as const),
   thumb: palmOpt(["long", "medium", "short"] as const),
   mounts: z.array(z.enum(["jupiter", "saturn", "apollo", "mercury", "venus", "moon", "mars"])).max(3).default([]).transform((m) => [...new Set(m)]),
+  // Lines the phone found on the photo by itself (round P4): names only, never pixels.
+  auto: z.array(z.enum(["heart", "head", "life", "fate"])).max(4).default([]).transform((m) => [...new Set(m)]),
 }).strict();

@@ -5,7 +5,7 @@
 import type { StarterText } from "./types.js";
 
 type Row = [string, string];
-const KEYS = ["palm.intro", "palm.disclaimer", "palm.life_note", "palm.privacy", "palm.section.nature", "palm.section.mind", "palm.section.love", "palm.section.work", "palm.section.energy", "palm.shape.earth", "palm.shape.air", "palm.shape.fire", "palm.shape.water", "palm.life.long_deep", "palm.life.short", "palm.life.faint", "palm.life.broken", "palm.life.chained", "palm.life.double", "palm.head.straight", "palm.head.curved", "palm.head.sloping", "palm.head.short", "palm.head.forked", "palm.heart.curved_up", "palm.heart.straight", "palm.heart.short", "palm.heart.long_to_index", "palm.heart.broken", "palm.fate.none", "palm.fate.strong", "palm.fate.from_life", "palm.fate.from_moon", "palm.fate.broken", "palm.sun.none", "palm.sun.present", "palm.sun.strong", "palm.marriage.none", "palm.marriage.clear", "palm.marriage.several", "palm.fingers.index_long", "palm.fingers.equal", "palm.fingers.ring_long", "palm.thumb.long", "palm.thumb.medium", "palm.thumb.short", "palm.mounts.jupiter", "palm.mounts.saturn", "palm.mounts.apollo", "palm.mounts.mercury", "palm.mounts.venus", "palm.mounts.moon", "palm.mounts.mars"] as const;
+const KEYS = ["palm.intro", "palm.disclaimer", "palm.life_note", "palm.privacy", "palm.section.nature", "palm.section.mind", "palm.section.love", "palm.section.work", "palm.section.energy", "palm.shape.earth", "palm.shape.air", "palm.shape.fire", "palm.shape.water", "palm.life.long_deep", "palm.life.short", "palm.life.faint", "palm.life.broken", "palm.life.chained", "palm.life.double", "palm.head.straight", "palm.head.curved", "palm.head.sloping", "palm.head.short", "palm.head.forked", "palm.heart.curved_up", "palm.heart.straight", "palm.heart.short", "palm.heart.long_to_index", "palm.heart.broken", "palm.fate.none", "palm.fate.strong", "palm.fate.from_life", "palm.fate.from_moon", "palm.fate.broken", "palm.sun.none", "palm.sun.present", "palm.sun.strong", "palm.marriage.none", "palm.marriage.clear", "palm.marriage.several", "palm.fingers.index_long", "palm.fingers.equal", "palm.fingers.ring_long", "palm.thumb.long", "palm.thumb.medium", "palm.thumb.short", "palm.mounts.jupiter", "palm.mounts.saturn", "palm.mounts.apollo", "palm.mounts.mercury", "palm.mounts.venus", "palm.mounts.moon", "palm.mounts.mars", "palm.general.life", "palm.general.head", "palm.general.heart", "palm.general.fate", "palm.general.sun", "palm.general.marriage"] as const;
 const ROWS: Record<string, Row[]> = {
   en: [
     ["Your palm reading", "Palmistry (Hasta Samudrika) reads character and tendencies from the shape of the hand and its lines. Here it sits beside your birth chart as a second, lighter view."],
@@ -61,6 +61,12 @@ const ROWS: Record<string, Row[]> = {
     ["Full mount of Venus", "Warmth, affection and enjoyment of life and art."],
     ["Full mount of Moon", "Imagination, intuition and love of travel."],
     ["Full mount of Mars", "Courage and stamina; you stand firm under pressure."],
+    ["Life line, in general", "Tradition reads the life line as your energy, drive and how you bounce back from change. Pick your line for a reading of your own."],
+    ["Head line, in general", "The head line is read as how you think: logic, imagination and focus. Pick your line for a reading of your own."],
+    ["Heart line, in general", "The heart line is read as how you feel and show love and care. Pick your line for a reading of your own."],
+    ["Fate line, in general", "The fate line is read as your sense of direction in work and duty. Many hands have a faint one or none. Pick your line for a reading of your own."],
+    ["Sun line, in general", "The sun line is read as creativity and recognition for your work. It is often faint or missing. Pick your line for a reading of your own."],
+    ["Marriage lines, in general", "These short side lines are read as close bonds, a tendency only, never a count or a date. Pick them for a reading of your own."],
   ],
   hi: [
     ["आपकी हस्त रेखा", "हस्त सामुद्रिक हाथ के आकार और रेखाओं से स्वभाव और प्रवृत्तियाँ पढ़ता है। यहाँ यह आपकी कुंडली के साथ एक दूसरा, हल्का नज़रिया है।"],
@@ -116,6 +122,12 @@ const ROWS: Record<string, Row[]> = {
     ["उभरा शुक्र पर्वत", "गर्मजोशी, स्नेह और जीवन व कला का आनंद।"],
     ["उभरा चंद्र पर्वत", "कल्पना, अंतर्ज्ञान और यात्रा से प्रेम।"],
     ["उभरा मंगल पर्वत", "साहस और सहनशक्ति; आप दबाव में डटे रहते हैं।"],
+    ["जीवन रेखा, सामान्य अर्थ", "परंपरा जीवन रेखा को आपकी ऊर्जा, लगन और बदलाव के बाद फिर से सँभलने के ढंग के रूप में पढ़ती है। अपनी पढ़ाई के लिए अपनी रेखा चुनें।"],
+    ["मस्तिष्क रेखा, सामान्य अर्थ", "मस्तिष्क रेखा को आपके सोचने के ढंग के रूप में पढ़ा जाता है: तर्क, कल्पना और ध्यान। अपनी पढ़ाई के लिए अपनी रेखा चुनें।"],
+    ["हृदय रेखा, सामान्य अर्थ", "हृदय रेखा को आपके महसूस करने और प्यार व परवाह दिखाने के ढंग के रूप में पढ़ा जाता है। अपनी पढ़ाई के लिए अपनी रेखा चुनें।"],
+    ["भाग्य रेखा, सामान्य अर्थ", "भाग्य रेखा को काम और कर्तव्य में दिशा की समझ के रूप में पढ़ा जाता है। कई हाथों में यह हल्की होती है या होती ही नहीं। अपनी पढ़ाई के लिए अपनी रेखा चुनें।"],
+    ["सूर्य रेखा, सामान्य अर्थ", "सूर्य रेखा को रचनात्मकता और काम की पहचान के रूप में पढ़ा जाता है। यह अक्सर हल्की होती है या नहीं होती। अपनी पढ़ाई के लिए अपनी रेखा चुनें।"],
+    ["विवाह रेखाएँ, सामान्य अर्थ", "किनारे की ये छोटी रेखाएँ गहरे रिश्तों के रूप में पढ़ी जाती हैं, केवल झुकाव, कभी गिनती या तारीख़ नहीं। अपनी पढ़ाई के लिए इन्हें चुनें।"],
   ],
   te: [
     ["మీ హస్తరేఖ పఠనం", "హస్త సాముద్రికం చేతి ఆకారం, రేఖల నుండి స్వభావం, ధోరణులను చదువుతుంది. ఇక్కడ ఇది మీ జాతకం పక్కన రెండో, తేలికైన చూపు."],
@@ -171,6 +183,12 @@ const ROWS: Record<string, Row[]> = {
     ["ఉబ్బిన శుక్ర పర్వతం", "ఆత్మీయత, ప్రేమ, జీవితం, కళలను ఆస్వాదించడం."],
     ["ఉబ్బిన చంద్ర పర్వతం", "ఊహ, అంతర్ దృష్టి, ప్రయాణాలపై ప్రేమ."],
     ["ఉబ్బిన కుజ పర్వతం", "ధైర్యం, సహనశక్తి; ఒత్తిడిలో నిలబడతారు."],
+    ["ఆయుష్షు రేఖ, సాధారణ అర్థం", "సంప్రదాయం ఈ రేఖను మీ శక్తి, పట్టుదల, మార్పు తర్వాత తిరిగి నిలదొక్కుకునే తీరుగా చదువుతుంది. మీ సొంత ఫలితం కోసం మీ రేఖను ఎంచుకోండి."],
+    ["మస్తిష్క రేఖ, సాధారణ అర్థం", "మస్తిష్క రేఖను మీరు ఆలోచించే తీరుగా చదువుతారు: తర్కం, ఊహ, ఏకాగ్రత. మీ సొంత ఫలితం కోసం మీ రేఖను ఎంచుకోండి."],
+    ["హృదయ రేఖ, సాధారణ అర్థం", "హృదయ రేఖను మీరు భావించే, ప్రేమ మరియు శ్రద్ధ చూపే తీరుగా చదువుతారు. మీ సొంత ఫలితం కోసం మీ రేఖను ఎంచుకోండి."],
+    ["భాగ్య రేఖ, సాధారణ అర్థం", "భాగ్య రేఖను పని, బాధ్యతలో దిశపై మీ అవగాహనగా చదువుతారు. చాలా చేతుల్లో ఇది లేతగా ఉంటుంది లేదా ఉండదు. మీ సొంత ఫలితం కోసం మీ రేఖను ఎంచుకోండి."],
+    ["సూర్య రేఖ, సాధారణ అర్థం", "సూర్య రేఖను సృజనాత్మకత, మీ పనికి గుర్తింపుగా చదువుతారు. ఇది తరచూ లేతగా ఉంటుంది లేదా ఉండదు. మీ సొంత ఫలితం కోసం మీ రేఖను ఎంచుకోండి."],
+    ["వివాహ రేఖలు, సాధారణ అర్థం", "పక్కన ఉండే ఈ చిన్న రేఖలను దగ్గరి బంధాలుగా చదువుతారు, ధోరణి మాత్రమే, ఎప్పుడూ లెక్క లేదా తేదీ కాదు. మీ సొంత ఫలితం కోసం వీటిని ఎంచుకోండి."],
   ],
   ta: [
     ["உங்கள் கைரேகை வாசிப்பு", "ஹஸ்த சாமுத்திரிகம் கையின் வடிவம், ரேகைகளிலிருந்து இயல்பையும் போக்குகளையும் படிக்கிறது. இங்கே இது உங்கள் ஜாதகத்தின் அருகே இரண்டாவது, இலகுவான பார்வை."],
@@ -226,6 +244,12 @@ const ROWS: Record<string, Row[]> = {
     ["உயர்ந்த சுக்கிர மேடு", "அன்பு, பாசம், வாழ்வையும் கலையையும் ரசித்தல்."],
     ["உயர்ந்த சந்திர மேடு", "கற்பனை, உள்ளுணர்வு, பயணத்தின் மீது காதல்."],
     ["உயர்ந்த செவ்வாய் மேடு", "துணிவும் தாங்குதிறனும்; அழுத்தத்தில் உறுதியாக நிற்பீர்கள்."],
+    ["ஆயுள் ரேகை, பொதுவான பொருள்", "மரபு இந்த ரேகையை உங்கள் ஆற்றல், முனைப்பு, மாற்றத்துக்குப் பின் மீண்டு வரும் விதமாகப் படிக்கிறது. உங்களுக்கான பலனுக்கு உங்கள் ரேகையைத் தேர்ந்தெடுங்கள்."],
+    ["புத்தி ரேகை, பொதுவான பொருள்", "புத்தி ரேகை நீங்கள் சிந்திக்கும் விதமாகப் படிக்கப்படுகிறது: தர்க்கம், கற்பனை, கவனம். உங்களுக்கான பலனுக்கு உங்கள் ரேகையைத் தேர்ந்தெடுங்கள்."],
+    ["இதய ரேகை, பொதுவான பொருள்", "இதய ரேகை நீங்கள் உணரும், அன்பையும் அக்கறையையும் காட்டும் விதமாகப் படிக்கப்படுகிறது. உங்களுக்கான பலனுக்கு உங்கள் ரேகையைத் தேர்ந்தெடுங்கள்."],
+    ["விதி ரேகை, பொதுவான பொருள்", "விதி ரேகை வேலையிலும் கடமையிலும் உங்கள் திசை உணர்வாகப் படிக்கப்படுகிறது. பல கைகளில் இது மங்கலாக இருக்கும் அல்லது இருக்காது. உங்களுக்கான பலனுக்கு உங்கள் ரேகையைத் தேர்ந்தெடுங்கள்."],
+    ["சூரிய ரேகை, பொதுவான பொருள்", "சூரிய ரேகை படைப்பாற்றலும் உங்கள் வேலைக்கான அங்கீகாரமும் எனப் படிக்கப்படுகிறது. இது பெரும்பாலும் மங்கலாக இருக்கும் அல்லது இருக்காது. உங்களுக்கான பலனுக்கு உங்கள் ரேகையைத் தேர்ந்தெடுங்கள்."],
+    ["திருமண ரேகைகள், பொதுவான பொருள்", "ஓரத்தில் உள்ள இந்தச் சிறிய ரேகைகள் நெருங்கிய உறவுகளாகப் படிக்கப்படுகின்றன, போக்கு மட்டுமே, எண்ணிக்கையோ தேதியோ அல்ல. உங்களுக்கான பலனுக்கு இவற்றைத் தேர்ந்தெடுங்கள்."],
   ],
   kn: [
     ["ನಿಮ್ಮ ಹಸ್ತರೇಖೆ ಓದು", "ಹಸ್ತ ಸಾಮುದ್ರಿಕ ಕೈಯ ಆಕಾರ ಮತ್ತು ರೇಖೆಗಳಿಂದ ಸ್ವಭಾವ ಮತ್ತು ಒಲವುಗಳನ್ನು ಓದುತ್ತದೆ. ಇಲ್ಲಿ ಇದು ನಿಮ್ಮ ಜಾತಕದ ಪಕ್ಕ ಎರಡನೇ, ಹಗುರ ನೋಟ."],
@@ -281,6 +305,12 @@ const ROWS: Record<string, Row[]> = {
     ["ಉಬ್ಬಿದ ಶುಕ್ರ ಪರ್ವತ", "ಆತ್ಮೀಯತೆ, ಪ್ರೀತಿ ಮತ್ತು ಜೀವನ ಹಾಗೂ ಕಲೆಯ ಆನಂದ."],
     ["ಉಬ್ಬಿದ ಚಂದ್ರ ಪರ್ವತ", "ಕಲ್ಪನೆ, ಅಂತಃಪ್ರಜ್ಞೆ ಮತ್ತು ಪ್ರಯಾಣದ ಪ್ರೀತಿ."],
     ["ಉಬ್ಬಿದ ಮಂಗಳ ಪರ್ವತ", "ಧೈರ್ಯ ಮತ್ತು ಸಹನಶಕ್ತಿ; ಒತ್ತಡದಲ್ಲಿ ಗಟ್ಟಿಯಾಗಿ ನಿಲ್ಲುತ್ತೀರಿ."],
+    ["ಆಯುಷ್ಯ ರೇಖೆ, ಸಾಮಾನ್ಯ ಅರ್ಥ", "ಸಂಪ್ರದಾಯ ಈ ರೇಖೆಯನ್ನು ನಿಮ್ಮ ಶಕ್ತಿ, ಛಲ ಮತ್ತು ಬದಲಾವಣೆಯ ನಂತರ ಮತ್ತೆ ನಿಲ್ಲುವ ರೀತಿಯಾಗಿ ಓದುತ್ತದೆ. ನಿಮ್ಮದೇ ಫಲಕ್ಕಾಗಿ ನಿಮ್ಮ ರೇಖೆಯನ್ನು ಆರಿಸಿ."],
+    ["ಮಸ್ತಿಷ್ಕ ರೇಖೆ, ಸಾಮಾನ್ಯ ಅರ್ಥ", "ಮಸ್ತಿಷ್ಕ ರೇಖೆಯನ್ನು ನೀವು ಯೋಚಿಸುವ ರೀತಿಯಾಗಿ ಓದಲಾಗುತ್ತದೆ: ತರ್ಕ, ಕಲ್ಪನೆ ಮತ್ತು ಏಕಾಗ್ರತೆ. ನಿಮ್ಮದೇ ಫಲಕ್ಕಾಗಿ ನಿಮ್ಮ ರೇಖೆಯನ್ನು ಆರಿಸಿ."],
+    ["ಹೃದಯ ರೇಖೆ, ಸಾಮಾನ್ಯ ಅರ್ಥ", "ಹೃದಯ ರೇಖೆಯನ್ನು ನೀವು ಅನುಭವಿಸುವ, ಪ್ರೀತಿ ಮತ್ತು ಕಾಳಜಿ ತೋರಿಸುವ ರೀತಿಯಾಗಿ ಓದಲಾಗುತ್ತದೆ. ನಿಮ್ಮದೇ ಫಲಕ್ಕಾಗಿ ನಿಮ್ಮ ರೇಖೆಯನ್ನು ಆರಿಸಿ."],
+    ["ಭಾಗ್ಯ ರೇಖೆ, ಸಾಮಾನ್ಯ ಅರ್ಥ", "ಭಾಗ್ಯ ರೇಖೆಯನ್ನು ಕೆಲಸ ಮತ್ತು ಕರ್ತವ್ಯದಲ್ಲಿ ನಿಮ್ಮ ದಿಕ್ಕಿನ ಅರಿವಾಗಿ ಓದಲಾಗುತ್ತದೆ. ಹಲವು ಕೈಗಳಲ್ಲಿ ಇದು ಮಸುಕಾಗಿರುತ್ತದೆ ಅಥವಾ ಇರುವುದೇ ಇಲ್ಲ. ನಿಮ್ಮದೇ ಫಲಕ್ಕಾಗಿ ನಿಮ್ಮ ರೇಖೆಯನ್ನು ಆರಿಸಿ."],
+    ["ಸೂರ್ಯ ರೇಖೆ, ಸಾಮಾನ್ಯ ಅರ್ಥ", "ಸೂರ್ಯ ರೇಖೆಯನ್ನು ಸೃಜನಶೀಲತೆ ಮತ್ತು ನಿಮ್ಮ ಕೆಲಸಕ್ಕೆ ಮನ್ನಣೆಯಾಗಿ ಓದಲಾಗುತ್ತದೆ. ಇದು ಹೆಚ್ಚಾಗಿ ಮಸುಕಾಗಿರುತ್ತದೆ ಅಥವಾ ಇರುವುದಿಲ್ಲ. ನಿಮ್ಮದೇ ಫಲಕ್ಕಾಗಿ ನಿಮ್ಮ ರೇಖೆಯನ್ನು ಆರಿಸಿ."],
+    ["ವಿವಾಹ ರೇಖೆಗಳು, ಸಾಮಾನ್ಯ ಅರ್ಥ", "ಬದಿಯಲ್ಲಿರುವ ಈ ಸಣ್ಣ ರೇಖೆಗಳನ್ನು ಹತ್ತಿರದ ಬಂಧಗಳಾಗಿ ಓದಲಾಗುತ್ತದೆ, ಒಲವು ಮಾತ್ರ, ಎಂದಿಗೂ ಎಣಿಕೆ ಅಥವಾ ದಿನಾಂಕವಲ್ಲ. ನಿಮ್ಮದೇ ಫಲಕ್ಕಾಗಿ ಇವನ್ನು ಆರಿಸಿ."],
   ],
 };
 

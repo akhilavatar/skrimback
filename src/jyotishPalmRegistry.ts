@@ -71,6 +71,8 @@ jyotishPalmRouter.put("/jyotish/profiles/:id/palm", requireJwtAuth, (req: Reques
     const id = await ownHand(req, res);
     if (!id) return;
     const answers = b.data as PalmAnswers;
+    // A line counts as found on the photo only if it has a shape.
+    answers.auto = (answers.auto ?? []).filter((f) => answers[f]);
     await savePalmAnswers(req.authUser!.userId, id, answers);
     res.json({ success: true, answers, reading: palmReading(answers) });
   })().catch(next);
