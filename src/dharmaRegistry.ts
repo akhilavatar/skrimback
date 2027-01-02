@@ -8,6 +8,9 @@
 //   PUT    /dharma/verses/:chapter/:verse — keep a verse in "My verses".
 //   DELETE /dharma/verses/:chapter/:verse — take it out.
 //   PUT    /dharma/reflections/:chapter — {text}: your private line for a chapter (empty removes it).
+//   GET    /dharma/kosha — your Gyana Kosha marks: saved entries and visited temples (only ever yours).
+//   PUT    /dharma/kosha/:mark/:entryId — mark an entry ("saved") or a temple ("visited").
+//   DELETE /dharma/kosha/:mark/:entryId — take the mark off.
 // -----------------------------------------------------------------------------
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
@@ -18,6 +21,7 @@ import { logAudit } from "./logger.js";
 import { DharmaError, getProgress, markDone, resetProgress } from "./services/dharmaService.js";
 import { dharmaMarkDoneSchema, dharmaReflectionSchema } from "./validators/dharmaSchemas.js";
 import { isGitaVerse, listMine, saveVerse, setReflection, unsaveVerse } from "./services/dharmaVersesService.js";
+import { addKoshaMark, checkKoshaMark, KoshaError, listKoshaMarks, removeKoshaMark } from "./services/dharmaKoshaService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-dharma-read");
 const writeLimiter = new TokenBucketRateLimiter("http-dharma-write");
@@ -93,3 +97,30 @@ dharmaRouter.put("/dharma/reflections/:chapter", requireJwtAuth, async (req: Req
     res.json({ success: true, reflection });
   } catch (e) { next(e); }
 });
+
+// Gyana Kosha round 5: saved entries and visited temples.
+dharmaRouter.get("/dharma/kosha", requireJwtAuth, async (req: Request, res: Response, next: NextFunction) => {
+  const me = req.authUser!.userId;
+  try {
+    if (!(await readLimiter.consume(me, config.dharma.rateLimits.read))) return tooMany(res);
+    res.json({ success: true, marks: await listKoshaMarks(me) });
+  } catch (e) { next(e); }
+});
+
+const koshaRoute = (action: "add" | "remove") =>
+  async (req: Request, res: Response, next: NextFunction) => {
+    const me = req.authUser!.userId;
+    try {
+      const mark = checkKoshaMark(String(req.params.mark), String(req.params.entryId));
+      if (!(await writeLimiter.consume(me, config.dharma.rateLimits.write))) return tooMany(res);
+      if (action === "add") await addKoshaMark(me, mark, req.params.entryId);
+      else await removeKoshaMark(me, mark, req.params.entryId);
+      res.json({ success: true, marks: await listKoshaMarks(me) });
+    } catch (e) {
+      if (e instanceof KoshaError) return res.status(e.status).json({ success: false, error: e.message });
+      next(e);
+    }
+  };
+
+dharmaRouter.put("/dharma/kosha/:mark/:entryId", requireJwtAuth, koshaRoute("add"));
+dharmaRouter.delete("/dharma/kosha/:mark/:entryId", requireJwtAuth, koshaRoute("remove"));
