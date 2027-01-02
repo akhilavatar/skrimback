@@ -370,6 +370,28 @@ export const vastuHomeBodySchema = z.object({
     .optional(),
   lengthFt: z.number().positive().max(2000).optional(),
   widthFt: z.number().positive().max(2000).optional(),
+  /** Round 4: the home drawn to scale (used instead of cells and missing). */
+  detail: z
+    .object({
+      width: z.number().positive().max(5000),
+      height: z.number().positive().max(5000),
+      topBearing: z.number().min(0).max(360),
+      boxes: z
+        .array(
+          z.object({
+            room: z.union([vastuRoom, z.literal("cut")]),
+            x: z.number().min(-5000).max(5000),
+            y: z.number().min(-5000).max(5000),
+            w: z.number().positive().max(5000),
+            h: z.number().positive().max(5000),
+          }).strict(),
+        )
+        .max(60, "Too many rooms"),
+      door: z.object({ x: z.number().min(-5000).max(5000), y: z.number().min(-5000).max(5000) }).strict().optional(),
+      roadHits: z.enum(["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]).optional(),
+    })
+    .strict()
+    .optional(),
   /** Round 3: a saved birth profile of the caller, for "does this home suit me?". */
   profileId: z.string().regex(UUID_RE, "Invalid profile").optional(),
 }).strict();
