@@ -140,7 +140,9 @@ docker compose -f docker-compose.local.yml up --build
   enabled with a real user pool. Quick picks: Rajani / Ravi / Priya; the
   test runner uses `testuser1`–`testuser15`.
 - LiveKit runs locally in dev mode (`livekit` service, ws://localhost:7880,
-  UDP 50000-50100); its dev key/secret are in the gitignored
+  TCP 7881, one UDP port 7882 via `rtc.udp_port`; override with
+  `LIVEKIT_UDP_PORT`. No UDP range: Windows reserves random high-port
+  blocks and one reserved port failed the whole `up`); its dev key/secret are in the gitignored
   `.env.livekit.local` (local only — production reads LIVEKIT_* from AWS
   Secrets Manager; `config.ts` has no default).
 - Not available locally: S3 uploads, real Razorpay, push to

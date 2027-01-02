@@ -142,9 +142,16 @@ services:
       redis:
         condition: service_healthy
 
-  # LiveKit SFU in dev mode — LOCAL TESTING ONLY. Small UDP range on purpose
-  # (Docker Desktop on Windows is slow with big port ranges). Key/secret come
-  # from .env.livekit.local; it refuses to start if that file is missing.
+  # LiveKit SFU in dev mode — LOCAL TESTING ONLY. All call media goes through
+  # ONE UDP port (LiveKit's "UDP mux", default 7882) instead of a port range.
+  # A range kept failing on Windows: Windows/Hyper-V reserves random blocks of
+  # high ports (around 49152-65535), and if even one port of the range was
+  # reserved or still held by an old container, Docker refused to start the
+  # whole stack ("ports are not available"). If 7882 is ever taken on your
+  # computer, pick another free port, e.g.
+  #   LIVEKIT_UDP_PORT=7885 docker compose -f docker-compose.local.yml up -d
+  # Key/secret come from .env.livekit.local; it refuses to start if that file
+  # is missing.
   livekit:
     image: livekit/livekit-server:v1.13.11
     restart: unless-stopped
@@ -158,12 +165,12 @@ services:
           echo "LiveKit: .env.livekit.local is missing LIVEKIT_API_KEY/LIVEKIT_API_SECRET - not starting." >&2
           exit 1
         fi
-        export LIVEKIT_CONFIG="$$(printf 'rtc:\n  tcp_port: 7881\n  port_range_start: 50000\n  port_range_end: 50100\n  use_external_ip: false\nwebhook:\n  api_key: %s\n  urls:\n    - http://signaling:4000/webhooks/livekit\n' "$$LIVEKIT_API_KEY")"
+        export LIVEKIT_CONFIG="$$(printf 'rtc:\n  tcp_port: 7881\n  udp_port: ${LIVEKIT_UDP_PORT:-7882}\n  use_external_ip: false\nwebhook:\n  api_key: %s\n  urls:\n    - http://signaling:4000/webhooks/livekit\n' "$$LIVEKIT_API_KEY")"
         exec /livekit-server --dev --bind 0.0.0.0 --node-ip "$${LIVEKIT_NODE_IP:-127.0.0.1}" --keys "$$LIVEKIT_API_KEY: $$LIVEKIT_API_SECRET"
     ports:
       - "7880:7880"                # signaling (WebSocket) for browsers
       - "7881:7881"                # ICE over TCP (fallback)
-      - "50000-50100:50000-50100/udp"  # media (ICE over UDP)
+      - "${LIVEKIT_UDP_PORT:-7882}:${LIVEKIT_UDP_PORT:-7882}/udp"  # media (ICE over UDP, one port)
 
   frontend:
     build:
