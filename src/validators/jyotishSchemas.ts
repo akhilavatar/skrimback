@@ -370,6 +370,8 @@ export const vastuHomeBodySchema = z.object({
     .optional(),
   lengthFt: z.number().positive().max(2000).optional(),
   widthFt: z.number().positive().max(2000).optional(),
+  /** Round 3: a saved birth profile of the caller, for "does this home suit me?". */
+  profileId: z.string().regex(UUID_RE, "Invalid profile").optional(),
 }).strict();
 
 /** The device's position, rounded to about a kilometre before use. */

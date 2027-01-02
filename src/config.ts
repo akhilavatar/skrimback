@@ -890,6 +890,8 @@ export interface JyotishConfig {
   languageMinCoverage: number;
   /** Ask Jyotish Mitra (Jan 2027): answers to catalogue questions, per user. */
   askRateLimit: RateLimitRule;
+  /** Home Vastu check (Jan 2027): show the Aayadi house measures (JYOTISH_VASTU_AAYADI, off until an expert picks the version). */
+  vastuAayadi: boolean;
 }
 
 // -----------------------------------------------------------------------------
@@ -3328,6 +3330,7 @@ export const config: AppConfig = {
     liveLanguages: csv(env.JYOTISH_LIVE_LANGUAGES),
     languageMinCoverage: Math.min(100, parsePositiveInt(process.env.JYOTISH_LANGUAGE_MIN_COVERAGE, 90)),
     askRateLimit: rateLimitRuleFromEnv("RATE_LIMIT_JYOTISH_ASK", 60, 60 * 1000),
+    vastuAayadi: boolFromEnv(process.env.JYOTISH_VASTU_AAYADI, false),
   },
 
   // Not read via the zod-validated `env` object, same as every RATE_LIMIT_*

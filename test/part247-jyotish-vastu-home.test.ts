@@ -81,6 +81,12 @@ describe("Part 247 — POST /jyotish/vastu/home", () => {
     const r = await post(classic);
     expect(r.status).toBe(200);
     expect(r.j.home.score).toBe(100);
+    expect(r.j.fit).toBeNull();
+  });
+
+  it("round 3: someone else's or an unknown profile is not found", async () => {
+    const r = await post({ ...classic, profileId: "00000000-0000-4000-8000-000000000000" });
+    expect(r.status).toBe(404);
   });
 
   it("refuses unknown rooms, a missing centre and stray fields", async () => {
