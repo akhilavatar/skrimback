@@ -1203,6 +1203,10 @@ export interface GameChallengesRateLimitConfig {
 export interface DharmaConfig {
   /** Most finished items (chapters, quizzes, verses) kept per person. */
   maxProgressItems: number;
+  /** Round 5: free missed days per week (refilled each Monday) before a streak starts again. */
+  restDaysPerWeek: number;
+  /** Round 5: the time zone whose calendar days the streak counts. */
+  dayTimeZone: string;
   rateLimits: { read: RateLimitRule; write: RateLimitRule };
 }
 
@@ -3471,6 +3475,11 @@ export const config: AppConfig = {
   // GamesRateLimitConfig's doc comment for the full magnitude reasoning.
   dharma: {
     maxProgressItems: parsePositiveInt(process.env.DHARMA_MAX_PROGRESS_ITEMS, 3000),
+    restDaysPerWeek: (() => {
+      const n = Number.parseInt(process.env.DHARMA_REST_DAYS_PER_WEEK ?? "", 10);
+      return Number.isFinite(n) ? Math.max(0, Math.min(6, n)) : 2;
+    })(),
+    dayTimeZone: process.env.DHARMA_DAY_TIME_ZONE || "Asia/Kolkata",
     rateLimits: {
       read: rateLimitRuleFromEnv("RATE_LIMIT_DHARMA_READ", 60, 60 * 1000),
       write: rateLimitRuleFromEnv("RATE_LIMIT_DHARMA_WRITE", 120, 60 * 1000),

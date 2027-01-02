@@ -47,6 +47,6 @@ dharmaRouter.delete("/dharma/progress", requireJwtAuth, async (req: Request, res
     if (!(await writeLimiter.consume(me, config.dharma.rateLimits.write))) return tooMany(res);
     await resetProgress(me);
     logAudit("dharma_progress_reset", { actorUserId: me }, true);
-    res.json({ success: true, progress: { done: [] } });
+    res.json({ success: true, progress: await getProgress(me) });
   } catch (e) { next(e); }
 });
