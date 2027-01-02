@@ -203,3 +203,7 @@ against one shared server (`vitest.config.ts`).
 - Round 5: `dharma_streaks` (migration 1748500000000). Any POST to `/dharma/progress` counts today
   (`DHARMA_DAY_TIME_ZONE`, default Asia/Kolkata); missed days use free rest days (`DHARMA_REST_DAYS_PER_WEEK`, default 2,
   refilled each Monday). Rules are pure in `services/dharmaStreak.ts`; progress responses carry `streak`.
+- Speaking Krishna round 5 (Jan 2027): migration `1748600000000_dharma-my-verses` adds `dharma_saved_verses` (user, chapter,
+  verse) and `dharma_reflections` (one private line ≤280 chars per chapter). `services/dharmaVersesService.ts`
+  (`GITA_VERSES` per chapter, 701 in all); routes `GET /dharma/mine`, `PUT|DELETE /dharma/verses/:chapter/:verse`,
+  `PUT /dharma/reflections/:chapter` {text} (empty removes). Only ever read back by their writer. Test part254.

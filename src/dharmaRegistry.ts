@@ -3,6 +3,11 @@
 //   GET    /dharma/progress — the item ids you've finished.
 //   POST   /dharma/progress — {items}: mark chapters, quizzes or verses finished.
 //   DELETE /dharma/progress — start the journey over.
+// Speaking Krishna round 5:
+//   GET    /dharma/mine — your saved verses and reflection lines (only ever yours).
+//   PUT    /dharma/verses/:chapter/:verse — keep a verse in "My verses".
+//   DELETE /dharma/verses/:chapter/:verse — take it out.
+//   PUT    /dharma/reflections/:chapter — {text}: your private line for a chapter (empty removes it).
 // -----------------------------------------------------------------------------
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
@@ -11,7 +16,8 @@ import { requireJwtAuth } from "./middleware/requireJwtAuth.js";
 import { TokenBucketRateLimiter } from "./ratelimit/tokenBucket.js";
 import { logAudit } from "./logger.js";
 import { DharmaError, getProgress, markDone, resetProgress } from "./services/dharmaService.js";
-import { dharmaMarkDoneSchema } from "./validators/dharmaSchemas.js";
+import { dharmaMarkDoneSchema, dharmaReflectionSchema } from "./validators/dharmaSchemas.js";
+import { isGitaVerse, listMine, saveVerse, setReflection, unsaveVerse } from "./services/dharmaVersesService.js";
 
 const readLimiter = new TokenBucketRateLimiter("http-dharma-read");
 const writeLimiter = new TokenBucketRateLimiter("http-dharma-write");
@@ -48,5 +54,42 @@ dharmaRouter.delete("/dharma/progress", requireJwtAuth, async (req: Request, res
     await resetProgress(me);
     logAudit("dharma_progress_reset", { actorUserId: me }, true);
     res.json({ success: true, progress: await getProgress(me) });
+  } catch (e) { next(e); }
+});
+
+dharmaRouter.get("/dharma/mine", requireJwtAuth, async (req: Request, res: Response, next: NextFunction) => {
+  const me = req.authUser!.userId;
+  try {
+    if (!(await readLimiter.consume(me, config.dharma.rateLimits.read))) return tooMany(res);
+    res.json({ success: true, ...(await listMine(me)) });
+  } catch (e) { next(e); }
+});
+
+const verseRoute = (handler: (me: string, chapter: number, verse: number) => Promise<void>) =>
+  async (req: Request, res: Response, next: NextFunction) => {
+    const me = req.authUser!.userId;
+    const chapter = Number(req.params.chapter);
+    const verse = Number(req.params.verse);
+    if (!isGitaVerse(chapter, verse)) return res.status(400).json({ success: false, error: "That verse isn't in the Gita." });
+    try {
+      if (!(await writeLimiter.consume(me, config.dharma.rateLimits.write))) return tooMany(res);
+      await handler(me, chapter, verse);
+      res.json({ success: true, ...(await listMine(me)) });
+    } catch (e) { next(e); }
+  };
+
+dharmaRouter.put("/dharma/verses/:chapter/:verse", requireJwtAuth, verseRoute(saveVerse));
+dharmaRouter.delete("/dharma/verses/:chapter/:verse", requireJwtAuth, verseRoute(unsaveVerse));
+
+dharmaRouter.put("/dharma/reflections/:chapter", requireJwtAuth, async (req: Request, res: Response, next: NextFunction) => {
+  const me = req.authUser!.userId;
+  const chapter = Number(req.params.chapter);
+  const body = dharmaReflectionSchema.safeParse(req.body);
+  if (!Number.isInteger(chapter) || chapter < 1 || chapter > 18) return res.status(400).json({ success: false, error: "That chapter isn't in the Gita." });
+  if (!body.success) return res.status(400).json({ success: false, error: "Keep your line to 280 characters." });
+  try {
+    if (!(await writeLimiter.consume(me, config.dharma.rateLimits.write))) return tooMany(res);
+    const reflection = await setReflection(me, chapter, body.data.text);
+    res.json({ success: true, reflection });
   } catch (e) { next(e); }
 });
