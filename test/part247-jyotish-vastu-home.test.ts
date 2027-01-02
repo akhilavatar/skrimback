@@ -8,6 +8,8 @@ import { signAccessToken } from "./helpers/testAuth.js";
 import { catalogEntry } from "../src/services/jyotish/textCatalog.js";
 import { bandFor, readHome, type HomeLayout } from "../src/services/jyotish/vastuHome.js";
 import { builtInTexts } from "../src/services/jyotish/starterService.js";
+import { VASTU_KEYS } from "../src/services/jyotish/starter/vastuTexts.js";
+import { VASTU_INDIC_ROWS } from "../src/services/jyotish/starter/vastuIndic.js";
 
 const classic: HomeLayout = {
   kind: "house",
@@ -61,6 +63,23 @@ describe("Part 247 — home Vastu rules (pure)", () => {
       expect(catalogEntry(key), key).toBeTruthy();
       expect(en.get(key)?.simple, key).toBeTruthy();
     }
+  });
+});
+
+describe("Part 247 — round 5: Vastu texts in five languages", () => {
+  it("every language list is in step with the English one", () => {
+    expect(VASTU_INDIC_ROWS).toEqual({ hi: VASTU_KEYS.length, te: VASTU_KEYS.length, ta: VASTU_KEYS.length, kn: VASTU_KEYS.length });
+  });
+
+  it("every Vastu text has a built-in title and line in Hindi, Telugu, Tamil and Kannada", async () => {
+    for (const lang of ["hi", "te", "ta", "kn"]) {
+      const texts = await builtInTexts(lang);
+      for (const key of VASTU_KEYS) {
+        expect(texts.get(key)?.title, `${lang} ${key}`).toBeTruthy();
+        expect(texts.get(key)?.simple, `${lang} ${key}`).toBeTruthy();
+      }
+    }
+    expect((await builtInTexts("hi")).get("vastu.home.intro")?.title).toBe("मेरा घर जाँचें");
   });
 });
 

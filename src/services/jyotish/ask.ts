@@ -38,6 +38,8 @@ export const ASK_AREAS = [
   { id: "business", label: "Business" },
   { id: "personal", label: "Personal life and spirituality" },
   { id: "periods", label: "Today, this week, this year" },
+  // Home Vastu check (Jan 2027, round 5): questions answered by the Check my home screen.
+  { id: "home", label: "Home and Vastu" },
 ] as const;
 export type AskAreaId = (typeof ASK_AREAS)[number]["id"];
 
@@ -53,7 +55,7 @@ export type AskCare = "normal" | "careful" | "reframe";
 /** Where a question sends the reader for more. */
 export type AskScreen =
   | "horoscope_day" | "horoscope_week" | "horoscope_month" | "year_ahead" | "month_scores" | "calendar" | "dashas"
-  | "match" | "doshas" | "muhurat" | "prashna" | "extras" | "report";
+  | "match" | "doshas" | "muhurat" | "prashna" | "extras" | "report" | "vastu_home";
 
 /** The houses and significators a question reads. */
 export interface Recipe {
@@ -226,6 +228,12 @@ const ROWS: Record<AskAreaId, Row[]> = {
     ["day_good_dates", "Which dates this month are considered auspicious?", "screen", "normal", null, { screen: "month_scores" }],
     ["day_transits", "What are the important planetary transits this year?", "screen", "normal", null, { screen: "calendar" }],
     ["day_dasha", "What should I know about my current Dasha and upcoming sub-period?", "screen", "normal", null, { screen: "dashas" }],
+  ],
+  home: [
+    ["home_suits", "Does my home suit me, by Vastu and my chart?", "screen", "normal", null, { screen: "vastu_home" }],
+    ["home_new", "Is the flat or house I'm looking at good for me?", "screen", "normal", null, { screen: "vastu_home" }],
+    ["home_study", "Where should I study or work at home?", "screen", "normal", null, { screen: "vastu_home" }],
+    ["home_sleep", "Which way should I sleep?", "screen", "normal", null, { screen: "vastu_home" }],
   ],
 };
 

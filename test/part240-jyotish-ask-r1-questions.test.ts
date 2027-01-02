@@ -19,11 +19,12 @@ describe("Part 240 — catalogue (pure)", () => {
   if (!r.ok) throw new Error("chart failed");
   const now = new Date("2027-01-01T00:00:00Z");
 
-  it("has the owner's 98 questions in 11 areas, with unique ids", () => {
-    expect(ASK_AREAS).toHaveLength(11);
-    expect(ASK_QUESTIONS).toHaveLength(98);
-    expect(new Set(ASK_QUESTIONS.map((q) => q.id)).size).toBe(98);
-    expect(ASK_QUESTIONS.map((q) => q.id)).toEqual([...ASK_IDS]);
+  it("has the owner's 98 questions in 11 areas, plus 4 Home and Vastu questions, with unique ids", () => {
+    expect(ASK_AREAS).toHaveLength(12);
+    expect(ASK_QUESTIONS).toHaveLength(102);
+    expect(new Set(ASK_QUESTIONS.map((q) => q.id)).size).toBe(102);
+    expect(ASK_QUESTIONS.filter((q) => q.area !== "home").map((q) => q.id)).toEqual([...ASK_IDS]);
+    expect(ASK_QUESTIONS.filter((q) => q.area === "home").every((q) => q.screen === "vastu_home")).toBe(true);
     for (const q of ASK_QUESTIONS) if (q.recipe) expect(RECIPES[q.recipe], q.id).toBeTruthy();
   });
 
@@ -92,8 +93,8 @@ describe("Part 240 — routes", () => {
   it("lists the questions without recipes", async () => {
     const r = await call("GET", "/jyotish/ask/questions", asha);
     expect(r.status).toBe(200);
-    expect(r.j.areas).toHaveLength(11);
-    expect(r.j.questions).toHaveLength(98);
+    expect(r.j.areas).toHaveLength(12);
+    expect(r.j.questions).toHaveLength(102);
     expect(r.j.questions[0]).not.toHaveProperty("recipe");
   });
 

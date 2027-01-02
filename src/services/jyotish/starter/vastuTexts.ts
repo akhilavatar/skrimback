@@ -1,5 +1,6 @@
-// Jyotish Mitra home Vastu check (Jan 2027): built-in texts. English first;
-// Hindi, Telugu, Tamil and Kannada drafts come in a later round. An editor
+// Jyotish Mitra home Vastu check (Jan 2027): built-in texts. English here;
+// Hindi, Telugu, Tamil and Kannada machine drafts in vastuIndic.ts (round 5),
+// in the same order as VASTU_KEYS; a native speaker should read them. An editor
 // can replace any of them, like every other built-in text. Remedies never
 // ask anyone to break walls or buy anything, and nothing here promises
 // health, money or safety.
@@ -143,7 +144,16 @@ const EN: Row[] = [
   ["vastu.road.avoid", "A road meeting the plot: usually avoided", "A road meeting the plot head-on from this direction (Veedhi Shoola) is one the tradition usually avoids."],
   ["vastu.remedy.pada", "Balance the door position", "Keep the door bright and well lit with a clear path, and make the approach to it welcoming. Moving a door is building work: ask a qualified consultant first."],
   ["vastu.remedy.road", "Balance the road hitting the plot", "A compound wall, a row of trees or a hedge where the road meets the plot softens it, and keeps the gate away from the line of the road."],
+  // Round 5: the Home and Vastu questions in Ask Jyotish Mitra (answered by Check my home).
+  ["ask.area.home", "Home and Vastu", "These open Check my home: your home's Vastu and how it suits your chart."],
+  ["ask.q.home_suits", "Does my home suit me, by Vastu and my chart?", "Lay out your home in Check my home with your profile picked: you get its Vastu score and how it lines up with your chart."],
+  ["ask.q.home_new", "Is the flat or house I'm looking at good for me?", "Lay out the place you are looking at in Check my home, with your profile picked, before you decide."],
+  ["ask.q.home_study", "Where should I study or work at home?", "Check my home shows your best desk direction from your chart and the parts of your home that suit study."],
+  ["ask.q.home_sleep", "Which way should I sleep?", "Tradition prefers the head to the south, then the east. Check my home also checks your bedroom's place."],
 ];
+
+/** The order every language's list in vastuIndic.ts follows. */
+export const VASTU_KEYS: string[] = EN.map(([key]) => key);
 
 export const VASTU_TEXTS: Record<string, StarterText[]> = {
   en: EN.map(([key, title, simple]) => ({ key, title, simple, detail: null, tone: null })),
