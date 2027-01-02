@@ -91,6 +91,7 @@ import { pulseExtrasRouter } from "./pulseExtrasRegistry.js";
 import { gameLevelsRouter } from "./gameLevelsRegistry.js";
 import { betaalRouter } from "./betaalRegistry.js";
 import { replayDailyRouter } from "./replayDailyRegistry.js";
+import { dharmaRouter } from "./dharmaRegistry.js";
 import { creatorGamesRouter } from "./creatorGamesRegistry.js";
 import { couplesGamesRouter } from "./couplesGamesRegistry.js";
 import { railRouter } from "./railRegistry.js";
@@ -4272,6 +4273,7 @@ app.use(gameLevelsRouter);
 // Vikram aur Betaal: the daily riddle, checked on the server.
 app.use(betaalRouter);
 app.use(replayDailyRouter);
+app.use(dharmaRouter);
 // Creator round 4: creator-made games (upload; review comes in round 6).
 app.use(creatorGamesRouter);
 app.use(couplesGamesRouter); // Couples games round 2: online play

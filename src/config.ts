@@ -1199,6 +1199,13 @@ export interface GameChallengesRateLimitConfig {
 // own `interact` bucket already established) matches
 // `CreatorRatingsRateLimitConfig`'s own `read` magnitude.
 // -----------------------------------------------------------------------------
+/** Sanatana Dharma world (Jan 2027): saved progress through the Yuga Yatra and the Gita. */
+export interface DharmaConfig {
+  /** Most finished items (chapters, quizzes, verses) kept per person. */
+  maxProgressItems: number;
+  rateLimits: { read: RateLimitRule; write: RateLimitRule };
+}
+
 export interface GamesRateLimitConfig {
   start: RateLimitRule;
   submit: RateLimitRule;
@@ -2827,6 +2834,7 @@ export interface AppConfig {
   gameChallengesRateLimits: GameChallengesRateLimitConfig;
   /** Real solo-game score persistence: POST /games/:gameType/start, POST /games/:gameType/submit-score, GET /games/:gameType/{leaderboard,my-best} route rate limits (see GamesRateLimitConfig doc comment). */
   gamesRateLimits: GamesRateLimitConfig;
+  dharma: DharmaConfig;
   /** Real solo-game score persistence: the coin/Pulse Score reward formula (see GamesRewardConfig doc comment). */
   gamesReward: GamesRewardConfig;
   /** Coins the phone reports itself (POST /skrimchat-coins/earn — Gilli Danda hits). Capped so nobody can mint coins. */
@@ -3461,6 +3469,14 @@ export const config: AppConfig = {
 
   // Real solo-game score persistence (src/gamesRegistry.ts). See
   // GamesRateLimitConfig's doc comment for the full magnitude reasoning.
+  dharma: {
+    maxProgressItems: parsePositiveInt(process.env.DHARMA_MAX_PROGRESS_ITEMS, 3000),
+    rateLimits: {
+      read: rateLimitRuleFromEnv("RATE_LIMIT_DHARMA_READ", 60, 60 * 1000),
+      write: rateLimitRuleFromEnv("RATE_LIMIT_DHARMA_WRITE", 120, 60 * 1000),
+    },
+  },
+
   gamesRateLimits: {
     start: rateLimitRuleFromEnv("RATE_LIMIT_GAMES_START", 20, 60 * 1000),
     submit: rateLimitRuleFromEnv("RATE_LIMIT_GAMES_SUBMIT", 20, 60 * 1000),

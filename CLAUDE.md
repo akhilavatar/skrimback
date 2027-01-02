@@ -192,3 +192,11 @@ against one shared server (`vitest.config.ts`).
   `_friends`, `_family`, `_couples`; submit-score takes an optional `pack` and pays that pack's level coins from
   its own progress row (coins in every pack). `truthdare_couples` progress, saves and coins need an 18+ date of
   birth. The engine copy gained `PACK_SALT` / per-pack eased levels and Spot's 1 s miss cost (fingerprint unchanged).
+
+## Sanatana Dharma world (Jan 2027)
+- One official World `skrim-sanatana-dharma` (category `spirituality`, owner `skrim-official`, no real account), seeded by
+  migration 1748400000000. `worlds.experience` ('dharma' or NULL) is sent on the list and the summary; the app shows the
+  Yuga Yatra gate in that World's lobby. A World with an experience can't be deleted. An app admin becomes its owner by
+  one `world_members` row.
+- `src/dharmaRegistry.ts` + `services/dharmaService.ts`: `GET/POST/DELETE /dharma/progress` keep only finished item ids
+  (`story:`, `quiz:`, `gita:` + a short slug, max `DHARMA_MAX_PROGRESS_ITEMS`). Stories, quizzes and verses live in the app.
