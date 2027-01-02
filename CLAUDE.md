@@ -200,3 +200,6 @@ against one shared server (`vitest.config.ts`).
   one `world_members` row.
 - `src/dharmaRegistry.ts` + `services/dharmaService.ts`: `GET/POST/DELETE /dharma/progress` keep only finished item ids
   (`story:`, `quiz:`, `gita:` + a short slug, max `DHARMA_MAX_PROGRESS_ITEMS`). Stories, quizzes and verses live in the app.
+- Round 5: `dharma_streaks` (migration 1748500000000). Any POST to `/dharma/progress` counts today
+  (`DHARMA_DAY_TIME_ZONE`, default Asia/Kolkata); missed days use free rest days (`DHARMA_REST_DAYS_PER_WEEK`, default 2,
+  refilled each Monday). Rules are pure in `services/dharmaStreak.ts`; progress responses carry `streak`.
