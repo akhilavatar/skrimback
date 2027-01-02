@@ -44,6 +44,8 @@ export interface WorldSummary {
   pending: boolean;
   /** 3D round W3: the 3D lobby's look, or null for the default plaza. */
   lobbyTheme: string | null;
+  /** Sanatana Dharma round 1: 'dharma' for the official World's Yuga Yatra gate, else null. */
+  experience: string | null;
 }
 
 /**
@@ -88,6 +90,7 @@ export async function getWorldSummary(worldId: string, userId: string): Promise<
     myRole: member?.role ?? null,
     pending: (pending.rowCount ?? 0) > 0,
     lobbyTheme: world.lobbyTheme,
+    experience: world.experience,
   };
 }
 

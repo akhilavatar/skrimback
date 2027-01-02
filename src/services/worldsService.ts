@@ -62,6 +62,8 @@ export interface WorldRow {
   createdAt: string;
   /** 3D round W3: the 3D lobby's look, or null for the default plaza. */
   lobbyTheme: string | null;
+  /** Sanatana Dharma round 1: a built-in experience opened from the lobby ('dharma'), or null. */
+  experience: string | null;
 }
 
 export interface WorldMemberRow {
@@ -94,6 +96,7 @@ interface WorldDbRow {
   channel_mode: "open" | "announcement";
   created_at: string;
   lobby_theme?: string | null;
+  experience?: string | null;
 }
 
 function mapWorld(row: WorldDbRow): WorldRow {
@@ -113,6 +116,7 @@ function mapWorld(row: WorldDbRow): WorldRow {
     channelMode: row.channel_mode,
     createdAt: row.created_at,
     lobbyTheme: row.lobby_theme ?? null,
+    experience: row.experience ?? null,
   };
 }
 
@@ -145,7 +149,7 @@ function mapMember(row: WorldMemberDbRow): WorldMemberRow {
 export async function getWorld(worldId: string): Promise<WorldRow | undefined> {
   const result = await pool.query<WorldDbRow>(
     `SELECT world_id, name, description, category, atmosphere_id, cover_url, is_private, is_paid,
-            price_paise, owner_user_id, member_rules, admin_rules, channel_mode, created_at, lobby_theme
+            price_paise, owner_user_id, member_rules, admin_rules, channel_mode, created_at, lobby_theme, experience
      FROM worlds WHERE world_id = $1`,
     [worldId],
   );
@@ -209,6 +213,8 @@ export interface CommunityListItem {
   voiceLive: boolean;
   /** 3D round W3: the 3D lobby's look, or null for the default plaza. */
   lobbyTheme: string | null;
+  /** Sanatana Dharma round 1: 'dharma' for the official World's Yuga Yatra gate, else null. */
+  experience: string | null;
 }
 
 interface CommunityListDbRow extends WorldDbRow {
@@ -293,6 +299,7 @@ export async function listCommunities(callerUserId: string): Promise<CommunityLi
     // Improvements round 9 (WLD-I10): lets search show "Voice live" Worlds.
     voiceLive: !!row.voice_live,
     lobbyTheme: row.lobby_theme ?? null,
+    experience: row.experience ?? null,
   }));
 }
 
@@ -879,6 +886,9 @@ export async function deleteWorld(worldId: string, requesterId: string): Promise
   if (!world) return { outcome: "not_found" };
   const requester = await getMember(worldId, requesterId);
   if (!requester || requester.role !== "owner") return { outcome: "forbidden" };
+  // Sanatana Dharma round 1: a World with a built-in experience (the official
+  // Sanatana Dharma World) is never deleted from the app.
+  if (world.experience) return { outcome: "forbidden" };
 
   await pool.query("DELETE FROM worlds WHERE world_id = $1", [worldId]);
   return { outcome: "deleted" };
