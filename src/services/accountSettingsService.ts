@@ -45,6 +45,8 @@ export const appPrefsSchema = z
     setupChecklistDismissed: z.boolean(),
     /** IDN-I11: festival hints already shown (festival ids, one-time). */
     festivalHintsSeen: z.array(z.string().max(40)).max(40),
+    /** Sidebar NEW badges already seen (section ids like "orbit"), so NEW hides on every device. */
+    newBadgesSeen: z.array(z.string().regex(/^[a-z0-9_-]{1,40}$/)).max(50),
   })
   .partial();
 export type AppPrefs = z.infer<typeof appPrefsSchema>;
